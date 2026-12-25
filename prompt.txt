@@ -1317,3 +1317,223 @@ Uncaught (in promise) TypeError: Cannot read properties of undefined (reading 'a
 ```
 1. 手機模式中 "專注編輯中:" 與 "容器設定" "退出專注" 重疊 建議分成兩行
 2. 下載功能 僅兩層 希望可以盡可能無限層 也可以僅下載當前層級即可
+```
+""""""
+# 增量修正與匯出升級指令：圖網 NodeMind（第 7 版 — 手機專注列兩行化 + 無限層/當前層級匯出）
+
+請在**現有** `NodeMind` 專案上完成以下 **2 項修正與功能擴充**。
+
+> **執行原則：**
+> 1. **先讀檔定位根因再修改：** 動工前請完整檢視 `NodeMind/Views/Home/Index.cshtml`、`NodeMind/Views/Home/Share.cshtml`、`NodeMind/Views/Home/Diagrams.cshtml`、`NodeMind/wwwroot/css/theme.css`、`NodeMind/wwwroot/js/exporter.js`、`NodeMind/wwwroot/js/canvas.js`、`NodeMind/wwwroot/js/app.js`、`NodeMind/wwwroot/js/diagrams.js`、`NodeMind/wwwroot/js/hints.js`、`NodeMind/wwwroot/js/state.js`、`NodeMind/wwwroot/js/i18n.js` 與 `NodeMind/Services/DiagramService.cs`。先輸出精簡的「確切根因分析（特別是為何目前下載僅有 2 層）與修改計畫」，確認後再開始編輯。
+> 2. **不更動資料庫結構：** 此輪改動不需新增或修改任何 EF Core Migration，亦不可破壞既有安全機制（Google OAuth 唯一綁定、策略 B 單裝置登入與心跳、CSRF/XSS 防護、SVG 禁傳、Magic Bytes 驗證、便利貼不輸出 SVG/PNG、手動儲存與樂觀鎖、`/terms` 與 `/privacy`）。
+> 3. **雙語系與雙主題：** 所有新增文字、選項標籤、檔案後綴與提示通知皆須同步寫入 `i18n.js`（`zh-TW` / `en-US`）並支援深/亮色 CSS Variables。
+
+---
+
+## 任務一：手機模式「專注編輯列」改為兩行，解決文字與按鈕重疊
+
+在手機寬度下（`@media (max-width: 768px)`，須覆蓋 `360px` / `390px` / `430px`），目前專注模式的「`專注編輯中：` + 麵包屑」與「`容器設定`」「`退出專注`」按鈕擠在同列發生重疊。
+
+### 修改規格
+1. **桌面版（`> 768px`）：** 維持現有乾淨的單列排版不受影響。
+2. **手機版（`<= 768px`）嚴格拆為上下兩行：**
+   - 外層專注列改用 `display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 6px 10px; box-sizing: border-box; width: 100%;`（或等價 Grid）。
+   - **第一行（狀態前綴 + 麵包屑路徑）：**
+     - 佔滿整行寬度（`width: 100%; min-width: 0; display: flex; align-items: center; gap: 4px;`）。
+     - `專注編輯中：` 前綴設 `flex-shrink: 0; white-space: nowrap;`。
+     - 麵包屑路徑容器設 `min-width: 0; flex: 1 1 auto; overflow-x: auto; white-space: nowrap; -webkit-overflow-scrolling: touch;`（並搭配隱藏細捲軸或低調橫向捲軸），避免進入 5 層以上或容器名稱很長時折成 3–4 行撐爆畫面。
+     - **自動捲到最右端：** 每次切換 `currentScopeParentId` 進入新層級或渲染麵包屑時，自動將麵包屑捲動條捲至最右側，讓使用者一眼看見目前所在的目標容器名稱。
+   - **第二行（操作按鈕列）：**
+     - `display: flex; align-items: center; justify-content: flex-end; gap: 8px; width: 100%;`
+     - 放置 **`[容器設定]`** 與 **`[退出專注]`**（按鈕均設 `flex-shrink: 0; white-space: nowrap; min-height: 30px; padding: 4px 10px;`），觸控清楚好按、文字不換行、絕不互相重疊。
+     - 在**檢視模式**或 **`/share/{shareToken}` 公開分享頁**，僅呈現唯讀合法操作（如 `返回上一層` / `退出專注`），同樣維持第一行路徑、第二行按鈕，版面整齊不坍塌。
+3. **連鎖排版避讓（必查）：**
+   - 專注列變為兩行後高度會增加，請檢查並修正所有依賴頂部偏移量的浮動元素，包括：
+     - **手機左上角圓形工具鈕**（及展開後的工具列）
+     - **右側滑出大綱抽屜（Drawer）**
+     - **提示欄與收合後的角落 `i` 按鈕**
+     - **畫布 SVG 可視區 / 選取浮動操作列**
+   - 優先使用 CSS Flex 容器自然流配置，或以 `ResizeObserver` 動態更新 CSS 變數（例如 `--nm-focus-bar-height`）同步推開左上角圓形工具鈕，**避免寫死固定 `top` 像素造成第二行按鈕被遮住或重疊**。
+
+---
+
+## 任務二：下載功能升級 — 移除 2 層限制（盡可能無限層）＋ 新增「僅下載當前層級」
+
+### A. 深度排查「目前僅能下載兩層」的確切根因
+請逐一檢查以下所有可能位置，並於回報中明確指出確切原因：
+1. `exporter.js` 中是否存在寫死的 `depth >= 2`、`maxDepth = 2`、或仍誤用了 `canvas.js` 的螢幕像素 LOD / 2 層縮圖渲染函式。
+2. `exporter.js` 使用的巢狀 `<svg x y width height viewBox>` 在瀏覽器 SVG 轉 `<canvas>`（PNG）或外部檢視器中，是否因深層嵌套、`<clipPath>` ID 重複、或 `viewBox` / `preserveAspectRatio` 計算錯誤導致第 3 層以後被裁切或消失。
+3. `DiagramService.cs` / `DiagramsController.cs` 的讀取、快照存檔或 JSON 匯入是否對嵌套深度設了過低的驗證上限。
+4. 容器處於收起狀態（`IsCollapsed == true`）時，匯出邏輯是否直接跳過未輸出，造成使用者以為只會匯出兩層。
+
+### B. 盡可能支援無限層遞迴匯出（`scope = "all"`）
+1. **移除人工 2 層／低深度上限：**
+   - 在 `exporter.js` 中徹底移除任何固定 2 層或偏低的深度截斷限制。
+   - 改採**顯式堆疊或安全遞迴 + 祖先路徑 `Set` 循環偵測**（只偵測同一條祖先鏈上的 cycle，不可誤傷正常兄弟節點），確保即使 10、20、50+ 層深度的嵌套樹也能完整輸出（僅保留高門檻的異常防爆保護，如避免瀏覽器記憶體耗盡或無限迴圈；若未來因極端異常觸及防爆上限，必須顯示明確 i18n 警告而非靜默截斷）。
+2. **提升多層向量渲染相容性與效能：**
+   - 檢查巢狀 `<svg>` 與 **`<g transform="translate(...) scale(...)">` + 全域唯一 `<clipPath>`** 在深層（實測 6–10 層以上）SVG 檔案與 `Image` → `<canvas>` 轉繪 PNG 下的穩定度；若 `<g transform>` + `<clipPath>` 更穩定且不會被 Chromium 截斷，請優先採用等比矩陣變換渲染子層（同時確認不產生重複 `id`、不殘留任何 `var(--...)` CSS 變數）。
+   - **確認 `IsCollapsed` 行為清楚可控：**
+     - 預設匯出保持「所見即所得」（展開的容器完整遞迴所有深層；收起的容器維持普通節點外观 + 子數量角標）。
+     - **同時在下載下拉選單中提供一個清楚的勾選選項：`展開已收合容器`（`includeCollapsed`，僅在 `全部層級` 範圍時啟用）**，勾選後即使容器在畫布上收起，匯出時也會一併遞迴展開渲染其全部子層（不修改畫布本身與資料庫狀態，不觸發 `isDirty`）。
+3. **JSON 全層級匯出與後端相容確認：**
+   - 確認 `全部層級` 匯出 JSON 包含所有深度的節點與連線（無任何層數截斷），且 `exporter.js` 匯出前若有未儲存變更依然輸出最新畫布狀態。
+   - 檢視 `DiagramService.cs` 的 `SaveSnapshot` 與 `ImportDiagram` 深度驗證：若原本存在偏低的硬上限（如 <= 8 或 <= 16），請調高至合理的防 DoS 深度（例如允許數十層以上或改採迭代 BFS/DFS 防止 C# Call Stack 溢位），避免匯出後無法再存檔或匯入。
+4. **PNG 深層點陣化務實處理：**
+   - 保留自適應高倍率放大（在瀏覽器安全上限內盡可能提高解析度，並在 `canvas.toBlob` 失敗或超限時自動降倍率重試，避免匯出失敗）。
+   - 若因層數非常深（例如 5–10 層），導致最深層文字經過等比縮小後低於可辨識像素（例如等效 `< 4px`），**仍須完整畫出內層形狀與結構不可丟棄**，並於下載後顯示友善 i18n 提示：「已盡力以最高可用解析度匯出；因嵌套層級較深，點陣 PNG 內層文字可能偏小，建議改下載無限清晰度的 SVG，或進入該層後選擇『僅下載當前層級』。」
+
+### C. 新增「僅下載當前層級」模式（`scope = "current"`）
+在不增加頂部 `nav` 水平寬度的前提下，將匯出範圍選擇整合進既有的 **`.nm-split-menu` 下載下拉選單**中（維持 `.nm-split-face` 視覺一體但底層兩顆獨立 `<button>` 的結構）：
+
+1. **下拉選單 UI 配置（`/editor` 與 `/share/{shareToken}` 皆支援，並遵循 `AllowPublicDownload` 權限）：**
+   - 選單頂部加入緊湊的「匯出範圍」區塊（點擊選項內切換不誤關選單，僅在點擊格式化下載按鈕後執行並關閉）：
+     - **`全部層級`**（預設；可含上述精簡核取方塊「一併展開已收合容器」）
+     - **`僅當前層級`**（顯示目前層級名稱，例如「根畫布」或目前專注的容器標題；超出寬度時省略截斷）
+   - 下方維持 **`下載 PNG`** / **`下載 SVG`** / **`下載 JSON`** 三個動作按鈕。
+   - **主按鈕連動：** 直接點擊複合按鈕左半邊的 `下載` 主按鈕時，沿用目前選取的格式與匯出範圍（並可在按鈕 Tooltip 顯示目前預設組合，例如「下載 PNG（全部層級）」／「下載 PNG（僅當前層級）」）。
+   - **`/diagrams` 圖表管理頁：** 因無特定進入層級，維持匯出 `全部層級`（呼叫共用 `exporter.js` 即可，不破壞兩列式卡片與表格排版）。
+
+2. **「僅當前層級」在 3 種格式的精準輸出定義：**
+   - **SVG（`scope = "current"`）：**
+     - 僅輸出 `parentNodeId === currentScopeParentId` 的**直接節點**（排除 `sticky` 便利貼）與該層級的**直接連線**（含自環、平行線、自訂控制點與標籤）。
+     - 若該層直接節點中存在**群組容器（`container`）**，無論該容器當下是收起或展開，皆視為**單一層級方框輸出**（保留外框、標題、`isChecked` 勾選狀態與子數量角標，**不遞迴繪製內部子節點**）。
+     - 依該層節點與連線重新計算緊湊的 `viewBox` + 留白，與 `exporter.js` 共用箭頭法線與 `<tspan>` 換行邏輯。
+   - **PNG（`scope = "current"`）：**
+     - 直接以該「僅當前層級」乾淨 SVG 進行 2x（或安全倍率）點陣繪製，保證文字銳利清晰且速度快；同樣具備外部 CORS 圖片降級佔位防呆。
+   - **JSON（`scope = "current"`）：**
+     - 產出**獨立合法、可重新匯入 `NodeMind` 成為新圖表**的 JSON：
+       - 僅包含 `parentNodeId === currentScopeParentId` 的直接節點（含該層級便利貼 `sticky`）與屬於該層級的連線。
+       - 將匯出節點的 `parentNodeId` 統一改寫為 `null`（使其成為獨立圖表的根層級），確保無任何殘留的孤立 `parentNodeId`、`sourceNodeId` 或 `targetNodeId`。
+       - `diagram.title` 或額外元資訊可記錄來源層級名稱（確保符合既有 JSON Import Schema 驗證，不含未授權欄位導致匯入失敗）。
+   - **檔名區隔：** 當 `scope === "current"` 且位於子容器內（或選擇僅當前層級）時，輸出檔名加入安全淨化後的層級後綴（例如 `{diagramTitle}_{scopeTitle}_current.svg` / `.png` / `.json`），避免覆蓋完整版備份檔。
+
+---
+
+## 任務三：驗證與自檢清單
+
+完成後請實際執行並逐項回報結果：
+- [ ] 回報「目前下載僅兩層」與「手機專注列重疊」的**確切根因**。
+- [ ] 全專案 `wwwroot/js/*.js` 跨檔 `import`/`export` 靜態檢查 0 錯誤；`i18n.js` 雙語 Key 同步無缺失；`dotnet build NodeMind.sln --no-restore` 0 錯誤、0 警告。
+- [ ] 手機寬度 **`360px`、`390px`、`430px`** 實測專注模式（含 5 層以上超長容器名稱）：第一行 `專注編輯中：` + 麵包屑可橫向滑動並自動捲至最右端；第二行 `[容器設定]` `[退出專注]` 右對齊清晰不重疊；**手機左上角圓形工具鈕與提示 `i` 鈕不被第二行遮擋**；`/share` 唯讀專注列與桌面單列版面皆正常；繁中/英文與深/亮主題皆正常。
+- [ ] 建立 **至少 6–8 層嵌套** 的測試圖表（含展開與收合容器、各層文字、連線與 `isChecked` 狀態），撰寫並執行匯出單元/結構測試驗證：
+  - `全部層級` **SVG**：第 1 層到第 8 層節點文字與連線全部存在、無重複 `id` / `<clipPath>`、無未解析 `var(`。
+  - `全部層級`（勾選 `展開已收合容器`）：原本 `IsCollapsed = true` 的深層子節點亦被完整展開匯出，且未改變畫布本身收合狀態或觸發 `isDirty`。
+  - `全部層級` **PNG**：順利產出有效 PNG、包含全部展開層結構與清晰度提示邏輯；極深層不發生崩潰或靜默裁切。
+  - `全部層級` **JSON**：完整包含全部 6–8 層節點與連線，可正確重新匯入不報錯。
+  - `僅當前層級`（在根層級與第 3 層容器內分別測試）：**SVG / PNG** 僅含該層直接節點（子容器不展開內部）、**JSON** `parentNodeId` 已歸一為 `null` 且可重新匯入為一張完整合法的新圖表，無懸空外鍵或遺失引用。
+- [ ] 確認 `/editor` 與 `/share/{shareToken}` 的 `.nm-split-face` 下載按鈕外觀與寬度維持良好，下拉選單內範圍切換不會誤關選單，亦未增加頂部 `nav` 寬度造成換行爆版。
+""""""
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+```
+1. 準備並檢查 是否能夠進行部署 將架於自架伺服器上(Linux Server) 透過 docker image 需檢查檔案位置及考量後續可能會新增備份功能(伺服器整機資料備份)
+```
+""""""""
+# Linux 自架伺服器 Docker 部署前體檢與備份就緒指令：圖網 NodeMind
+
+我們準備將 `NodeMind` 以 **Docker Image + Docker Compose** 正式部署到自架 **Linux Server（Ubuntu Server 26.04.1 LTS，16GB RAM，同機並行其他 Docker 服務，反向代理使用 Cloudflare Tunnel / Nginx，另有 2TB 冷備份硬碟做後續整機資料備份）**。
+
+請在**現有**工作區進行完整的部署前檢查與必要補強，確保可穩定部署、檔案位置集中好管理，並預留未來「整機資料備份／還原」的最佳架構。
+
+> **執行原則：**
+> 1. **先完整檢查再修改：** 動工前請實際讀取 `Dockerfile`、`docker-compose.yml`、`.dockerignore`、`.env.example`、`.gitignore`、`NodeMind/NodeMind.csproj`、`NodeMind/Program.cs`、`NodeMind/appsettings.json`、`NodeMind/appsettings.Development.json`、`NodeMind/Options/*.cs`、`NodeMind/Services/DiagramService.cs`、`NodeMind/Controllers/ImagesController.cs`、`NodeMind/Controllers/AuthController.cs`、`NodeMind/Security/ImageValidationService.cs`，先輸出精簡的「部署阻礙與檔案位置體檢報告」，列出確切行號與風險，再開始修正必要檔案。
+> 2. **不更動業務 Schema 與既有功能：** 不要新增或修改既有 4 個 EF Core Migration，也不可削弱既有安全防護（Google OAuth 唯一綁定、策略 B 單裝置登入、CSRF/XSS 防護、SVG 禁傳、Magic Bytes 驗證、`/terms` 與 `/privacy`）。
+> 3. **零機密入版控 / 入 Image：** 嚴格確認 `.env`、真實密碼、Google Client Secret、`App_Data/`、本機資料庫檔、`plans/`、`prompt.txt` 不會被複製進 Docker Image。
+
+---
+
+## 任務一：全面盤點檔案位置、容器權限與執行期相依
+
+請逐一檢查並回報以下 8 項：
+
+1. **所有持久化檔案與寫入路徑盤點：**
+   - 搜尋整個後端專案中所有 `File.*`、`Directory.*`、`FileStream`、`Path.Combine`、`ContentRootPath`、`WebRootPath`、`StorageOptions` 與 Log 寫入路徑。
+   - 確認**圖表上傳圖片、使用者頭像**是否全部統一寫入環境變數控制的目錄（例如 `Storage__UploadPath=/data/uploads`），且沒有誤寫進 `/app/wwwroot` 或容器暫存層（避免重建容器遺失）。
+   - 確認若有任何其他會隨執行產生的狀態檔（例如暫存檔、Log 檔），是否落在正確位置或直接輸出至 `stdout`/`stderr` 交由 Docker logging 收集。
+
+2. **ASP.NET Core DataProtection Keys 持久化（高優先）：**
+   - 檢查 `Program.cs` 是否設定 `AddDataProtection().PersistKeysToFileSystem(...)` 與 `SetApplicationName("NodeMind")`。
+   - **若尚未設定請補上：** 由設定/環境變數控制路徑（例如 `Storage__DataProtectionKeysPath`，Docker 預設 `/data/dataprotection-keys`，本機開發可維持預設或指向 `App_Data/dataprotection-keys`），確保重建/更新 Container 後 Google OAuth 驗證 Cookie、外部登入暫存狀態與 Anti-Forgery Token 不會解密失敗。
+
+3. **`Dockerfile` 體檢與安全/體積最佳化：**
+   - 檢查是否採用多階段建置（`sdk:8.0` 建置 → `aspnet:8.0` 執行，確認架構相容 `linux/amd64`）。
+   - 檢查執行階段是否使用 **非 root 使用者**（如 .NET 8 內建 `app` 使用者 / 明確 UID `1654`），並確認 `WORKDIR` 與 `/data/uploads`、`/data/dataprotection-keys` 均預先建立並具備正確寫入權限。
+   - 檢查 `ASPNETCORE_URLS` 與 `EXPOSE` 埠號是否與 `docker-compose.yml` 一致（例如 `8080`）。
+   - 檢查 `.NET` `Globalization`（ICU 文化設定，確保 SQL Server 與繁中/英文日期處理正常）及是否有缺失任何必要系統套件。
+   - 確認 `HEALTHCHECK` 可透過輕量端點驗證（若無，於 `Program.cs` 新增匿名 `GET /healthz` 回傳 `200 OK` 且不暴露敏感版本或資料庫連線資訊；避免誤觸心跳或 `401` 重導）。
+
+4. **`Program.cs` 容器環境相容檢查：**
+   - 確認 `LoadDotEnv()` 在 Docker 容器內**找不到 `.env` 時安全略過**、不拋例外，且**絕不覆寫**已由 Docker 注入的環境變數（或僅在 `Development` 環境才載入 `.env`，視目前實作評估說明）。
+   - 確認啟動時自動套用 EF Core Migration (`Migrate()`) 有沒有處理好 SQL Server 剛啟動時的暫時連線等待／重試機制（避免 `app` 搶先 `db` 啟動失敗陷入重啟循環）。
+   - 確認 `ForwardedHeaders` 在 `Cloudflare Tunnel` / `Nginx` 反向代理（含 Docker bridge subnet）下能正確還原 `X-Forwarded-Proto: https` 與 `Host`，讓 Google OAuth 回呼網址維持 `https://<正式網域>/signin-google` 而非誤產出 `http://`。若有需要，改為由環境變數設定信任網段（如 `ReverseProxy__KnownProxies` / `ReverseProxy__KnownNetworks` 或清楚文件化於 `.env.example`），切勿寫死失效的 `127.0.0.1` 或無說明全開。
+   - 確認 `ConnectionStrings__DefaultConnection` 在 Docker 內已明確設為 `MultipleActiveResultSets=False`（消除 EF Core `[30004]` Savepoints 停用警告），並正確包含 `TrustServerCertificate=True`（供容器內網連線 SQL Server）。
+   - 確認 Cookie `Secure` 政策與 `HSTS` 在後方反向代理終結 TLS 的情境下正常運作（不會陷入無限重導或瀏覽器拒存 Session Cookie）。
+
+5. **`.dockerignore` 與 `.gitignore` 檢查：**
+   - 確認 `.dockerignore` 明確排除：`.env`、`.env.*`（保留必要無害檔除外）、`.git`、`.vs`、`**/bin`、`**/obj`、`**/App_Data`、`data/`、`backups/`、`*.mdf`、`*.ldf`、`*.bak`、`plans/`、`prompt.txt`、`*.log`、`*.zip`。
+   - 確認 `.gitignore` 同樣排除 `.env`、`data/`、`backups/`、`**/App_Data/` 與本機資料庫檔。
+
+6. **`docker-compose.yml` 體檢（面向 16GB RAM 共存與整機備份）：**
+   - **統一 Bind Mount 路徑（利於整機資料備份/遷移）：** 改為透過 `.env` 變數 `NODEMIND_DATA_DIR`（預設 `./data`）集中掛載：
+     - `${NODEMIND_DATA_DIR:-./data}/mssql:/var/opt/mssql` - `${NODEMIND_DATA_DIR:-./data}/uploads:/data/uploads`
+     - `${NODEMIND_DATA_DIR:-./data}/dataprotection-keys:/data/dataprotection-keys` - `${NODEMIND_DATA_DIR:-./data}/backups:/backups`（掛載給 `db` 容器輸出一致性 `.bak` 檔，主機端可直接納入整機冷備份）
+     *(若既有檔案原為 Named Volume，請清楚註明遷移差異與保留備註。)*
+   - **記憶體與授權上限：** 為 `db` 容器補上 `MSSQL_PID: ${MSSQL_PID:-Express}` 與 `MSSQL_MEMORY_LIMIT_MB: ${MSSQL_MEMORY_LIMIT_MB:-2048}`，並設定合理的 `mem_limit` 與 `restart: unless-stopped`（`app` 同樣設 `mem_limit` 如 `768m` 與 `restart: unless-stopped`）。
+   - **埠號暴露最小化：**
+     - `db` **預設不要對外暴露 `0.0.0.0:1433`**（僅內部 Docker 網路互通，或至多設 `127.0.0.1:1433:1433` 註解備用，防公網掃描暴力破解）。
+     - `app` 綁定改用 `${NODEMIND_BIND_ADDR:-127.0.0.1}:${NODEMIND_PORT:-8080}:8080`（方便搭配 Cloudflare Tunnel / Nginx / Tailscale 安全反代，預設不直接裸露公網）。
+   - **健康檢查與啟動順序：** `db` 設定 `healthcheck`（使用映像檔實際包含的 `/opt/mssql-tools18/bin/sqlcmd` 並加 `-C`，或相容版本檢查），`app` 設定 `depends_on: db: condition: service_healthy`。
+   - **Log 輪替：** 為兩個服務加上 `logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }`，避免長期運行吃滿硬碟空間。
+   - **驗證所有環境變數皆完整轉傳：** 逐一比對 `Options/*.cs` 與 `Program.cs` 讀取的鍵名（特別檢查 `AUTHENTICATION__GOOGLE__CLIENTID`、`AUTHENTICATION__GOOGLE__CLIENTSECRET`、`AUTH__ALLOWLEGACYPASSWORDLOGIN`、`SECURITY__PASSWORD_PEPPER`、`SECURITY__SESSION_SIGNING_KEY`、`SECURITY__SESSION_IDLE_TIMEOUT_MINUTES`、`STORAGE__*`、`LEGAL__*`），確認大小寫與雙底線 `__` 皆與 `.env.example` 完全對齊。
+
+7. **檢查 SQL Server Linux 映像檔相容性：**
+   - 確認 `docker-compose.yml` 指定的 `mcr.microsoft.com/mssql/server` 標籤明確（勿用不穩定的漂移標籤），且 `sqlcmd` 路徑在該標籤中確實存在（注意 `2022-latest` 新版多位於 `/opt/mssql-tools18/bin/sqlcmd`）。
+   - 確認容器內 `sa` 密碼長度與複雜度規則提醒有寫進 `.env.example`（否則 SQL Server 會啟動失敗）。
+
+8. **整機備份預留架構（為未來新增備份功能做準備）：**
+   - 在專案新增一個乾淨的 `deploy/` 目錄（確認 `.dockerignore` 視需要排除非建置腳本），提供兩支**可直接於 Linux 主機排程執行（亦保留未來掛接後台/整機備份呼叫）**的基礎腳本範本（加上 `#!/usr/bin/env bash` 與 `set -euo pipefail`，不含任何寫死密碼，一律讀取 `.env`）：
+     - `deploy/init-dirs.sh`：建立 `${NODEMIND_DATA_DIR}/{mssql,uploads,dataprotection-keys,backups}`，並設定正確擁有者權限（`mssql` UID `10001:0`、`uploads` 與 `dataprotection-keys` 對應 `Dockerfile` 非 root UID、`chmod 600 .env`）。
+     - `deploy/backup.sh`：透過 `docker compose exec -T db` 執行 SQL Server **`BACKUP DATABASE [實際庫名] TO DISK = N'/backups/...' WITH COMPRESSION, CHECKSUM, INIT`**（先檢查 Express 版是否支援 `WITH COMPRESSION` — **重要：SQL Server Express 版不支援備份壓縮 `WITH COMPRESSION`，請先確認並避免寫入會失敗的語法，改為產生 `.bak` 後於主機端用 `gzip` 壓縮**！），接著連同 `uploads/` 與 `dataprotection-keys/` 打包為單一帶時間戳記的備份歸檔並輸出 `.sha256` 校驗檔；同時支援選用參數 `--dest /mnt/cold-backup/nodemind` 方便日後直接同步至外接冷備份硬碟，並保留最近 N 份自動輪替（預設不刪 `.env` 明文或清楚提醒 `.env` 須另行加密備份）。
+     - `deploy/restore.sh`（或寫入清楚說明）：說明在全新/災難復原 Linux 主機上如何還原 `.bak`、`uploads/`、`dataprotection-keys/` 與 `.env`。
+
+---
+
+## 任務二：產出 `DEPLOY.md`（部署與備份手冊）
+
+建立精簡實用的 `DEPLOY.md`，涵蓋：
+1. 檔案與持久化目錄對照表（主機路徑 ↔ 容器路徑 ↔ 擁有者 UID ↔ 備份方式）。
+2. Ubuntu Linux Server 首次部署步驟（含 `git clone` / 建置 Image、`.env` 填寫、`init-dirs.sh`、`docker compose up -d --build`）。
+3. 反向代理（Cloudflare Tunnel / Nginx）設定重點與 Google Cloud Console 需補登的 `https://<網域>/signin-google` URI。
+4. 未來整機資料備份與還原 SOP（特別提醒「勿熱拷貝活體 `.mdf`」與「`.env` 遺失會影響舊密碼 Pepper 與 DataProtection 還原」）。
+5. 後續更新版次流程（先備份 → `git pull` → `docker compose up -d --build` → 驗證 `/healthz` 與 Log）。
+
+---
+
+## 任務三：實測驗證與回報清單
+
+請實際執行可行的驗證項目並逐項回報（**若本機環境未安裝 Docker daemon，請誠實註明並執行 `bash -n`、設定語法檢核與 `dotnet build`，不可虛構已成功跑過 `docker build`**）：
+- [ ] 部署阻礙與檔案位置體檢報告（附確切檔案與行號，確認無任何狀態寫死在容器層）。
+- [ ] `Program.cs` 已支援 DataProtection Keys 持久化、`/healthz` 健康檢查、`LoadDotEnv()` 不會破壞容器注入、`MultipleActiveResultSets=False`、反向代理 HTTPS `ForwardedHeaders` 完整檢查。
+- [ ] `Dockerfile` 非 root UID、權限、`.dockerignore` 排除敏感與暫存檔檢查通過。
+- [ ] `docker-compose.yml` 改用統一 Bind Mount、`MSSQL_PID=Express`、記憶體上限、`1433` 不暴露公網、Log 輪替、所有 `.env` 鍵名與程式碼完全一致。
+- [ ] `deploy/init-dirs.sh` 與 `deploy/backup.sh` 通過語法檢查（如 `bash -n`），**且未對 SQL Server Express 誤用 `WITH COMPRESSION`**。
+- [ ] `dotnet build NodeMind.sln --no-restore` 通過（0 錯誤、0 警告）；`wwwroot/js/*.js` 跨檔 `import`/`export` 檢查 0 錯誤。
+- [ ] 若本機有 Docker：執行 `docker compose config` 與 `docker build` 確認成功產出 Linux Image。
+- [ ] 明確回報「**目前是否已可部署**」以及「**上線前使用者仍須手動完成的項目**」（例如填入正式 `.env`、Cloudflare Tunnel 路由、Google Console 正式 Redirect URI、`Legal:*` 聯絡資訊）。
+""""""""""

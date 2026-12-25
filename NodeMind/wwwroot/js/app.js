@@ -237,10 +237,71 @@ contextMenu = new ContextMenuManager(store, canvas, {
     toggleOutline: () => outline.toggle(),
     toggleStickyVisibility: () => toggleStickyNotesVisibility(),
     saveDiagram: () => saveCurrentDiagram(),
-    exportPng: () => exportDiagramToPng(store),
-    exportSvg: () => exportDiagramSvg(store),
-    exportJson: () => exportDiagramJson(store)
+    exportPng: () => exportDiagramToPng(store, getExportOptions()),
+    exportSvg: () => exportDiagramSvg(store, getExportOptions()),
+    exportJson: () => exportDiagramJson(store, getExportOptions())
 });
+
+const exportPrefs = {
+    scope: 'all',          // 'all' | 'current'
+    includeCollapsed: false
+};
+
+function getExportOptions() {
+    return {
+        scope: exportPrefs.scope,
+        includeCollapsed: exportPrefs.scope === 'all' && exportPrefs.includeCollapsed
+    };
+}
+
+function getActiveScopeDisplayName() {
+    const sc = store.getScopeContainer();
+    if (!sc) return t('breadcrumb.root');
+    return (sc.title || '').trim() || t('node.defaultContainerTitle');
+}
+
+function syncExportScopeUi() {
+    const isAll = exportPrefs.scope !== 'current';
+    const scopeName = getActiveScopeDisplayName();
+
+    document.querySelectorAll('[data-export-scope]').forEach(btn => {
+        const active = btn.dataset.exportScope === exportPrefs.scope;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-checked', String(active));
+    });
+
+    const nameEl1 = document.getElementById('export-current-scope-name');
+    const nameEl2 = document.getElementById('mobile-export-current-scope-name');
+    if (nameEl1) { nameEl1.textContent = scopeName; nameEl1.title = scopeName; }
+    if (nameEl2) { nameEl2.textContent = scopeName; nameEl2.title = scopeName; }
+
+    const chk1 = document.getElementById('chk-export-expand-collapsed');
+    const chk2 = document.getElementById('chk-mobile-export-expand-collapsed');
+    if (chk1) { chk1.checked = exportPrefs.includeCollapsed; chk1.disabled = !isAll; }
+    if (chk2) { chk2.checked = exportPrefs.includeCollapsed; chk2.disabled = !isAll; }
+
+    document.getElementById('export-expand-collapsed-wrap')?.classList.toggle('is-disabled', !isAll);
+    document.getElementById('mobile-export-expand-collapsed-wrap')?.classList.toggle('is-disabled', !isAll);
+
+    const mainBtn = document.getElementById('btn-download-main');
+    if (mainBtn) {
+        mainBtn.title = isAll
+            ? t('export.mainTooltipAll')
+            : t('export.mainTooltipCurrent', { scope: scopeName });
+    }
+}
+
+let focusBarResizeObserver = null;
+function syncFocusBarHeightVar() {
+    const bar = document.getElementById('scope-breadcrumb');
+    const h = (bar && !bar.hidden)
+        ? Math.ceil(bar.getBoundingClientRect().height || bar.offsetHeight || 0)
+        : 0;
+    const px = `${h}px`;
+    document.documentElement?.style?.setProperty('--nm-focus-bar-height', px);
+    shell?.style?.setProperty('--nm-focus-bar-height', px);
+    hintController?.syncSafePosition?.();
+}
 
 function closeMobileMenu() {
     const overlay = document.getElementById('mobile-nav-overlay');
@@ -291,11 +352,18 @@ function renderBreadcrumb() {
     const bar = document.getElementById('scope-breadcrumb');
     const workspace = document.getElementById('workspace-main');
     if (!bar) return;
+
+    if (!focusBarResizeObserver && typeof ResizeObserver === 'function') {
+        focusBarResizeObserver = new ResizeObserver(() => syncFocusBarHeightVar());
+        focusBarResizeObserver.observe(bar);
+    }
+
     if (!store.currentScopeParentId) {
         bar.hidden = true;
         bar.classList.remove('is-focus-edit');
         bar.replaceChildren();
         workspace?.classList.remove('is-focus-scope');
+        syncFocusBarHeightVar();
         return;
     }
 
@@ -305,13 +373,16 @@ function renderBreadcrumb() {
     workspace?.classList.toggle('is-focus-scope', isEdit);
     bar.replaceChildren();
 
-    const leftGroup = document.createElement('div');
-    leftGroup.className = 'nm-crumb-left';
+    const topRow = document.createElement('div');
+    topRow.className = 'nm-crumb-left nm-crumb-row-top';
 
     const pill = document.createElement('span');
     pill.className = isEdit ? 'nm-focus-pill' : 'nm-focus-pill is-view';
     pill.textContent = isEdit ? `${t('breadcrumb.focusEditing')}：` : `${t('breadcrumb.viewingScope')}：`;
-    leftGroup.appendChild(pill);
+    topRow.appendChild(pill);
+
+    const trail = document.createElement('div');
+    trail.className = 'nm-crumb-trail';
 
     const crumbs = store.getScopeBreadcrumb();
     crumbs.forEach((c, idx) => {
@@ -319,7 +390,7 @@ function renderBreadcrumb() {
             const slash = document.createElement('span');
             slash.className = 'nm-crumb-sep';
             slash.textContent = '/';
-            leftGroup.appendChild(slash);
+            trail.appendChild(slash);
         }
         const isLast = idx === crumbs.length - 1;
         const btn = document.createElement('button');
@@ -329,8 +400,9 @@ function renderBreadcrumb() {
         if (!isLast) {
             btn.addEventListener('click', () => store.setScope(c.id));
         }
-        leftGroup.appendChild(btn);
+        trail.appendChild(btn);
     });
+    topRow.appendChild(trail);
 
     const rightGroup = document.createElement('div');
     rightGroup.className = 'nm-crumb-right';
@@ -356,7 +428,18 @@ function renderBreadcrumb() {
     backBtn.addEventListener('click', () => canvas.exitScopeAnimated());
     rightGroup.appendChild(backBtn);
 
-    bar.append(leftGroup, rightGroup);
+    bar.append(topRow, rightGroup);
+
+    // Auto-scroll breadcrumb trail to the rightmost active container
+    trail.scrollLeft = trail.scrollWidth;
+    if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+            trail.scrollLeft = trail.scrollWidth;
+            syncFocusBarHeightVar();
+        });
+    } else {
+        syncFocusBarHeightVar();
+    }
 }
 
 function updateStatusPill() {
@@ -510,6 +593,7 @@ function updateUiState() {
     });
 
     renderBreadcrumb();
+    syncExportScopeUi();
     updateStatusPill();
 }
 
@@ -878,19 +962,36 @@ function bindWorkspaceEvents() {
         store.setMode(store.isEditMode() ? 'view' : 'edit');
     });
 
-    document.getElementById('btn-download-main')?.addEventListener('click', () => exportDiagramToPng(store));
+    document.getElementById('btn-download-main')?.addEventListener('click', () => exportDiagramToPng(store, getExportOptions()));
     const btnDlCaret = document.getElementById('btn-download-menu');
     const dlMenu = document.getElementById('download-dropdown-menu');
     btnDlCaret?.addEventListener('click', (e) => {
         e.stopPropagation();
         const willOpen = dlMenu.hidden;
         closeAllDropdowns();
+        if (willOpen) syncExportScopeUi();
         dlMenu.hidden = !willOpen;
         btnDlCaret.setAttribute('aria-expanded', String(willOpen));
     });
-    document.getElementById('btn-export-png')?.addEventListener('click', () => { closeAllDropdowns(); exportDiagramToPng(store); });
-    document.getElementById('btn-export-svg')?.addEventListener('click', () => { closeAllDropdowns(); exportDiagramSvg(store); });
-    document.getElementById('btn-export-json')?.addEventListener('click', () => { closeAllDropdowns(); exportDiagramJson(store); });
+    // Prevent scope option clicks inside download dropdown from prematurely closing the menu
+    document.getElementById('export-scope-box')?.addEventListener('click', (e) => e.stopPropagation());
+    document.querySelectorAll('[data-export-scope]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            exportPrefs.scope = btn.dataset.exportScope === 'current' ? 'current' : 'all';
+            syncExportScopeUi();
+        });
+    });
+    const onExpandCollapsedChange = (e) => {
+        exportPrefs.includeCollapsed = Boolean(e.target.checked);
+        syncExportScopeUi();
+    };
+    document.getElementById('chk-export-expand-collapsed')?.addEventListener('change', onExpandCollapsedChange);
+    document.getElementById('chk-mobile-export-expand-collapsed')?.addEventListener('change', onExpandCollapsedChange);
+
+    document.getElementById('btn-export-png')?.addEventListener('click', () => { closeAllDropdowns(); exportDiagramToPng(store, getExportOptions()); });
+    document.getElementById('btn-export-svg')?.addEventListener('click', () => { closeAllDropdowns(); exportDiagramSvg(store, getExportOptions()); });
+    document.getElementById('btn-export-json')?.addEventListener('click', () => { closeAllDropdowns(); exportDiagramJson(store, getExportOptions()); });
 
     document.getElementById('btn-toggle-outline')?.addEventListener('click', () => outline.toggle());
     document.getElementById('btn-close-outline')?.addEventListener('click', () => outline.toggle(false));
@@ -924,9 +1025,9 @@ function bindWorkspaceEvents() {
     document.getElementById('btn-mobile-duplicate')?.addEventListener('click', () => { closeMobileMenu(); document.getElementById('btn-duplicate-diagram')?.click(); });
     document.getElementById('btn-mobile-share')?.addEventListener('click', () => { closeMobileMenu(); document.getElementById('btn-share-diagram')?.click(); });
     document.getElementById('btn-mobile-delete')?.addEventListener('click', () => { closeMobileMenu(); document.getElementById('btn-delete-diagram')?.click(); });
-    document.getElementById('btn-mobile-export-png')?.addEventListener('click', () => { closeMobileMenu(); exportDiagramToPng(store); });
-    document.getElementById('btn-mobile-export-svg')?.addEventListener('click', () => { closeMobileMenu(); exportDiagramSvg(store); });
-    document.getElementById('btn-mobile-export-json')?.addEventListener('click', () => { closeMobileMenu(); exportDiagramJson(store); });
+    document.getElementById('btn-mobile-export-png')?.addEventListener('click', () => { closeMobileMenu(); exportDiagramToPng(store, getExportOptions()); });
+    document.getElementById('btn-mobile-export-svg')?.addEventListener('click', () => { closeMobileMenu(); exportDiagramSvg(store, getExportOptions()); });
+    document.getElementById('btn-mobile-export-json')?.addEventListener('click', () => { closeMobileMenu(); exportDiagramJson(store, getExportOptions()); });
     document.getElementById('btn-mobile-import-json')?.addEventListener('click', () => { closeMobileMenu(); document.getElementById('btn-import-json')?.click(); });
 
     // Mobile Circular Top-Left Toolbar Toggle + Desktop Width Restoration
@@ -942,6 +1043,7 @@ function bindWorkspaceEvents() {
             setMobileToolbarExpanded(false);
             closeMobileMenu();
         }
+        syncFocusBarHeightVar();
     });
 
     document.getElementById('btn-toggle-theme')?.addEventListener('click', () => {

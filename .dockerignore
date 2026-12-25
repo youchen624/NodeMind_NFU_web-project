@@ -2,8 +2,11 @@
 .vs/
 **/bin/
 **/obj/
-NodeMind/App_Data/
+**/App_Data/
 App_Data/
+data/
+backups/
+deploy/
 .env
 .env.*
 !.env.example
@@ -12,6 +15,9 @@ App_Data/
 *.log
 *.mdf
 *.ldf
+*.bak
+*.zip
 plans/
 plan.md
 prompt.txt
+DEPLOY.md

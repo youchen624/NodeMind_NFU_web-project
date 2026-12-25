@@ -109,7 +109,22 @@
                             <svg viewBox="0 0 12 12" width="10" height="10"><path d="M3 4.5l3 3.5 3-3.5z" fill="currentColor"/></svg>
                         </button>
                     </div>
-                    <div class="nm-dropdown-menu nm-download-menu" id="download-dropdown-menu" hidden>
+                    <div class="nm-dropdown-menu nm-dropdown-right nm-download-menu" id="download-dropdown-menu" hidden>
+                        <div class="nm-export-scope-box" id="export-scope-box">
+                            <div class="nm-export-scope-title" data-i18n="export.scopeLabel">匯出範圍</div>
+                            <div class="nm-export-scope-tabs" role="radiogroup" aria-label="Export scope">
+                                <button type="button" class="nm-export-scope-btn active" id="btn-export-scope-all" data-export-scope="all" role="radio" aria-checked="true" data-i18n="export.scopeAll">全部層級</button>
+                                <button type="button" class="nm-export-scope-btn" id="btn-export-scope-current" data-export-scope="current" role="radio" aria-checked="false">
+                                    <span data-i18n="export.scopeCurrent">僅當前層級</span>
+                                    <span class="nm-export-scope-sub" id="export-current-scope-name">根畫布</span>
+                                </button>
+                            </div>
+                            <label class="nm-export-check-row" id="export-expand-collapsed-wrap">
+                                <input type="checkbox" id="chk-export-expand-collapsed" />
+                                <span data-i18n="export.includeCollapsed">一併展開已收合容器</span>
+                            </label>
+                        </div>
+                        <div class="nm-menu-sep"></div>
                         <button type="button" class="nm-menu-item" id="btn-export-png" data-i18n="nav.downloadPng">下載 PNG</button>
                         <button type="button" class="nm-menu-item" id="btn-export-svg" data-i18n="nav.downloadSvg">下載 SVG</button>
                         <button type="button" class="nm-menu-item" id="btn-export-json" data-i18n="nav.downloadJson">下載 JSON</button>
@@ -185,6 +200,19 @@
 
             <div class="nm-mobile-section">
                 <div class="nm-mobile-section-title" data-i18n="mobile.exportImport">匯出與匯入</div>
+                <div class="nm-export-scope-box nm-export-scope-mobile" id="mobile-export-scope-box">
+                    <div class="nm-export-scope-tabs" role="radiogroup" aria-label="Mobile export scope">
+                        <button type="button" class="nm-export-scope-btn active" id="btn-mobile-export-scope-all" data-export-scope="all" role="radio" aria-checked="true" data-i18n="export.scopeAll">全部層級</button>
+                        <button type="button" class="nm-export-scope-btn" id="btn-mobile-export-scope-current" data-export-scope="current" role="radio" aria-checked="false">
+                            <span data-i18n="export.scopeCurrent">僅當前層級</span>
+                            <span class="nm-export-scope-sub" id="mobile-export-current-scope-name">根畫布</span>
+                        </button>
+                    </div>
+                    <label class="nm-export-check-row" id="mobile-export-expand-collapsed-wrap">
+                        <input type="checkbox" id="chk-mobile-export-expand-collapsed" />
+                        <span data-i18n="export.includeCollapsed">一併展開已收合容器</span>
+                    </label>
+                </div>
                 <div class="nm-mobile-actions-grid">
                     <button type="button" class="nm-btn" id="btn-mobile-export-png" data-i18n="nav.downloadPng">下載 PNG</button>
                     <button type="button" class="nm-btn" id="btn-mobile-export-svg" data-i18n="nav.downloadSvg">下載 SVG</button>

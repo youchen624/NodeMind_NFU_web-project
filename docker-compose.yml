@@ -1,58 +1,72 @@
 services:
   db:
-    image: mcr.microsoft.com/mssql/server:2022-latest
+    image: ${MSSQL_IMAGE:-mcr.microsoft.com/mssql/server:2022-CU16-ubuntu-22.04}
     container_name: nodemind-db
     restart: unless-stopped
+    mem_limit: ${MSSQL_MEM_LIMIT:-2560m}
     environment:
       ACCEPT_EULA: "Y"
-      MSSQL_PID: "Express"
-      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD}"
-    ports:
-      - "${MSSQL_HOST_BIND:-127.0.0.1}:${MSSQL_HOST_PORT:-14333}:1433"
+      MSSQL_PID: "${MSSQL_PID:-Express}"
+      MSSQL_MEMORY_LIMIT_MB: "${MSSQL_MEMORY_LIMIT_MB:-2048}"
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:?MSSQL_SA_PASSWORD is required in .env}"
+    # 預設僅限 Docker 內部網路存取 SQL Server，不對主機/公網暴露 1433；僅於本機除錯需要時解除下方註解：
+    # ports:
+    #   - "127.0.0.1:${MSSQL_HOST_PORT:-14333}:1433"
     volumes:
-      - nodemind_mssql_data:/var/opt/mssql
+      - ${NODEMIND_DATA_DIR:-./data}/mssql:/var/opt/mssql
+      - ${NODEMIND_DATA_DIR:-./data}/backups:/backups
     healthcheck:
       test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q \"SELECT 1\" || exit 1"]
       interval: 10s
       timeout: 5s
-      retries: 12
-      start_period: 20s
+      retries: 15
+      start_period: 25s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   app:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: nodemind-app:1.0.0
+    pull_policy: never
     container_name: nodemind-app
     restart: unless-stopped
+    mem_limit: ${APP_MEM_LIMIT:-768m}
     depends_on:
       db:
         condition: service_healthy
     ports:
-      - "${APP_HOST_PORT:-8080}:8080"
+      - "${NODEMIND_BIND_ADDR:-127.0.0.1}:${NODEMIND_PORT:-8080}:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: "${ASPNETCORE_ENVIRONMENT:-Production}"
-      ConnectionStrings__DefaultConnection: "Server=db,1433;Database=NodeMindDb;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;MultipleActiveResultSets=true;"
-      Database__AutoMigrate: "true"
-      SECURITY__PASSWORD_PEPPER: "${SECURITY__PASSWORD_PEPPER}"
-      SECURITY__SESSION_SIGNING_KEY: "${SECURITY__SESSION_SIGNING_KEY}"
+      ConnectionStrings__DefaultConnection: "Server=db,1433;Database=${MSSQL_DB_NAME:-NodeMindDb};User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;MultipleActiveResultSets=False;"
+      Database__AutoMigrate: "${DATABASE_AUTO_MIGRATE:-true}"
+      SECURITY__PASSWORD_PEPPER: "${SECURITY__PASSWORD_PEPPER:?SECURITY__PASSWORD_PEPPER is required in .env}"
+      SECURITY__SESSION_SIGNING_KEY: "${SECURITY__SESSION_SIGNING_KEY:?SECURITY__SESSION_SIGNING_KEY is required in .env}"
       Security__Argon2MemorySizeKb: "${SECURITY_ARGON2_MEMORY_KB:-65536}"
       Security__Argon2Iterations: "${SECURITY_ARGON2_ITERATIONS:-3}"
       Security__Argon2DegreeOfParallelism: "${SECURITY_ARGON2_PARALLELISM:-2}"
-      Security__SessionIdleTimeoutMinutes: "${SECURITY_SESSION_IDLE_MINUTES:-30}"
+      Security__SessionIdleTimeoutMinutes: "${SECURITY__SESSION_IDLE_TIMEOUT_MINUTES:-30}"
       Security__StrictDeviceRegister: "${SECURITY_STRICT_DEVICE_REGISTER:-true}"
       Security__StrictDeviceFingerprintCheck: "${SECURITY_STRICT_DEVICE_FINGERPRINT:-true}"
-      Authentication__Google__ClientId: "${Authentication__Google__ClientId:-}"
-      Authentication__Google__ClientSecret: "${Authentication__Google__ClientSecret:-}"
-      Auth__AllowLegacyPasswordLogin: "${AUTH_ALLOW_LEGACY_PASSWORD_LOGIN:-false}"
+      Authentication__Google__ClientId: "${AUTHENTICATION__GOOGLE__CLIENTID:-}"
+      Authentication__Google__ClientSecret: "${AUTHENTICATION__GOOGLE__CLIENTSECRET:-}"
+      Auth__AllowLegacyPasswordLogin: "${AUTH__ALLOWLEGACYPASSWORDLOGIN:-false}"
       Storage__UploadPath: "/data/uploads"
-      Storage__MaxImageBytes: "${STORAGE_MAX_IMAGE_BYTES:-10485760}"
-      Legal__OperatorName: "${LEGAL_OPERATOR_NAME:-圖網 NodeMind}"
-      Legal__ContactEmail: "${LEGAL_CONTACT_EMAIL:-}"
-      Legal__EffectiveDate: "${LEGAL_EFFECTIVE_DATE:-2026-12-25}"
-      Legal__GoverningLaw: "${LEGAL_GOVERNING_LAW:-}"
+      Storage__DataProtectionKeysPath: "/data/dataprotection-keys"
+      Storage__MaxImageBytes: "${STORAGE__MAXIMAGEBYTES:-10485760}"
+      ReverseProxy__KnownProxies: "${REVERSEPROXY__KNOWNPROXIES:-}"
+      ReverseProxy__KnownNetworks: "${REVERSEPROXY__KNOWNNETWORKS:-}"
+      Legal__OperatorName: "${LEGAL__OPERATORNAME:-圖網 NodeMind}"
+      Legal__ContactEmail: "${LEGAL__CONTACTEMAIL:-}"
+      Legal__EffectiveDate: "${LEGAL__EFFECTIVEDATE:-2026-12-25}"
+      Legal__GoverningLaw: "${LEGAL__GOVERNINGLAW:-}"
     volumes:
-      - nodemind_uploads:/data/uploads
-
-volumes:
-  nodemind_mssql_data:
-  nodemind_uploads:
+      - ${NODEMIND_DATA_DIR:-./data}/uploads:/data/uploads
+      - ${NODEMIND_DATA_DIR:-./data}/dataprotection-keys:/data/dataprotection-keys
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

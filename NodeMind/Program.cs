@@ -1,6 +1,7 @@
 using System.Net;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
@@ -14,52 +15,59 @@ var builder = WebApplication.CreateBuilder(args);
 
 static void LoadDotEnv()
 {
-    var dir = new DirectoryInfo(Directory.GetCurrentDirectory());
-    string? envPath = null;
-
-    // 從目前工作目錄往上找（最多到專案根目錄為止，避免誤讀專案外的 .env）
-    for (var i = 0; i < 5 && dir is not null; i++, dir = dir.Parent)
+    try
     {
-        var candidate = Path.Combine(dir.FullName, ".env");
-        if (File.Exists(candidate))
+        var dir = new DirectoryInfo(Directory.GetCurrentDirectory());
+        string? envPath = null;
+
+        // 從目前工作目錄往上找（最多到專案根目錄為止，避免誤讀專案外的 .env）
+        for (var i = 0; i < 5 && dir is not null; i++, dir = dir.Parent)
         {
-            envPath = candidate;
-            break;
+            var candidate = Path.Combine(dir.FullName, ".env");
+            if (File.Exists(candidate))
+            {
+                envPath = candidate;
+                break;
+            }
+            if (File.Exists(Path.Combine(dir.FullName, "NodeMind.sln")) ||
+                Directory.Exists(Path.Combine(dir.FullName, ".git")))
+            {
+                break;
+            }
         }
-        if (File.Exists(Path.Combine(dir.FullName, "NodeMind.sln")) ||
-            Directory.Exists(Path.Combine(dir.FullName, ".git")))
+
+        if (envPath is null) return;
+
+        foreach (var rawLine in File.ReadAllLines(envPath))
         {
-            break;
+            var line = rawLine.Trim();
+            if (line.Length == 0 || line.StartsWith('#')) continue;
+            if (line.StartsWith("export ", StringComparison.Ordinal))
+                line = line[7..].TrimStart();
+
+            var sep = line.IndexOf('=');
+            if (sep <= 0) continue;
+
+            var key = line[..sep].Trim();
+            var value = line[(sep + 1)..].Trim();
+
+            if (value.Length >= 2 &&
+                ((value[0] == '"' && value[^1] == '"') ||
+                 (value[0] == '\'' && value[^1] == '\'')))
+            {
+                value = value[1..^1];
+            }
+
+            // 不覆寫系統或 Docker 容器已經注入的環境變數
+            if (Environment.GetEnvironmentVariable(key) is null)
+            {
+                Environment.SetEnvironmentVariable(key, value);
+            }
         }
     }
-
-    if (envPath is null) return;
-
-    foreach (var rawLine in File.ReadAllLines(envPath))
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
     {
-        var line = rawLine.Trim();
-        if (line.Length == 0 || line.StartsWith('#')) continue;
-        if (line.StartsWith("export ", StringComparison.Ordinal))
-            line = line[7..].TrimStart();
-
-        var sep = line.IndexOf('=');
-        if (sep <= 0) continue;
-
-        var key = line[..sep].Trim();
-        var value = line[(sep + 1)..].Trim();
-
-        if (value.Length >= 2 &&
-            ((value[0] == '"' && value[^1] == '"') ||
-             (value[0] == '\'' && value[^1] == '\'')))
-        {
-            value = value[1..^1];
-        }
-
-        // 不覆寫系統或 Docker 容器已經注入的環境變數
-        if (Environment.GetEnvironmentVariable(key) is null)
-        {
-            Environment.SetEnvironmentVariable(key, value);
-        }
+        // Safe no-op in hardened containers where parent directories are unreadable
     }
 }
 
@@ -95,25 +103,78 @@ builder.Services.Configure<GoogleAuthOptions>(options =>
 builder.Services.Configure<StorageOptions>(
     builder.Configuration.GetSection(StorageOptions.SectionName));
 
+// Persist ASP.NET Core DataProtection keys so OAuth handshake cookies & CSRF tokens survive container rebuilds
+var rawDpKeysPath = builder.Configuration["Storage:DataProtectionKeysPath"];
+if (string.IsNullOrWhiteSpace(rawDpKeysPath))
+{
+    rawDpKeysPath = "App_Data/dataprotection-keys";
+}
+string resolvedDpKeysPath = Path.IsPathRooted(rawDpKeysPath)
+    ? rawDpKeysPath
+    : Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, rawDpKeysPath));
+Directory.CreateDirectory(resolvedDpKeysPath);
+builder.Services.AddDataProtection()
+    .SetApplicationName("NodeMind")
+    .PersistKeysToFileSystem(new DirectoryInfo(resolvedDpKeysPath));
+
 builder.Services.Configure<LegalOptions>(
     builder.Configuration.GetSection(LegalOptions.SectionName));
 
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
-    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-    var configuredProxies = builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>();
-    if (configuredProxies is { Length: > 0 })
+    options.ForwardedHeaders =
+        ForwardedHeaders.XForwardedFor |
+        ForwardedHeaders.XForwardedProto |
+        ForwardedHeaders.XForwardedHost;
+
+    static IEnumerable<string> ReadEntries(IConfiguration config, params string[] keys)
     {
-        foreach (var rawIp in configuredProxies)
+        foreach (var k in keys)
         {
-            if (IPAddress.TryParse(rawIp?.Trim(), out var ip))
+            var arr = config.GetSection(k).Get<string[]>();
+            if (arr is { Length: > 0 })
+            {
+                foreach (var item in arr)
+                    if (!string.IsNullOrWhiteSpace(item)) yield return item.Trim();
+            }
+            else
+            {
+                var raw = config[k];
+                if (!string.IsNullOrWhiteSpace(raw))
+                {
+                    foreach (var part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                        yield return part;
+                }
+            }
+        }
+    }
+
+    var proxyIps = ReadEntries(builder.Configuration, "ReverseProxy:KnownProxies", "ForwardedHeaders:KnownProxies").ToList();
+    var proxyCidrs = ReadEntries(builder.Configuration, "ReverseProxy:KnownNetworks", "ForwardedHeaders:KnownNetworks").ToList();
+
+    if (proxyIps.Count > 0 || proxyCidrs.Count > 0)
+    {
+        foreach (var rawIp in proxyIps)
+        {
+            if (IPAddress.TryParse(rawIp, out var ip))
             {
                 options.KnownProxies.Add(ip);
+            }
+        }
+        foreach (var rawCidr in proxyCidrs)
+        {
+            var parts = rawCidr.Split('/');
+            if (parts.Length == 2 &&
+                IPAddress.TryParse(parts[0].Trim(), out var netIp) &&
+                int.TryParse(parts[1].Trim(), out int prefixLen))
+            {
+                options.KnownNetworks.Add(new Microsoft.AspNetCore.HttpOverrides.IPNetwork(netIp, prefixLen));
             }
         }
     }
     else
     {
+        // When no explicit proxy IPs/CIDRs are configured, trust reverse proxy headers (e.g., Cloudflare Tunnel / Nginx on Docker bridge)
         options.KnownNetworks.Clear();
         options.KnownProxies.Clear();
     }
@@ -287,6 +348,9 @@ app.UseRateLimiter();
 
 app.UseAuthentication();
 app.UseAuthorization();
+
+// Lightweight anonymous health check for Docker HEALTHCHECK & reverse proxy probes (no secrets or DB details exposed)
+app.MapGet("/healthz", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 
 app.MapControllers();
 app.MapControllerRoute(

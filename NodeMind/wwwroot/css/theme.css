@@ -4313,3 +4313,211 @@ body.nm-canvas-page {
         color: #1d4ed8 !important;
     }
 }
+
+
+/* ==========================================================================
+   v7 Additions: Mobile 2-Row Focus Breadcrumb Bar & Export Scope Controls
+   ========================================================================== */
+.nm-crumb-row-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.nm-crumb-trail {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    white-space: nowrap;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+}
+
+.nm-crumb-trail::-webkit-scrollbar {
+    display: none;
+}
+
+.nm-crumb-right {
+    flex-shrink: 0;
+}
+
+/* Export Scope Selector inside Download Split Dropdown & Mobile Sheet */
+.nm-download-menu {
+    min-width: 232px;
+}
+
+.nm-export-scope-box {
+    padding: 8px 10px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.nm-export-scope-mobile {
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    background: var(--bg-elevated);
+}
+
+.nm-export-scope-title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: var(--text-muted);
+}
+
+.nm-export-scope-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+}
+
+.nm-export-scope-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    min-height: 36px;
+    padding: 4px 6px;
+    border-radius: 7px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    min-width: 0;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.nm-export-scope-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+
+.nm-export-scope-btn.active {
+    background: var(--bg-active);
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.nm-export-scope-sub {
+    display: block;
+    max-width: 100%;
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nm-export-scope-btn.active .nm-export-scope-sub {
+    color: var(--text-primary);
+    opacity: 0.85;
+}
+
+.nm-export-check-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    cursor: pointer;
+    user-select: none;
+    padding: 2px 2px 0;
+}
+
+.nm-export-check-row input[type="checkbox"] {
+    accent-color: var(--accent);
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.nm-export-check-row.is-disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.nm-export-check-row.is-disabled input[type="checkbox"] {
+    cursor: not-allowed;
+}
+
+.nm-menu-sep {
+    height: 1px;
+    margin: 4px 0;
+    background: var(--border-subtle);
+}
+
+/* Mobile Focus Bar Strict Two-Row Layout (<= 768px) */
+@media (max-width: 768px) {
+    .nm-breadcrumb-bar {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        justify-content: flex-start;
+        height: auto;
+        min-height: 0;
+        gap: 6px;
+        padding: 6px 10px;
+        box-sizing: border-box;
+        width: 100%;
+        overflow: visible;
+    }
+
+    .nm-breadcrumb-bar[hidden] {
+        display: none !important;
+    }
+
+    .nm-crumb-row-top {
+        width: 100%;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .nm-focus-pill {
+        flex-shrink: 0;
+        white-space: nowrap;
+    }
+
+    .nm-crumb-trail {
+        min-width: 0;
+        flex: 1 1 auto;
+        overflow-x: auto;
+        white-space: nowrap;
+        -webkit-overflow-scrolling: touch;
+        padding-bottom: 1px;
+    }
+
+    .nm-crumb-right {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        width: 100%;
+        flex-shrink: 0;
+    }
+
+    .nm-crumb-settings,
+    .nm-crumb-back {
+        flex-shrink: 0;
+        white-space: nowrap;
+        min-height: 30px;
+        height: auto;
+        padding: 4px 10px;
+        font-size: 12px;
+    }
+}

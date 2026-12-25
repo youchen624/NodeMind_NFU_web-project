@@ -48,7 +48,7 @@ public class DiagramService
 
     private const int MaxNodesPerDiagram = 2000;
     private const int MaxEdgesPerDiagram = 5000;
-    private const int MaxNestingDepth = 32;
+    private const int MaxNestingDepth = 256;
     private const int MaxNodeContentLength = 65536;
     private const int MaxWaypointsPerEdge = 100;
     private const int MaxWaypointsJsonLength = 16384;
