@@ -1,0 +1,230 @@
+@{
+    ViewData["Title"] = "圖網 NodeMind — SVG 規劃與心智圖工作區";
+    var isAuthenticated = User.Identity?.IsAuthenticated == true;
+}
+
+<div class="nm-landing-shell" data-page="landing" data-authenticated="@(isAuthenticated ? "true" : "false")">
+    <nav class="nm-nav nm-landing-nav" aria-label="Primary">
+        <div class="nm-nav-left">
+            <a href="/" class="nm-logo">
+                <img src="~/favicon.svg" asp-append-version="true" alt="" class="nm-logo-icon nm-brand-mark" width="28" height="28" />
+                <span class="nm-logo-text" data-i18n="app.brand">圖網 NodeMind</span>
+            </a>
+        </div>
+
+        <div class="nm-nav-right">
+            <div class="nm-theme-lang-stack">
+                <button type="button" class="nm-icon-btn nm-theme-btn" id="btn-landing-theme" data-i18n-title="nav.toggleTheme" title="切換深色 / 亮色模式">
+                    <svg viewBox="0 0 20 20" width="16" height="16"><path d="M10 3a7 7 0 107 7 5.5 5.5 0 01-7-7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+                </button>
+                <button type="button" class="nm-btn nm-btn-lang nm-lang-square" id="btn-landing-lang" data-i18n-title="nav.toggleLanguage" title="切換語系">中</button>
+            </div>
+
+            @if (isAuthenticated)
+            {
+                <a href="/diagrams" class="nm-btn nm-btn-ghost nm-nav-link" data-i18n="nav.diagramsManager">圖表管理</a>
+                <a href="/editor" class="nm-btn nm-btn-primary" data-i18n="landing.ctaContinue">繼續編輯</a>
+                <div class="nm-dropdown" id="account-menu-wrap">
+                    <button type="button" class="nm-btn nm-btn-account" id="btn-account-menu">
+                        <span class="nm-avatar" id="account-avatar">?</span>
+                        <span class="nm-account-name" id="account-username">...</span>
+                    </button>
+                    <div class="nm-dropdown-menu nm-dropdown-right" id="account-dropdown-menu" hidden>
+                        <div class="nm-menu-header" id="account-email"></div>
+                        <a href="/diagrams" class="nm-menu-item" data-i18n="nav.diagramsManager">圖表管理</a>
+                        <a href="/profile" class="nm-menu-item" data-i18n="nav.profile">個人資料 / 帳號設定</a>
+                        <button type="button" class="nm-menu-item nm-menu-danger" id="btn-logout" data-i18n="nav.logout">登出</button>
+                    </div>
+                </div>
+            }
+            else
+            {
+                <a href="/login" class="nm-btn nm-btn-primary" data-i18n="auth.loginBtn">登入</a>
+            }
+        </div>
+    </nav>
+
+    <main class="nm-landing-main">
+        <!-- Hero Section -->
+        <section class="nm-hero">
+            <div class="nm-hero-badge">
+                <span class="nm-hero-dot"></span>
+                <span data-i18n="landing.badge">純 SVG 向量引擎 · 巢狀群組鑽取 · 安全協作</span>
+            </div>
+            <h1 class="nm-hero-title" data-i18n="landing.heroTitle">用圖網 NodeMind，將複雜架構化繁為簡</h1>
+            <p class="nm-hero-subtitle" data-i18n="landing.heroSubtitle">專為系統架構規劃、流程設計與心智圖打造的純向量 Web 工具：支援多層容器無限放大鑽取、直角邊段自由拖曳、標記型便利貼與 PNG / SVG / JSON 一鍵輸出。</p>
+
+            <div class="nm-hero-cta">
+                @if (isAuthenticated)
+                {
+                    <a href="/diagrams" class="nm-btn nm-btn-primary nm-btn-lg" data-i18n="landing.ctaDiagrams">前往圖表管理</a>
+                    <a href="/editor" class="nm-btn nm-btn-lg" data-i18n="landing.ctaContinue">繼續編輯</a>
+                }
+                else
+                {
+                    <a href="/login" class="nm-btn nm-btn-primary nm-btn-lg nm-google-cta" data-i18n="landing.ctaGoogle">使用 Google 開始使用</a>
+                    <a href="#demo-showcase" class="nm-btn nm-btn-lg" data-i18n="landing.ctaDemo">預覽互動演示</a>
+                }
+            </div>
+        </section>
+
+        <!-- Scripted Looping Pure-SVG Demo Showcase -->
+        <section class="nm-demo-section" id="demo-showcase">
+            <div class="nm-demo-card">
+                <div class="nm-demo-topbar">
+                    <div class="nm-demo-dots">
+                        <span></span><span></span><span></span>
+                    </div>
+                    <div class="nm-demo-caption" id="demo-step-caption" data-i18n="landing.demoStep1">幕次 1：格線吸附建立系統節點</div>
+                    <div class="nm-demo-controls">
+                        <button type="button" class="nm-btn nm-btn-sm" id="btn-demo-toggle" data-i18n="landing.demoPause">暫停</button>
+                    </div>
+                </div>
+
+                <div class="nm-demo-stage" id="demo-stage">
+                    <svg id="landing-demo-svg" class="nm-demo-svg" viewBox="0 0 860 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="NodeMind interactive SVG workflow preview">
+                        <defs>
+                            <pattern id="demo-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+                                <circle cx="1" cy="1" r="1.15" class="nm-grid-dot" />
+                            </pattern>
+                            <marker id="demo-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                                <path d="M 0 1.2 L 9.2 5 L 0 8.8 z" fill="var(--accent)" />
+                            </marker>
+                            <marker id="demo-arrow-2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                                <path d="M 0 1.2 L 9.2 5 L 0 8.8 z" fill="#818cf8" />
+                            </marker>
+                        </defs>
+
+                        <rect x="0" y="0" width="860" height="420" fill="url(#demo-grid)" />
+
+                        <!-- Act 2 Edges -->
+                        <g id="demo-edges" class="demo-layer">
+                            <path d="M 220 140 L 290 140 L 290 140 L 340 140" fill="none" stroke="var(--accent)" stroke-width="2.4" marker-end="url(#demo-arrow)" class="demo-edge-path" />
+                            <rect x="248" y="128" width="64" height="20" rx="5" fill="var(--edge-label-bg)" stroke="var(--accent)" stroke-width="1" />
+                            <text x="280" y="142" text-anchor="middle" fill="var(--text-primary)" font-size="11" font-weight="600">HTTPS</text>
+
+                            <path d="M 520 140 L 570 140 L 570 140 L 610 140" fill="none" stroke="#818cf8" stroke-width="2.4" marker-end="url(#demo-arrow-2)" class="demo-edge-path" />
+                            <path d="M 430 185 C 430 235, 430 245, 430 276" fill="none" stroke="var(--accent)" stroke-width="2.4" stroke-dasharray="6 4" marker-end="url(#demo-arrow)" class="demo-edge-path" />
+                        </g>
+
+                        <!-- Act 1 Core Nodes -->
+                        <g id="demo-nodes" class="demo-layer">
+                            <g id="demo-node-1" class="demo-node">
+                                <rect x="60" y="102" width="160" height="76" rx="10" fill="var(--node-default-fill)" stroke="var(--accent)" stroke-width="2.2" />
+                                <text x="140" y="145" text-anchor="middle" fill="var(--text-primary)" font-size="14" font-weight="600" id="demo-txt-1">Web 前端介面</text>
+                            </g>
+                            <g id="demo-node-2" class="demo-node">
+                                <rect x="340" y="102" width="180" height="76" rx="10" fill="var(--node-default-fill)" stroke="var(--accent)" stroke-width="2.2" />
+                                <text x="430" y="145" text-anchor="middle" fill="var(--text-primary)" font-size="14" font-weight="600" id="demo-txt-2">API 閘道與授權</text>
+                            </g>
+                            <g id="demo-node-3" class="demo-node">
+                                <rect x="340" y="276" width="180" height="72" rx="36" fill="var(--node-default-fill)" stroke="#10b981" stroke-width="2.2" />
+                                <text x="430" y="317" text-anchor="middle" fill="var(--text-primary)" font-size="14" font-weight="600" id="demo-txt-3">SQL Server 資料層</text>
+                            </g>
+                        </g>
+
+                        <!-- Act 3 Nested Group Container (Collapsed -> Expanded Scaled SVG Preview) -->
+                        <g id="demo-container" class="demo-layer">
+                            <rect x="610" y="82" width="210" height="196" rx="12" fill="var(--node-default-fill)" stroke="#818cf8" stroke-width="2.2" />
+                            <text x="626" y="106" fill="var(--text-primary)" font-size="13" font-weight="700" id="demo-txt-4">結帳微服務</text>
+                            <!-- Corner Enter / Collapse icons -->
+                            <rect x="774" y="90" width="18" height="18" rx="4" fill="rgba(129,140,248,0.22)" />
+                            <path d="M 779 102 L 787 94 M 782 94 H 787 V 99" fill="none" stroke="var(--text-primary)" stroke-width="1.5" stroke-linecap="round" />
+                            <rect x="796" y="90" width="18" height="18" rx="4" fill="rgba(148,163,184,0.2)" />
+                            <path d="M 801 97 L 805 101 L 809 97" fill="none" stroke="var(--text-primary)" stroke-width="1.5" stroke-linecap="round" />
+                            <!-- Inner Scaled SVG Subflow -->
+                            <rect x="618" y="116" width="194" height="154" rx="8" fill="rgba(15,23,42,0.22)" />
+                            <g id="demo-container-inner">
+                                <rect x="634" y="136" width="70" height="40" rx="6" fill="var(--bg-elevated)" stroke="#38bdf8" stroke-width="1.6" />
+                                <text x="669" y="160" text-anchor="middle" fill="var(--text-primary)" font-size="10" font-weight="600">訂單驗證</text>
+                                <path d="M 704 156 L 730 156" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#demo-arrow)" />
+                                <rect x="730" y="136" width="70" height="40" rx="6" fill="var(--bg-elevated)" stroke="#10b981" stroke-width="1.6" />
+                                <text x="765" y="160" text-anchor="middle" fill="var(--text-primary)" font-size="10" font-weight="600">金流扣款</text>
+                                <path d="M 765 176 L 765 206" stroke="#818cf8" stroke-width="1.8" marker-end="url(#demo-arrow-2)" />
+                                <rect x="680" y="206" width="114" height="42" rx="6" fill="var(--bg-elevated)" stroke="#818cf8" stroke-width="1.6" />
+                                <text x="737" y="231" text-anchor="middle" fill="var(--text-primary)" font-size="10" font-weight="600">通知與寫入紀錄</text>
+                            </g>
+                        </g>
+
+                        <!-- Act 4 Sticky Note Marker & Export Badge -->
+                        <g id="demo-sticky" class="demo-layer">
+                            <path d="M 74 238 H 246 V 342 L 228 360 H 74 Z" fill="#fef08a" stroke="#eab308" stroke-width="1.8" />
+                            <path d="M 228 342 H 246 L 228 360 Z" fill="#fde047" stroke="#eab308" stroke-width="1.2" />
+                            <text x="90" y="264" fill="#713f12" font-size="11" font-weight="700" id="demo-sticky-badge">📌 便利貼標記</text>
+                            <text x="90" y="290" fill="#422006" font-size="12" font-weight="600" id="demo-sticky-line1">待確認：金流逾時重試</text>
+                            <text x="90" y="312" fill="#713f12" font-size="10.5" id="demo-sticky-line2">（不輸出至 PNG / SVG）</text>
+                        </g>
+
+                        <g id="demo-export-pill" class="demo-layer">
+                            <rect x="610" y="302" width="210" height="44" rx="10" fill="var(--bg-surface)" stroke="var(--accent)" stroke-width="1.6" />
+                            <text x="715" y="329" text-anchor="middle" fill="var(--accent)" font-size="12.5" font-weight="700" id="demo-export-txt">⬇ PNG · SVG · JSON</text>
+                        </g>
+
+                        <!-- Animated Simulated Pointer -->
+                        <g id="demo-cursor" transform="translate(140, 140)">
+                            <path d="M 0 0 L 0 18 L 5 13.5 L 8.5 21 L 11 19.8 L 7.5 12.2 L 14 12.2 Z" fill="#ffffff" stroke="#0f172a" stroke-width="1.4" stroke-linejoin="round" />
+                        </g>
+                    </svg>
+                </div>
+
+                <div class="nm-demo-steps" id="demo-step-dots" role="tablist">
+                    <button type="button" class="nm-demo-step-btn active" data-step="0" data-i18n="landing.stepShort1">1. 格線建點</button>
+                    <button type="button" class="nm-demo-step-btn" data-step="1" data-i18n="landing.stepShort2">2. 智慧連線</button>
+                    <button type="button" class="nm-demo-step-btn" data-step="2" data-i18n="landing.stepShort3">3. 容器鑽取</button>
+                    <button type="button" class="nm-demo-step-btn" data-step="3" data-i18n="landing.stepShort4">4. 便利貼與匯出</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- 6 Core Feature Cards -->
+        <section class="nm-features-section">
+            <h2 class="nm-section-heading" data-i18n="landing.featuresTitle">專為清晰規劃打造的核心能力</h2>
+            <div class="nm-features-grid">
+                <article class="nm-feature-card">
+                    <div class="nm-feature-icon">▣</div>
+                    <h3 data-i18n="landing.feat1Title">多層群組容器與無限放大鑽取</h3>
+                    <p data-i18n="landing.feat1Desc">容器外部尺寸固定不撐版，內部以純 SVG 等比向量預覽，持續放大即可逐層進入子畫布獨立編輯。</p>
+                </article>
+                <article class="nm-feature-card">
+                    <div class="nm-feature-icon">⤤</div>
+                    <h3 data-i18n="landing.feat2Title">彈性連線與直角邊段拖曳</h3>
+                    <p data-i18n="landing.feat2Desc">支援直線、平滑曲線與直角折線；直接拉動正交邊段、Shift 45° 鎖定與自動法線進場箭頭。</p>
+                </article>
+                <article class="nm-feature-card">
+                    <div class="nm-feature-icon">📌</div>
+                    <h3 data-i18n="landing.feat3Title">格線吸附與標記型便利貼</h3>
+                    <p data-i18n="landing.feat3Desc">即時鼠標預覽對位、Ctrl 暫停吸附，搭配僅存資料庫與 JSON 的黃色便利貼，匯出主圖依然乾淨。</p>
+                </article>
+                <article class="nm-feature-card">
+                    <div class="nm-feature-icon">🛡</div>
+                    <h3 data-i18n="landing.feat4Title">Google 唯一綁定與單裝置防護</h3>
+                    <p data-i18n="landing.feat4Desc">單一 Google 帳號對應唯一系統帳號，搭配策略 B 單裝置工作階段、心跳逾時與全站 CSRF 防護。</p>
+                </article>
+                <article class="nm-feature-card">
+                    <div class="nm-feature-icon">🔗</div>
+                    <h3 data-i18n="landing.feat5Title">細緻權限分享與公開唯讀連結</h3>
+                    <p data-i18n="landing.feat5Desc">依帳號授權編輯者或檢視者，並可一鍵產生免登入公開唯讀分享連結與可控下載權限。</p>
+                </article>
+                <article class="nm-feature-card">
+                    <div class="nm-feature-icon">⬇</div>
+                    <h3 data-i18n="landing.feat6Title">PNG / SVG / JSON 多格式輸出</h3>
+                    <p data-i18n="landing.feat6Desc">高解析 PNG 圖檔、離線獨立向量 SVG（內嵌 Base64 圖片）與完整 JSON 備份匯入一次搞定。</p>
+                </article>
+            </div>
+        </section>
+    </main>
+
+    <footer class="nm-landing-footer">
+        <div class="nm-landing-footer-inner">
+            <div class="nm-logo">
+                <img src="~/favicon.svg" asp-append-version="true" alt="" width="20" height="20" class="nm-brand-mark" />
+                <span data-i18n="app.brand">圖網 NodeMind</span>
+            </div>
+            <span class="nm-footer-note" data-i18n="landing.footerNote">純 SVG 向量規劃與心智圖 Web 工作區</span>
+        </div>
+    </footer>
+</div>
+
+@section Scripts {
+    <script type="module" src="~/js/landing.js" asp-append-version="true"></script>
+}

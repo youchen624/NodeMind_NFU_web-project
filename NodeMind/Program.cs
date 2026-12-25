@@ -1,11 +1,64 @@
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using NodeMind.Data;
 using NodeMind.Options;
 using NodeMind.Security;
 using NodeMind.Services;
 
+LoadDotEnv();
 var builder = WebApplication.CreateBuilder(args);
+
+static void LoadDotEnv()
+{
+    var dir = new DirectoryInfo(Directory.GetCurrentDirectory());
+    string? envPath = null;
+
+    // 從目前工作目錄往上找（最多到專案根目錄為止，避免誤讀專案外的 .env）
+    for (var i = 0; i < 5 && dir is not null; i++, dir = dir.Parent)
+    {
+        var candidate = Path.Combine(dir.FullName, ".env");
+        if (File.Exists(candidate))
+        {
+            envPath = candidate;
+            break;
+        }
+        if (File.Exists(Path.Combine(dir.FullName, "NodeMind.sln")) ||
+            Directory.Exists(Path.Combine(dir.FullName, ".git")))
+        {
+            break;
+        }
+    }
+
+    if (envPath is null) return;
+
+    foreach (var rawLine in File.ReadAllLines(envPath))
+    {
+        var line = rawLine.Trim();
+        if (line.Length == 0 || line.StartsWith('#')) continue;
+        if (line.StartsWith("export ", StringComparison.Ordinal))
+            line = line[7..].TrimStart();
+
+        var sep = line.IndexOf('=');
+        if (sep <= 0) continue;
+
+        var key = line[..sep].Trim();
+        var value = line[(sep + 1)..].Trim();
+
+        if (value.Length >= 2 &&
+            ((value[0] == '"' && value[^1] == '"') ||
+             (value[0] == '\'' && value[^1] == '\'')))
+        {
+            value = value[1..^1];
+        }
+
+        // 不覆寫系統或 Docker 容器已經注入的環境變數
+        if (Environment.GetEnvironmentVariable(key) is null)
+        {
+            Environment.SetEnvironmentVariable(key, value);
+        }
+    }
+}
 
 // Configure SecurityOptions supporting both Security:PasswordPepper and SECURITY__PASSWORD_PEPPER
 builder.Services.Configure<SecurityOptions>(options =>
@@ -25,8 +78,26 @@ builder.Services.Configure<SecurityOptions>(options =>
     }
 });
 
+// Configure GoogleAuthOptions (supports appsettings + env Authentication__Google__ClientId / ClientSecret & Auth__AllowLegacyPasswordLogin)
+var googleAuthConfig = new GoogleAuthOptions();
+builder.Configuration.GetSection(GoogleAuthOptions.SectionName).Bind(googleAuthConfig);
+googleAuthConfig.AllowLegacyPasswordLogin = builder.Configuration.GetValue("Auth:AllowLegacyPasswordLogin", false);
+builder.Services.Configure<GoogleAuthOptions>(options =>
+{
+    options.ClientId = googleAuthConfig.ClientId;
+    options.ClientSecret = googleAuthConfig.ClientSecret;
+    options.AllowLegacyPasswordLogin = googleAuthConfig.AllowLegacyPasswordLogin;
+});
+
 builder.Services.Configure<StorageOptions>(
     builder.Configuration.GetSection(StorageOptions.SectionName));
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+});
 
 builder.Services.AddDbContext<NodeMindDbContext>(options =>
 {
@@ -40,9 +111,38 @@ builder.Services.AddScoped<SessionTokenService>();
 builder.Services.AddScoped<ImageValidationService>();
 builder.Services.AddScoped<DiagramService>();
 
-builder.Services.AddAuthentication(SessionAuthenticationHandler.SchemeName)
+var authBuilder = builder.Services.AddAuthentication(SessionAuthenticationHandler.SchemeName)
     .AddScheme<AuthenticationSchemeOptions, SessionAuthenticationHandler>(
-        SessionAuthenticationHandler.SchemeName, _ => { });
+        SessionAuthenticationHandler.SchemeName, _ => { })
+    .AddCookie("NodeMindGoogleExternal", options =>
+    {
+        options.Cookie.Name = "NodeMind.External";
+        options.Cookie.HttpOnly = true;
+        options.Cookie.SameSite = SameSiteMode.Lax;
+        options.ExpireTimeSpan = TimeSpan.FromMinutes(10);
+    });
+
+if (googleAuthConfig.IsConfigured)
+{
+    authBuilder.AddGoogle("Google", options =>
+    {
+        options.SignInScheme = "NodeMindGoogleExternal";
+        options.ClientId = googleAuthConfig.ClientId;
+        options.ClientSecret = googleAuthConfig.ClientSecret;
+        options.CallbackPath = "/signin-google";
+        options.Scope.Add("openid");
+        options.Scope.Add("profile");
+        options.Scope.Add("email");
+        options.SaveTokens = false;
+        options.ClaimActions.MapJsonKey("urn:google:picture", "picture", "url");
+        options.Events.OnRemoteFailure = ctx =>
+        {
+            ctx.HandleResponse();
+            ctx.Response.Redirect("/login?error=google_auth_failed");
+            return Task.CompletedTask;
+        };
+    });
+}
 
 builder.Services.AddAuthorization();
 
@@ -97,6 +197,8 @@ using (var scope = app.Services.CreateScope())
         }
     }
 }
+
+app.UseForwardedHeaders();
 
 if (!app.Environment.IsDevelopment())
 {

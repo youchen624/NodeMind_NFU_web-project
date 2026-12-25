@@ -28,8 +28,11 @@ public class NodeMindDbContext : DbContext
             entity.Property(u => u.DisplayName).HasMaxLength(60);
             entity.Property(u => u.Bio).HasMaxLength(300);
             entity.Property(u => u.AvatarFileName).HasMaxLength(255);
-            entity.Property(u => u.PasswordHash).HasMaxLength(256).IsRequired();
-            entity.Property(u => u.PasswordSalt).HasMaxLength(64).IsRequired();
+            entity.Property(u => u.PasswordHash).HasMaxLength(256);
+            entity.Property(u => u.PasswordSalt).HasMaxLength(64);
+            entity.Property(u => u.GoogleSubjectId).HasMaxLength(128);
+            entity.Property(u => u.GoogleEmail).HasMaxLength(150);
+            entity.Property(u => u.GooglePictureUrl).HasMaxLength(500);
             entity.Property(u => u.ActiveSessionTokenHash).HasMaxLength(128);
             entity.Property(u => u.RegisterDeviceHash).HasMaxLength(128);
             entity.Property(u => u.RegisterDeviceTokenHash).HasMaxLength(128);
@@ -38,6 +41,7 @@ public class NodeMindDbContext : DbContext
 
             entity.HasIndex(u => u.Username).IsUnique();
             entity.HasIndex(u => u.Email).IsUnique();
+            entity.HasIndex(u => u.GoogleSubjectId).IsUnique().HasFilter("[GoogleSubjectId] IS NOT NULL");
             entity.HasIndex(u => u.RegisterDeviceTokenHash);
             entity.HasIndex(u => u.RegisterDeviceHash);
         });

@@ -235,7 +235,22 @@ export class ModalManager {
         });
 
         const textColorPicker = el('input', { type: 'color', className: 'nm-color-input', value: toHexColor(node.textColor, '#f1f5f9') });
-        const fontSizeInput = el('input', { type: 'number', className: 'nm-input', min: '8', max: '72', value: node.fontSize || 14 });
+        const fontSizeInput = el('input', { type: 'number', className: 'nm-input', min: '10', max: '72', value: Math.max(10, Math.min(72, node.fontSize || 14)) });
+        const fontDecBtn = el('button', {
+            type: 'button',
+            className: 'nm-btn nm-btn-sm',
+            textContent: 'A-',
+            title: t('node.fontSmaller'),
+            onClick: () => { fontSizeInput.value = String(Math.max(10, (Number(fontSizeInput.value) || 14) - 2)); }
+        });
+        const fontIncBtn = el('button', {
+            type: 'button',
+            className: 'nm-btn nm-btn-sm',
+            textContent: 'A+',
+            title: t('node.fontLarger'),
+            onClick: () => { fontSizeInput.value = String(Math.min(72, (Number(fontSizeInput.value) || 14) + 2)); }
+        });
+        const fontRow = el('div', { className: 'nm-color-row' }, [fontDecBtn, fontSizeInput, fontIncBtn]);
 
         const borderColorPicker = el('input', { type: 'color', className: 'nm-color-input', value: toHexColor(node.borderColor, '#38bdf8') });
         const borderWidthInput = el('input', { type: 'number', className: 'nm-input', min: '0', max: '20', step: '0.5', value: node.borderWidth ?? 2 });
@@ -311,8 +326,36 @@ export class ModalManager {
             }
         });
 
-        const body = [
-            el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.titleLabel') }), titleInput]),
+        const isSticky = node.nodeType === 'sticky';
+        const body = [];
+
+        if (isSticky) {
+            const presetRow = el('div', { className: 'nm-sticky-presets' }, [
+                ['#fef08a', '#eab308', '#422006'],
+                ['#bbf7d0', '#22c55e', '#14532d'],
+                ['#bae6fd', '#38bdf8', '#0c4a6e'],
+                ['#fecdd3', '#fb7185', '#881337'],
+                ['#e9d5ff', '#a855f7', '#3b0764']
+            ].map(([bg, bd, tc]) => el('button', {
+                type: 'button',
+                className: 'nm-sticky-swatch',
+                style: `background:${bg}; border-color:${bd};`,
+                title: bg,
+                onClick: () => {
+                    noFillCheck.checked = false;
+                    fillPicker.value = bg;
+                    fillText.value = bg;
+                    borderColorPicker.value = bd;
+                    textColorPicker.value = tc;
+                }
+            })));
+
+            body.push(el('div', { className: 'nm-alert nm-alert-warning', textContent: t('sticky.markerBanner') }));
+            body.push(el('div', { className: 'nm-field' }, [el('label', { textContent: t('sticky.colorPresets') }), presetRow]));
+        }
+
+        body.push(
+            el('div', { className: 'nm-field' }, [el('label', { textContent: isSticky ? t('sticky.textLabel') : t('node.titleLabel') }), titleInput]),
             el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.contentLabel') }), contentInput]),
             el('div', { className: 'nm-field-row nm-field-row-4' }, [
                 el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.posX') }), posXInput]),
@@ -321,9 +364,9 @@ export class ModalManager {
                 el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.height') }), heightInput])
             ]),
             el('div', { className: 'nm-field-row nm-field-row-3' }, [
-                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.shape') }), shapeSelect]),
+                ...(isSticky ? [] : [el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.shape') }), shapeSelect])]),
                 el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.textColor') }), textColorPicker]),
-                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.fontSize') }), fontSizeInput])
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.fontSize') }), fontRow])
             ]),
             el('div', { className: 'nm-field' }, [
                 el('label', { textContent: t('node.fillColor') }),
@@ -339,11 +382,11 @@ export class ModalManager {
                 el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.borderStyle') }), borderStyleSelect]),
                 el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.borderRadius') }), borderRadiusInput])
             ])
-        ];
+        );
 
         if (node.nodeType === 'container') {
             body.push(el('label', { className: 'nm-checkbox-label' }, [showBadgeCheck, t('container.showBadge')]));
-        } else {
+        } else if (!isSticky) {
             body.push(el('div', { className: 'nm-section-card' }, [
                 el('h4', { textContent: t('node.imageSection') }),
                 el('div', { className: 'nm-field-row' }, [
@@ -361,7 +404,7 @@ export class ModalManager {
             className: 'nm-btn nm-btn-primary',
             textContent: t('common.save'),
             onClick: () => {
-                const imgSource = node.nodeType === 'container' ? 'none' : imgSourceSelect.value;
+                const imgSource = (node.nodeType === 'container' || isSticky) ? 'none' : imgSourceSelect.value;
                 const extUrl = urlInput.value.trim();
                 if (imgSource === 'url' && extUrl && !/^https?:\/\//i.test(extUrl)) {
                     showToast(t('err.IMAGE_INVALID_URL'), 'error');
@@ -374,10 +417,10 @@ export class ModalManager {
                     posY: Number(posYInput.value) || 0,
                     width: Math.max(40, Number(widthInput.value) || 180),
                     height: Math.max(30, Number(heightInput.value) || 80),
-                    shape: shapeSelect.value,
+                    shape: isSticky ? 'rect' : shapeSelect.value,
                     fillColor: noFillCheck.checked ? 'transparent' : (fillText.value.trim() || fillPicker.value),
                     textColor: textColorPicker.value,
-                    fontSize: Math.max(8, Math.min(72, Number(fontSizeInput.value) || 14)),
+                    fontSize: Math.max(10, Math.min(72, Number(fontSizeInput.value) || 14)),
                     borderColor: borderColorPicker.value,
                     borderWidth: Math.max(0, Math.min(20, Number(borderWidthInput.value) || 0)),
                     borderStyle: borderStyleSelect.value,
@@ -393,7 +436,7 @@ export class ModalManager {
             }
         });
 
-        this.open(t('node.modalTitle'), body, [cancelBtn, saveBtn], { large: true });
+        this.open(isSticky ? t('sticky.modalTitle') : t('node.modalTitle'), body, [cancelBtn, saveBtn], { large: true });
         if (focusContent) {
             setTimeout(() => contentInput.focus(), 30);
         }

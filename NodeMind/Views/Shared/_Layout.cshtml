@@ -7,8 +7,8 @@
     var jsModules = new[]
     {
         "api.js", "app.js", "auth.js", "canvas.js", "contextmenu.js",
-        "diagrams.js", "exporter.js", "geometry.js", "i18n.js",
-        "modals.js", "outline.js", "profile.js", "session-heartbeat.js", "state.js"
+        "diagrams.js", "exporter.js", "geometry.js", "hints.js", "i18n.js",
+        "landing.js", "modals.js", "outline.js", "profile.js", "session-heartbeat.js", "state.js"
     };
     var importMapEntries = new Dictionary<string, string>();
     foreach (var mod in jsModules)
@@ -24,6 +24,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="csrf-token" content="@tokens.RequestToken" />
+    <meta name="theme-color" id="meta-theme-color" content="#0f172a" />
+    <link rel="icon" type="image/svg+xml" href="~/favicon.svg" asp-append-version="true" />
+    <link rel="icon" type="image/png" sizes="32x32" href="~/favicon-32x32.png" asp-append-version="true" />
+    <link rel="apple-touch-icon" sizes="180x180" href="~/apple-touch-icon.png" asp-append-version="true" />
     <title>@pageTitle</title>
     <link rel="stylesheet" href="~/css/theme.css" asp-append-version="true" />
     <script type="importmap">@Html.Raw(importMapJson)</script>
@@ -31,7 +35,10 @@
         (function () {
             try {
                 var savedTheme = localStorage.getItem('nodemind_theme') || 'dark';
-                document.documentElement.setAttribute('data-theme', savedTheme === 'light' ? 'light' : 'dark');
+                var isLight = savedTheme === 'light';
+                document.documentElement.setAttribute('data-theme', isLight ? 'light' : 'dark');
+                var tc = document.getElementById('meta-theme-color');
+                if (tc) tc.setAttribute('content', isLight ? '#ffffff' : '#0f172a');
                 var savedLang = localStorage.getItem('nodemind_lang') || 'zh-TW';
                 document.documentElement.lang = savedLang === 'en-US' ? 'en' : 'zh-Hant';
             } catch (e) {}

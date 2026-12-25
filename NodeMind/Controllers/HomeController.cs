@@ -14,11 +14,22 @@ public class HomeController : Controller
     }
 
     [HttpGet("/")]
+    [AllowAnonymous]
+    public IActionResult Landing([FromQuery] Guid? diagramId = null)
+    {
+        if (diagramId.HasValue)
+        {
+            return Redirect($"/editor?diagramId={diagramId.Value}");
+        }
+        return View("Landing");
+    }
+
+    [HttpGet("/editor")]
     [Authorize]
     public IActionResult Index([FromQuery] Guid? diagramId = null)
     {
         ViewData["InitialDiagramId"] = diagramId?.ToString() ?? string.Empty;
-        return View();
+        return View("Index");
     }
 
     [HttpGet("/editor/{id:guid}")]
@@ -49,7 +60,7 @@ public class HomeController : Controller
     {
         if (User.Identity?.IsAuthenticated == true)
         {
-            return Redirect("/");
+            return Redirect("/diagrams");
         }
         return View();
     }
@@ -58,11 +69,7 @@ public class HomeController : Controller
     [AllowAnonymous]
     public IActionResult Register()
     {
-        if (User.Identity?.IsAuthenticated == true)
-        {
-            return Redirect("/");
-        }
-        return View();
+        return Redirect("/login");
     }
 
     [HttpGet("/share/{shareToken}")]

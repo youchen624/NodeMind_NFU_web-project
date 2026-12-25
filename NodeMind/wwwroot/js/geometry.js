@@ -158,13 +158,51 @@ export function getAnchorPoint(node, mode, normX, normY, otherPoint) {
     }
 }
 
+export function getBoundaryOutwardNormal(node, mode, pt) {
+    if (mode === 'top') return { x: 0, y: -1 };
+    if (mode === 'right') return { x: 1, y: 0 };
+    if (mode === 'bottom') return { x: 0, y: 1 };
+    if (mode === 'left') return { x: -1, y: 0 };
+
+    const b = getEffectiveBox(node);
+    const cx = b.x + b.w / 2;
+    const cy = b.y + b.h / 2;
+    const shape = node.shape === 'container' ? 'rounded' : node.shape;
+
+    if (shape === 'ellipse') {
+        const rx = Math.max(1, b.w / 2);
+        const ry = Math.max(1, b.h / 2);
+        const gx = (pt.x - cx) / (rx * rx);
+        const gy = (pt.y - cy) / (ry * ry);
+        const len = Math.hypot(gx, gy);
+        return len > 1e-6 ? { x: gx / len, y: gy / len } : { x: 1, y: 0 };
+    }
+
+    if (shape === 'diamond') {
+        const rx = Math.max(1, b.w / 2);
+        const ry = Math.max(1, b.h / 2);
+        const sx = pt.x >= cx ? 1 : -1;
+        const sy = pt.y >= cy ? 1 : -1;
+        const gx = sx / rx;
+        const gy = sy / ry;
+        const len = Math.hypot(gx, gy);
+        return len > 1e-6 ? { x: gx / len, y: gy / len } : { x: 1, y: 0 };
+    }
+
+    // Rectangular / rounded / pill: pick exact closest face normal
+    const dLeft = Math.abs(pt.x - b.x);
+    const dRight = Math.abs((b.x + b.w) - pt.x);
+    const dTop = Math.abs(pt.y - b.y);
+    const dBottom = Math.abs((b.y + b.h) - pt.y);
+    const m = Math.min(dLeft, dRight, dTop, dBottom);
+    if (m === dTop) return { x: 0, y: -1 };
+    if (m === dBottom) return { x: 0, y: 1 };
+    if (m === dLeft) return { x: -1, y: 0 };
+    return { x: 1, y: 0 };
+}
+
 function getOutwardNormal(node, pt) {
-    const c = getNodeCenter(node);
-    const dx = pt.x - c.x;
-    const dy = pt.y - c.y;
-    const len = Math.hypot(dx, dy);
-    if (len < 1e-4) return { x: 1, y: 0 };
-    return { x: dx / len, y: dy / len };
+    return getBoundaryOutwardNormal(node, 'auto', pt);
 }
 
 export function groupParallelEdges(edges) {
@@ -293,13 +331,28 @@ export function findInsertIndexForPoint(edgeGeom, wx, wy) {
 }
 
 // Build orthogonal 90-degree polyline passing through pts = [p1, ...waypoints, p2]
-function buildOrthogonalPathPoints(pts) {
+// Respects startNormal (n1) & endNormal (n2) so departure & arrival segments stay perpendicular to node faces!
+function buildOrthogonalPathPoints(pts, startNormal = null, endNormal = null) {
+    if (!pts || pts.length < 2) return pts || [];
     const raw = [pts[0]];
-    for (let i = 0; i < pts.length - 1; i++) {
+    const lastSeg = pts.length - 2;
+    for (let i = 0; i <= lastSeg; i++) {
         const a = pts[i];
         const b = pts[i + 1];
         if (Math.abs(a.x - b.x) > 0.5 && Math.abs(a.y - b.y) > 0.5) {
-            if (Math.abs(b.x - a.x) >= Math.abs(b.y - a.y)) {
+            let horizFirst;
+            if (i === lastSeg && endNormal) {
+                // Final segment must enter b perpendicularly along -endNormal:
+                // if endNormal is vertical (top/bottom), final segment must be vertical -> go horizontal first!
+                horizFirst = Math.abs(endNormal.y) >= Math.abs(endNormal.x);
+            } else if (i === 0 && startNormal) {
+                // First segment should leave a perpendicularly along startNormal:
+                // if startNormal is horizontal (left/right), leave horizontally first!
+                horizFirst = Math.abs(startNormal.x) >= Math.abs(startNormal.y);
+            } else {
+                horizFirst = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y);
+            }
+            if (horizFirst) {
                 raw.push({ x: b.x, y: a.y });
             } else {
                 raw.push({ x: a.x, y: b.y });
@@ -432,7 +485,8 @@ export function applyOrthogonalSegmentDrag(basePoints, segIndex, targetCoord) {
 }
 
 // Convert Catmull-Rom spline through pts into smooth SVG Cubic Bezier segments (passes THROUGH every waypoint!)
-function buildCatmullRomBezier(pts) {
+// Aligns first/last terminal handles softly with outward boundary normals so arrowheads point cleanly into target nodes.
+function buildCatmullRomBezier(pts, n1 = null, n2 = null) {
     const rawSamples = [pts[0]];
     const segmentMidpoints = [];
     let d = `M ${pts[0].x} ${pts[0].y}`;
@@ -444,14 +498,32 @@ function buildCatmullRomBezier(pts) {
         const p2 = pts[i + 1];
         const p3 = pts[Math.min(pts.length - 1, i + 2)];
 
-        const c1 = {
+        let c1 = {
             x: p1.x + (p2.x - p0.x) * tension,
             y: p1.y + (p2.y - p0.y) * tension
         };
-        const c2 = {
+        let c2 = {
             x: p2.x - (p3.x - p1.x) * tension,
             y: p2.y - (p3.y - p1.y) * tension
         };
+
+        const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        if (i === 0 && n1 && segLen > 4) {
+            const hLen = Math.min(48, Math.max(14, segLen * 0.28));
+            const tx = c1.x - p1.x;
+            const ty = c1.y - p1.y;
+            if (tx * n1.x + ty * n1.y < hLen * 0.35) {
+                c1 = { x: p1.x + n1.x * hLen, y: p1.y + n1.y * hLen };
+            }
+        }
+        if (i === pts.length - 2 && n2 && segLen > 4) {
+            const hLen = Math.min(48, Math.max(14, segLen * 0.28));
+            const tx = c2.x - p2.x;
+            const ty = c2.y - p2.y;
+            if (tx * n2.x + ty * n2.y < hLen * 0.35) {
+                c2 = { x: p2.x + n2.x * hLen, y: p2.y + n2.y * hLen };
+            }
+        }
 
         d += ` C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${p2.x} ${p2.y}`;
 
@@ -468,17 +540,31 @@ function buildCatmullRomBezier(pts) {
     return { d, samples, segmentMidpoints };
 }
 
+function filterTerminalOverlapWaypoints(p1, waypoints, p2, minGap = 2) {
+    const clean = waypoints.slice();
+    while (clean.length > 0 && Math.hypot(clean[0].x - p1.x, clean[0].y - p1.y) < minGap) {
+        clean.shift();
+    }
+    while (clean.length > 0 && Math.hypot(clean[clean.length - 1].x - p2.x, clean[clean.length - 1].y - p2.y) < minGap) {
+        clean.pop();
+    }
+    return clean;
+}
+
 export function computeEdgeGeometry(edge, srcNode, tgtNode, parallelInfo = { index: 0, count: 1 }) {
     const { index, count } = parallelInfo;
-    const waypoints = parseWaypoints(edge);
+    const rawWaypoints = parseWaypoints(edge);
     const labelT = typeof edge.labelPositionT === 'number' && Number.isFinite(edge.labelPositionT)
         ? Math.max(0.05, Math.min(0.95, edge.labelPositionT))
         : 0.5;
 
     // 1. Custom Waypoints Path (overrides automatic parallel/self-loop offset for all 3 curveTypes!)
-    if (waypoints.length > 0) {
-        const p1 = getAnchorPoint(srcNode, edge.sourceAnchorMode, edge.sourceAnchorX, edge.sourceAnchorY, waypoints[0]);
-        const p2 = getAnchorPoint(tgtNode, edge.targetAnchorMode, edge.targetAnchorX, edge.targetAnchorY, waypoints[waypoints.length - 1]);
+    if (rawWaypoints.length > 0) {
+        const p1 = getAnchorPoint(srcNode, edge.sourceAnchorMode, edge.sourceAnchorX, edge.sourceAnchorY, rawWaypoints[0]);
+        const p2 = getAnchorPoint(tgtNode, edge.targetAnchorMode, edge.targetAnchorX, edge.targetAnchorY, rawWaypoints[rawWaypoints.length - 1]);
+        const waypoints = filterTerminalOverlapWaypoints(p1, rawWaypoints, p2, 2);
+        const n1 = getBoundaryOutwardNormal(srcNode, edge.sourceAnchorMode, p1);
+        const n2 = getBoundaryOutwardNormal(tgtNode, edge.targetAnchorMode, p2);
         const pts = [p1, ...waypoints, p2];
 
         if (edge.curveType === 'straight') {
@@ -493,7 +579,7 @@ export function computeEdgeGeometry(edge, srcNode, tgtNode, parallelInfo = { ind
         }
 
         if (edge.curveType === 'orthogonal') {
-            const orthoPts = buildOrthogonalPathPoints(pts);
+            const orthoPts = buildOrthogonalPathPoints(pts, n1, n2);
             const d = orthoPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
             const { samples } = buildArcSamples(orthoPts);
             const orthoSegments = extractOrthogonalSegments(orthoPts);
@@ -505,15 +591,15 @@ export function computeEdgeGeometry(edge, srcNode, tgtNode, parallelInfo = { ind
                 startPoint: p1,
                 endPoint: p2,
                 waypoints,
-                segmentMidpoints: [], // Orthogonal uses direct segment drag bars instead of corner '+' circles
+                segmentMidpoints: [],
                 orthoPoints: orthoPts,
                 orthoSegments,
                 samples
             };
         }
 
-        // Default: Catmull-Rom Cubic Bezier smoothly passing through all waypoints
-        const bez = buildCatmullRomBezier(pts);
+        // Default: Catmull-Rom Cubic Bezier smoothly passing through all waypoints with normal-aligned arrowheads
+        const bez = buildCatmullRomBezier(pts, n1, n2);
         const lbl = samplePolylineAtT(bez.samples, labelT);
         return {
             d: bez.d,
@@ -591,8 +677,13 @@ export function computeEdgeGeometry(edge, srcNode, tgtNode, parallelInfo = { ind
     const offsetRank = index - (count - 1) / 2;
     const parallelOffset = offsetRank * 36;
 
+    const n1 = getBoundaryOutwardNormal(srcNode, edge.sourceAnchorMode, p1);
+    const n2 = getBoundaryOutwardNormal(tgtNode, edge.targetAnchorMode, p2);
+
     if (edge.curveType === 'straight') {
-        if (count === 1) {
+        // Check grazing incidence on fixed/custom target anchor (dot of approach vector with inward normal -n2)
+        const approachDot = ((p2.x - p1.x) / dist) * (-n2.x) + ((p2.y - p1.y) / dist) * (-n2.y);
+        if (count === 1 && approachDot >= 0.16) {
             const { samples } = buildArcSamples([p1, p2]);
             const lbl = samplePolylineAtT(samples, labelT);
             const mid = samplePolylineAtT(samples, 0.5);
@@ -607,7 +698,11 @@ export function computeEdgeGeometry(edge, srcNode, tgtNode, parallelInfo = { ind
                 samples
             };
         }
-        const q = { x: (p1.x + p2.x) / 2 + nx * parallelOffset, y: (p1.y + p2.y) / 2 + ny * parallelOffset };
+        // When parallel OR grazing along target edge, curve gently along normal so arrowhead points INTO target node
+        const lead = Math.min(44, Math.max(18, dist * 0.25));
+        const q = count === 1
+            ? { x: (p1.x + p2.x) / 2 + (n1.x + n2.x) * lead * 0.5, y: (p1.y + p2.y) / 2 + (n1.y + n2.y) * lead * 0.5 }
+            : { x: (p1.x + p2.x) / 2 + nx * parallelOffset, y: (p1.y + p2.y) / 2 + ny * parallelOffset };
         const rawSamples = [];
         for (let s = 0; s <= 20; s++) rawSamples.push(evalQuad(p1, q, p2, s / 20));
         const { samples } = buildArcSamples(rawSamples);
@@ -627,16 +722,45 @@ export function computeEdgeGeometry(edge, srcNode, tgtNode, parallelInfo = { ind
 
     if (edge.curveType === 'orthogonal') {
         const shift = offsetRank * 22;
-        const horizontalPrimary = Math.abs(dx) >= Math.abs(dy);
+        const lead = Math.min(24, Math.max(14, dist * 0.2));
+        const s1 = { x: p1.x + n1.x * lead, y: p1.y + n1.y * lead };
+        const e1 = { x: p2.x + n2.x * lead, y: p2.y + n2.y * lead };
+
         let pts;
-        if (horizontalPrimary) {
-            const midX = (p1.x + p2.x) / 2 + shift;
-            pts = [p1, { x: midX, y: p1.y }, { x: midX, y: p2.y }, p2];
+        const n1Horiz = Math.abs(n1.x) >= Math.abs(n1.y);
+        const n2Horiz = Math.abs(n2.x) >= Math.abs(n2.y);
+
+        if (n1Horiz && n2Horiz) {
+            // Both exit/enter horizontally: check if facing each other with space in between
+            const facingEachOther = (n1.x > 0 && n2.x < 0 && e1.x >= s1.x) || (n1.x < 0 && n2.x > 0 && s1.x >= e1.x);
+            if (facingEachOther) {
+                const midX = (p1.x + p2.x) / 2 + shift;
+                pts = [p1, { x: midX, y: p1.y }, { x: midX, y: p2.y }, p2];
+            } else {
+                const midY = (p1.y + p2.y) / 2 + shift;
+                pts = [p1, s1, { x: s1.x, y: midY }, { x: e1.x, y: midY }, e1, p2];
+            }
+        } else if (!n1Horiz && !n2Horiz) {
+            const facingEachOther = (n1.y > 0 && n2.y < 0 && e1.y >= s1.y) || (n1.y < 0 && n2.y > 0 && s1.y >= e1.y);
+            if (facingEachOther) {
+                const midY = (p1.y + p2.y) / 2 + shift;
+                pts = [p1, { x: p1.x, y: midY }, { x: p2.x, y: midY }, p2];
+            } else {
+                const midX = (p1.x + p2.x) / 2 + shift;
+                pts = [p1, s1, { x: midX, y: s1.y }, { x: midX, y: e1.y }, e1, p2];
+            }
+        } else if (n1Horiz && !n2Horiz) {
+            // Leave horizontally from p1, enter vertically into p2
+            const corner = { x: e1.x, y: s1.y };
+            pts = [p1, s1, corner, e1, p2];
         } else {
-            const midY = (p1.y + p2.y) / 2 + shift;
-            pts = [p1, { x: p1.x, y: midY }, { x: p2.x, y: midY }, p2];
+            // Leave vertically from p1, enter horizontally into p2
+            const corner = { x: s1.x, y: e1.y };
+            pts = [p1, s1, corner, e1, p2];
         }
-        const orthoPts = cleanConsecutiveDuplicates(pts, 0.5);
+
+        const simplified = simplifyOrthogonalWaypoints(pts, 1.5);
+        const orthoPts = cleanConsecutiveDuplicates([p1, ...simplified, p2], 0.5);
         const orthoSegments = extractOrthogonalSegments(orthoPts);
         const { samples } = buildArcSamples(orthoPts);
         const lbl = samplePolylineAtT(samples, labelT);
@@ -655,10 +779,8 @@ export function computeEdgeGeometry(edge, srcNode, tgtNode, parallelInfo = { ind
         };
     }
 
-    // Default Bezier without custom waypoints
+    // Default Bezier without custom waypoints (exact boundary face outward normals)
     const handleLen = Math.min(140, Math.max(36, dist * 0.35));
-    const n1 = getOutwardNormal(srcNode, p1);
-    const n2 = getOutwardNormal(tgtNode, p2);
 
     const c1 = {
         x: p1.x + n1.x * handleLen + nx * parallelOffset,

@@ -6,7 +6,8 @@ import { CanvasEngine } from './canvas.js';
 import { OutlinePanel } from './outline.js';
 import { ModalManager } from './modals.js';
 import { ContextMenuManager } from './contextmenu.js';
-import { exportDiagramJson, exportDiagramSvg } from './exporter.js';
+import { exportDiagramJson, exportDiagramSvg, exportDiagramToPng } from './exporter.js';
+import { CollapsibleHintController } from './hints.js';
 
 const shell = document.getElementById('app-shell');
 const isSharePage = shell?.dataset.page === 'share';
@@ -145,6 +146,20 @@ function adjustNodeZOrder(nodeId, direction) {
 }
 
 let contextMenu = null;
+let hintController = null;
+
+function toggleStickyNotesVisibility() {
+    store.showStickyNotes = !store.showStickyNotes;
+    if (!store.showStickyNotes && store.selectedNodeId) {
+        const sel = store.diagram?.nodes.find(n => n.id === store.selectedNodeId);
+        if (sel?.nodeType === 'sticky') {
+            store.clearSelection();
+        }
+    }
+    updateUiState();
+    canvas.render();
+    outline.render();
+}
 
 const canvas = new CanvasEngine(store, {
     onCanvasPointerDown: () => { closeAllDropdowns(); contextMenu?.close(); },
@@ -220,7 +235,9 @@ contextMenu = new ContextMenuManager(store, canvas, {
     adjustZOrder: (id, dir) => adjustNodeZOrder(id, dir),
     exitScope: () => canvas.exitScopeAnimated(),
     toggleOutline: () => outline.toggle(),
+    toggleStickyVisibility: () => toggleStickyNotesVisibility(),
     saveDiagram: () => saveCurrentDiagram(),
+    exportPng: () => exportDiagramToPng(store),
     exportSvg: () => exportDiagramSvg(store),
     exportJson: () => exportDiagramJson(store)
 });
@@ -345,15 +362,28 @@ function renderBreadcrumb() {
 function updateStatusPill() {
     const pill = document.getElementById('canvas-status-pill');
     if (!pill) return;
+    let text = '';
     if (!store.isEditMode()) {
-        pill.textContent = t('status.viewHint');
-        return;
+        text = t('status.viewHint');
+    } else if (store.tool === 'node') {
+        text = t('status.placeNode');
+    } else if (store.tool === 'container') {
+        text = t('status.placeContainer');
+    } else if (store.tool === 'image') {
+        text = t('status.placeImage');
+    } else if (store.tool === 'sticky') {
+        text = t('status.placeSticky');
+    } else if (store.tool === 'edge') {
+        text = t('status.drawEdge');
+    } else {
+        text = t('status.editHint');
     }
-    if (store.tool === 'node') pill.textContent = t('status.placeNode');
-    else if (store.tool === 'container') pill.textContent = t('status.placeContainer');
-    else if (store.tool === 'image') pill.textContent = t('status.placeImage');
-    else if (store.tool === 'edge') pill.textContent = t('status.drawEdge');
-    else pill.textContent = t('status.editHint');
+
+    if (hintController) {
+        hintController.setText(text);
+    } else {
+        pill.textContent = text;
+    }
 }
 
 function updateUiState() {
@@ -395,10 +425,13 @@ function updateUiState() {
     const mobileModeSec = document.getElementById('mobile-mode-section');
     if (mobileModeSec) mobileModeSec.hidden = !canEdit;
 
-    document.getElementById('btn-mode-edit')?.classList.toggle('active', isEdit);
-    document.getElementById('btn-mode-view')?.classList.toggle('active', !isEdit);
-    document.getElementById('btn-mobile-mode-edit')?.classList.toggle('active', isEdit);
-    document.getElementById('btn-mobile-mode-view')?.classList.toggle('active', !isEdit);
+    document.getElementById('mode-label-edit')?.classList.toggle('is-active', isEdit);
+    document.getElementById('mode-label-view')?.classList.toggle('is-active', !isEdit);
+    document.getElementById('mobile-mode-label-edit')?.classList.toggle('is-active', isEdit);
+    document.getElementById('mobile-mode-label-view')?.classList.toggle('is-active', !isEdit);
+    document.getElementById('btn-mode-toggle')?.setAttribute('aria-pressed', String(!isEdit));
+    document.getElementById('btn-mobile-mode-toggle')?.setAttribute('aria-pressed', String(!isEdit));
+    document.getElementById('btn-sticky-toggle')?.classList.toggle('active', Boolean(store.showStickyNotes));
 
     const toolbar = document.getElementById('floating-toolbar');
     if (toolbar) toolbar.hidden = !isEdit;
@@ -608,6 +641,8 @@ async function applyTheme(theme, persistServer = false) {
     const clean = theme === 'light' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', clean);
     localStorage.setItem('nodemind_theme', clean);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', clean === 'light' ? '#ffffff' : '#0f172a');
     canvas.render();
     if (persistServer && !isSharePage && store.user) {
         try {
@@ -669,13 +704,14 @@ function bindWorkspaceEvents() {
     });
 
     onLangChange(() => {
+        hintController?.refreshLabels();
         updateUiState();
         outline.render();
         canvas.render();
     });
 
     document.addEventListener('click', (e) => {
-        if (!e.target.closest('.nm-dropdown') && !e.target.closest('.nm-split-btn')) {
+        if (!e.target.closest('.nm-dropdown') && !e.target.closest('.nm-split-btn') && !e.target.closest('.nm-split-wrap')) {
             closeAllDropdowns();
         }
     });
@@ -825,10 +861,12 @@ function bindWorkspaceEvents() {
         });
     });
 
-    document.getElementById('btn-mode-edit')?.addEventListener('click', () => store.setMode('edit'));
-    document.getElementById('btn-mode-view')?.addEventListener('click', () => store.setMode('view'));
+    document.getElementById('btn-mode-toggle')?.addEventListener('click', () => {
+        if (!store.canEditDiagram()) return;
+        store.setMode(store.isEditMode() ? 'view' : 'edit');
+    });
 
-    document.getElementById('btn-download-main')?.addEventListener('click', () => exportDiagramSvg(store));
+    document.getElementById('btn-download-main')?.addEventListener('click', () => exportDiagramToPng(store));
     const btnDlCaret = document.getElementById('btn-download-menu');
     const dlMenu = document.getElementById('download-dropdown-menu');
     btnDlCaret?.addEventListener('click', (e) => {
@@ -838,6 +876,7 @@ function bindWorkspaceEvents() {
         dlMenu.hidden = !willOpen;
         btnDlCaret.setAttribute('aria-expanded', String(willOpen));
     });
+    document.getElementById('btn-export-png')?.addEventListener('click', () => { closeAllDropdowns(); exportDiagramToPng(store); });
     document.getElementById('btn-export-svg')?.addEventListener('click', () => { closeAllDropdowns(); exportDiagramSvg(store); });
     document.getElementById('btn-export-json')?.addEventListener('click', () => { closeAllDropdowns(); exportDiagramJson(store); });
 
@@ -863,13 +902,17 @@ function bindWorkspaceEvents() {
     document.getElementById('mobile-diagram-search')?.addEventListener('input', (e) => {
         populateDiagramListElement(document.getElementById('mobile-diagram-list'), e.target.value, closeMobileMenu);
     });
-    document.getElementById('btn-mobile-mode-edit')?.addEventListener('click', () => { store.setMode('edit'); closeMobileMenu(); });
-    document.getElementById('btn-mobile-mode-view')?.addEventListener('click', () => { store.setMode('view'); closeMobileMenu(); });
+    document.getElementById('btn-mobile-mode-toggle')?.addEventListener('click', () => {
+        if (!store.canEditDiagram()) return;
+        store.setMode(store.isEditMode() ? 'view' : 'edit');
+        closeMobileMenu();
+    });
     document.getElementById('btn-mobile-new')?.addEventListener('click', () => { closeMobileMenu(); document.getElementById('btn-new-diagram')?.click(); });
     document.getElementById('btn-mobile-settings')?.addEventListener('click', () => { closeMobileMenu(); document.getElementById('btn-diagram-settings')?.click(); });
     document.getElementById('btn-mobile-duplicate')?.addEventListener('click', () => { closeMobileMenu(); document.getElementById('btn-duplicate-diagram')?.click(); });
     document.getElementById('btn-mobile-share')?.addEventListener('click', () => { closeMobileMenu(); document.getElementById('btn-share-diagram')?.click(); });
     document.getElementById('btn-mobile-delete')?.addEventListener('click', () => { closeMobileMenu(); document.getElementById('btn-delete-diagram')?.click(); });
+    document.getElementById('btn-mobile-export-png')?.addEventListener('click', () => { closeMobileMenu(); exportDiagramToPng(store); });
     document.getElementById('btn-mobile-export-svg')?.addEventListener('click', () => { closeMobileMenu(); exportDiagramSvg(store); });
     document.getElementById('btn-mobile-export-json')?.addEventListener('click', () => { closeMobileMenu(); exportDiagramJson(store); });
     document.getElementById('btn-mobile-import-json')?.addEventListener('click', () => { closeMobileMenu(); document.getElementById('btn-import-json')?.click(); });
@@ -923,6 +966,7 @@ function bindWorkspaceEvents() {
         if (!store.diagram || !store.isEditMode()) return;
         store.mutate(diag => { diag.gridSnapEnabled = !diag.gridSnapEnabled; });
     });
+    document.getElementById('btn-sticky-toggle')?.addEventListener('click', () => toggleStickyNotesVisibility());
 
     document.getElementById('btn-zoom-in')?.addEventListener('click', () => canvas.zoomByStep(1.18));
     document.getElementById('btn-zoom-out')?.addEventListener('click', () => canvas.zoomByStep(0.84));
@@ -1052,6 +1096,7 @@ function bindWorkspaceEvents() {
         else if (k === 'n') store.setTool('node');
         else if (k === 'g') store.setTool('container');
         else if (k === 'i') store.setTool('image');
+        else if (k === 's') store.setTool('sticky');
         else if (k === 'l') { canvas.clearGhostPreview(); store.setTool('edge'); }
         else if (k === 'h') { canvas.clearGhostPreview(); store.setTool('pan'); }
         else if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -1068,6 +1113,11 @@ function bindWorkspaceEvents() {
 
 async function bootstrap() {
     applyI18n(document);
+    const pillEl = document.getElementById('canvas-status-pill');
+    const wsEl = document.getElementById('workspace-main');
+    if (pillEl && wsEl) {
+        hintController = new CollapsibleHintController({ container: pillEl, mountParent: wsEl });
+    }
     bindWorkspaceEvents();
 
     if (isSharePage && shareToken) {
@@ -1098,15 +1148,26 @@ async function bootstrap() {
         const em = document.getElementById('account-email');
         const shownName = me.user.displayName || me.user.username;
         if (av) {
+            const setInitial = () => { av.textContent = (shownName || '?')[0].toUpperCase(); };
             if (me.user.avatarFileName) {
                 av.textContent = '';
                 const img = document.createElement('img');
                 img.src = `/api/auth/avatar/${encodeURIComponent(me.user.avatarFileName)}`;
                 img.alt = shownName;
                 img.className = 'nm-avatar-img';
+                img.onerror = setInitial;
+                av.appendChild(img);
+            } else if (me.user.googlePictureUrl) {
+                av.textContent = '';
+                const img = document.createElement('img');
+                img.src = me.user.googlePictureUrl;
+                img.alt = shownName;
+                img.className = 'nm-avatar-img';
+                img.referrerPolicy = 'no-referrer';
+                img.onerror = setInitial;
                 av.appendChild(img);
             } else {
-                av.textContent = (shownName || '?')[0].toUpperCase();
+                setInitial();
             }
         }
         if (un) un.textContent = shownName;

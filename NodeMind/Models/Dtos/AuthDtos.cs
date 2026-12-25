@@ -64,8 +64,8 @@ public class ChangePasswordRequest
 
 public class DeleteAccountRequest
 {
-    [Required]
-    public string CurrentPassword { get; set; } = string.Empty;
+    public string? CurrentPassword { get; set; }
+    public string? ConfirmText { get; set; }
 }
 
 public class UserProfileDto
@@ -76,6 +76,10 @@ public class UserProfileDto
     public string? DisplayName { get; set; }
     public string? Bio { get; set; }
     public string? AvatarFileName { get; set; }
+    public string? GoogleEmail { get; set; }
+    public string? GooglePictureUrl { get; set; }
+    public bool IsGoogleBound { get; set; }
+    public bool HasLocalPassword { get; set; }
     public string PreferredTheme { get; set; } = "dark";
     public string PreferredLanguage { get; set; } = "zh-TW";
 }

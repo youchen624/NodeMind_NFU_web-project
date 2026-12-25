@@ -2442,3 +2442,879 @@ html, body {
     flex-wrap: wrap;
     margin-top: auto;
 }
+
+
+/* ==========================================================================
+   v5 Additions: Brand Icon, Square Lang Button, Single-Button Mode Toggle,
+   Unified Split Download Button, Collapsible Hints, Dual-Tab Outline,
+   Sticky Notes, Cards 2-Row Layout, Google Auth & Product Landing Page
+   ========================================================================== */
+
+/* Unified Brand Mark (Req 12) */
+.nm-brand-mark {
+    display: inline-block;
+    border-radius: 7px;
+    flex-shrink: 0;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+}
+
+.nm-svg-canvas.tool-sticky {
+    cursor: crosshair;
+}
+
+/* Rounded-Square Language Switch Button: "中" / "EN" (Req 9) */
+.nm-lang-square {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+    aspect-ratio: 1 / 1;
+    padding: 0;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1;
+    flex-shrink: 0;
+}
+
+.nm-theme-lang-stack .nm-lang-square {
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    min-height: 32px;
+    border-radius: 9px;
+}
+
+/* Single-Button Edit / View Mode Toggle with Active Large / Inactive Small Hierarchy (Req 4) */
+.nm-mode-single-btn {
+    display: inline-flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 5px;
+    height: 32px;
+    padding: 0 10px;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.14s ease;
+}
+
+.nm-mode-single-btn:hover {
+    background: var(--bg-hover);
+}
+
+.nm-mode-single-btn-wide {
+    width: 100%;
+    height: 38px;
+    border: 1px solid var(--border-strong);
+    border-radius: 9px;
+    background: var(--bg-elevated);
+    gap: 10px;
+}
+
+.nm-mode-opt {
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--text-muted);
+    opacity: 0.58;
+    line-height: 1;
+    transition: font-size 0.14s ease, opacity 0.14s ease, color 0.14s ease;
+}
+
+.nm-mode-opt.is-active {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--accent);
+    opacity: 1;
+}
+
+/* Visually Single Unified Split Download Button with 2 Real <button>s (Req 15) */
+.nm-split-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: stretch;
+    flex-shrink: 0;
+}
+
+.nm-split-face {
+    display: inline-flex;
+    align-items: stretch;
+    gap: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: var(--bg-elevated);
+    overflow: hidden;
+    transition: border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+
+.nm-split-face:hover,
+.nm-split-face:focus-within {
+    border-color: var(--accent);
+}
+
+.nm-split-face-embedded {
+    border: none;
+    border-radius: 0;
+    background: transparent;
+}
+
+.nm-split-main,
+.nm-split-caret {
+    border: none !important;
+    border-radius: 0 !important;
+    background: transparent;
+    margin: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    cursor: pointer;
+    color: var(--text-primary);
+    transition: background 0.13s ease, color 0.13s ease;
+}
+
+.nm-split-main:hover,
+.nm-split-caret:hover {
+    background: var(--bg-hover);
+    color: var(--accent);
+}
+
+.nm-split-caret {
+    border-left: 1px solid var(--border-subtle) !important;
+    padding: 0 7px !important;
+    min-width: 24px;
+}
+
+.nm-split-sm .nm-split-face {
+    border-radius: 7px;
+}
+
+.nm-split-sm .nm-split-main {
+    height: 26px;
+    padding: 0 9px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.nm-split-sm .nm-split-caret {
+    height: 26px;
+    padding: 0 6px !important;
+    min-width: 22px;
+}
+
+.nm-split-wrap > .nm-dropdown-menu {
+    position: absolute;
+    top: calc(100% + 5px);
+    right: 0;
+    z-index: 95;
+}
+
+/* Collapsible Hint Pill & Corner Info Button (Req 14) */
+.nm-status-pill.nm-hint-pill-enhanced {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px 5px 12px;
+    pointer-events: auto;
+    max-width: calc(100vw - 140px);
+}
+
+.nm-hint-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.nm-hint-collapse-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.14s ease, color 0.14s ease;
+}
+
+.nm-hint-collapse-btn:hover {
+    background: var(--bg-hover);
+    color: var(--accent);
+}
+
+.nm-hint-info-fab {
+    position: absolute;
+    bottom: 14px;
+    left: 14px;
+    z-index: 28;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-surface);
+    color: var(--accent);
+    box-shadow: var(--shadow-md);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.nm-hint-info-fab:hover {
+    background: var(--bg-hover);
+    border-color: var(--accent);
+    transform: translateY(-1px);
+}
+
+.nm-hint-info-fab[hidden],
+.nm-status-pill[hidden] {
+    display: none !important;
+}
+
+/* Dual-Tab Outline Panel: Nodes + Edges (Req 3) */
+.nm-outline-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+}
+
+.nm-outline-tab {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.nm-outline-tab:hover {
+    color: var(--text-primary);
+    background: var(--bg-hover);
+}
+
+.nm-outline-tab.active {
+    background: var(--bg-active);
+    color: var(--accent);
+    border-color: rgba(56, 189, 248, 0.35);
+}
+
+.nm-outline-scope-wrap {
+    margin-top: 6px;
+}
+
+.nm-outline-edge-row {
+    align-items: flex-start;
+    padding: 7px 10px;
+}
+
+.nm-outline-edge-main {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    flex: 1;
+}
+
+.nm-outline-edge-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.nm-outline-edge-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.nm-outline-edge-label-chip {
+    font-size: 11px;
+    color: var(--accent);
+    background: var(--bg-active);
+    padding: 1px 6px;
+    border-radius: 4px;
+    max-width: 140px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.nm-outline-edge-badge {
+    font-size: 10.5px;
+    color: var(--text-secondary);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    padding: 1px 5px;
+    border-radius: 4px;
+}
+
+.nm-outline-sticky-tag {
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(234, 179, 8, 0.18);
+    color: #eab308;
+    border: 1px solid rgba(234, 179, 8, 0.4);
+    flex-shrink: 0;
+}
+
+/* Sticky Note Modal Presets & Font Controls (Req 2 & 8) */
+.nm-sticky-banner {
+    padding: 9px 12px;
+    border-radius: 8px;
+    background: rgba(234, 179, 8, 0.14);
+    border: 1px solid rgba(234, 179, 8, 0.42);
+    color: var(--text-primary);
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.nm-sticky-presets {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.nm-sticky-swatch {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    border: 2px solid transparent;
+    cursor: pointer;
+    transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.nm-sticky-swatch:hover {
+    transform: scale(1.08);
+    box-shadow: 0 0 0 2px var(--accent);
+}
+
+.nm-font-control {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.nm-font-control .nm-input {
+    text-align: center;
+}
+
+/* Diagrams Manager Cards 2-Row Layout & Long Description Truncation (Req 16) */
+.nm-diagram-card {
+    overflow: visible;
+}
+
+.nm-card-thumb {
+    border-radius: 11px 11px 0 0;
+    overflow: hidden;
+}
+
+.nm-card-desc {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    line-height: 1.45;
+    min-height: 2.9em;
+    max-height: 2.9em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nm-card-actions-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    margin-top: auto;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.nm-card-actions-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+}
+
+.nm-card-actions-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.nm-btn-danger-outline {
+    color: var(--danger);
+    border-color: rgba(239, 68, 68, 0.45);
+    background: rgba(239, 68, 68, 0.08);
+}
+
+.nm-btn-danger-outline:hover {
+    background: var(--danger-bg);
+    border-color: var(--danger);
+    color: var(--danger);
+}
+
+/* Table View Fixed Layout & Ellipsis Guard */
+.nm-table-fixed {
+    table-layout: fixed;
+    min-width: 780px;
+}
+
+.nm-table-title-cell {
+    min-width: 0;
+    overflow: hidden;
+}
+
+.nm-table-title-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.nm-table-title-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.nm-table-desc {
+    font-size: 12px;
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-top: 2px;
+}
+
+.nm-table-actions {
+    flex-wrap: nowrap;
+    margin-top: 0;
+    padding-top: 0;
+}
+
+/* Google OAuth Login & Profile Binding UI (Req 18) */
+.nm-google-auth-card {
+    max-width: 430px;
+}
+
+.nm-auth-brand-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 14px;
+}
+
+.nm-google-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    width: 100%;
+    height: 44px;
+    padding: 0 18px;
+    border-radius: 10px;
+    border: 1px solid var(--border-strong);
+    background: #ffffff;
+    color: #1f2937;
+    font-size: 14px;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.16);
+    transition: transform 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+
+.nm-google-btn:hover {
+    background: #f8fafc;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.22);
+    transform: translateY(-1px);
+}
+
+.nm-google-btn.is-disabled {
+    opacity: 0.55;
+    pointer-events: none;
+}
+
+.nm-alert-warning {
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    color: var(--warning);
+}
+
+.nm-auth-note {
+    margin: 12px 0 0;
+    font-size: 12px;
+    color: var(--text-secondary);
+    text-align: center;
+    line-height: 1.5;
+}
+
+.nm-auth-divider {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 18px 0 14px;
+    font-size: 12px;
+    color: var(--text-muted);
+}
+
+.nm-auth-divider::before,
+.nm-auth-divider::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--border-subtle);
+}
+
+.nm-google-bind-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.nm-google-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 600;
+    background: rgba(26, 115, 232, 0.15);
+    color: var(--accent);
+    border: 1px solid rgba(26, 115, 232, 0.35);
+}
+
+.nm-input-readonly {
+    opacity: 0.72;
+    cursor: not-allowed;
+}
+
+/* ==========================================================================
+   Public Product Landing Page / (Req 13)
+   ========================================================================== */
+.nm-landing-shell {
+    min-height: 100vh;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    background:
+        radial-gradient(circle at 14% 12%, rgba(26, 115, 232, 0.14), transparent 42%),
+        radial-gradient(circle at 86% 18%, rgba(79, 70, 229, 0.12), transparent 44%),
+        var(--bg-canvas);
+    color: var(--text-primary);
+    overflow-x: hidden;
+}
+
+.nm-landing-nav {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    backdrop-filter: blur(10px);
+}
+
+.nm-landing-main {
+    flex: 1;
+    width: 100%;
+    max-width: 1160px;
+    margin: 0 auto;
+    padding: 40px 24px 64px;
+    display: flex;
+    flex-direction: column;
+    gap: 64px;
+}
+
+.nm-hero {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 18px;
+    max-width: 780px;
+    margin: 12px auto 0;
+}
+
+.nm-hero-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 5px 13px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--accent);
+    background: rgba(56, 189, 248, 0.13);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.nm-hero-title {
+    margin: 0;
+    font-size: clamp(30px, 4.4vw, 48px);
+    font-weight: 800;
+    line-height: 1.18;
+    letter-spacing: -0.025em;
+}
+
+.nm-hero-subtitle {
+    margin: 0;
+    font-size: 16px;
+    line-height: 1.65;
+    color: var(--text-secondary);
+    max-width: 650px;
+}
+
+.nm-hero-cta {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 8px;
+}
+
+.nm-btn-lg {
+    height: 44px;
+    padding: 0 20px;
+    font-size: 14px;
+    font-weight: 600;
+    border-radius: 10px;
+}
+
+/* Interactive Scripted SVG Demo Stage */
+.nm-demo-section {
+    width: 100%;
+}
+
+.nm-demo-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 18px;
+    box-shadow: var(--shadow-lg);
+    overflow: hidden;
+}
+
+.nm-demo-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+}
+
+.nm-demo-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.nm-demo-dots span {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--border-strong);
+}
+
+.nm-demo-caption {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+    text-align: center;
+    flex: 1;
+}
+
+.nm-demo-stage {
+    padding: 16px;
+    background: var(--bg-canvas);
+}
+
+.nm-demo-svg {
+    width: 100%;
+    height: auto;
+    display: block;
+    border-radius: 10px;
+    border: 1px solid var(--border-subtle);
+}
+
+.nm-demo-svg .demo-layer {
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity 0.42s ease, transform 0.42s ease;
+}
+
+.nm-demo-svg .demo-layer.is-visible {
+    opacity: 1;
+    transform: translateY(0);
+}
+
+.nm-demo-svg #demo-cursor {
+    transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nm-demo-steps {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    padding: 12px 16px;
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+}
+
+.nm-demo-step-btn {
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    color: var(--text-secondary);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.nm-demo-step-btn:hover {
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+}
+
+.nm-demo-step-btn.active {
+    background: var(--bg-active);
+    color: var(--accent);
+    border-color: var(--accent);
+}
+
+/* 6 Feature Highlight Cards */
+.nm-features-section {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+}
+
+.nm-section-heading {
+    margin: 0;
+    text-align: center;
+    font-size: 24px;
+    font-weight: 800;
+}
+
+.nm-features-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.nm-feature-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 14px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    transition: border-color 0.16s ease, transform 0.16s ease;
+}
+
+.nm-feature-card:hover {
+    border-color: var(--accent);
+    transform: translateY(-2px);
+}
+
+.nm-feature-icon {
+    font-size: 22px;
+    line-height: 1;
+}
+
+.nm-feature-card h3 {
+    margin: 2px 0 0;
+    font-size: 15.5px;
+    font-weight: 700;
+}
+
+.nm-feature-card p {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--text-secondary);
+}
+
+.nm-landing-footer {
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    padding: 18px 24px;
+}
+
+.nm-landing-footer-inner {
+    max-width: 1160px;
+    margin: 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+
+.nm-landing-footer-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-primary);
+}
+
+@media (max-width: 900px) {
+    .nm-features-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .nm-demo-steps {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 600px) {
+    .nm-features-grid {
+        grid-template-columns: 1fr;
+    }
+    .nm-landing-main {
+        padding: 26px 14px 42px;
+        gap: 40px;
+    }
+    .nm-hint-info-fab {
+        bottom: 14px;
+        left: 12px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .nm-demo-svg .demo-layer,
+    .nm-demo-svg #demo-cursor {
+        transition: none !important;
+    }
+}

@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -18,12 +19,14 @@ namespace NodeMind.Controllers;
 public class AuthController : ControllerBase
 {
     private static readonly Regex UsernameRegex = new(@"^[a-zA-Z0-9_.\-\u4e00-\u9fff]{3,50}$", RegexOptions.Compiled);
+    private const string ExternalGoogleCookieScheme = "NodeMindGoogleExternal";
 
     private readonly NodeMindDbContext _db;
     private readonly PasswordHasherService _passwordHasher;
     private readonly SessionTokenService _tokenService;
     private readonly ImageValidationService _imageService;
     private readonly SecurityOptions _securityOptions;
+    private readonly GoogleAuthOptions _googleOptions;
     private readonly IAntiforgery _antiforgery;
 
     public AuthController(
@@ -32,6 +35,7 @@ public class AuthController : ControllerBase
         SessionTokenService tokenService,
         ImageValidationService imageService,
         IOptions<SecurityOptions> securityOptions,
+        IOptions<GoogleAuthOptions> googleOptions,
         IAntiforgery antiforgery)
     {
         _db = db;
@@ -39,7 +43,208 @@ public class AuthController : ControllerBase
         _tokenService = tokenService;
         _imageService = imageService;
         _securityOptions = securityOptions.Value;
+        _googleOptions = googleOptions.Value;
         _antiforgery = antiforgery;
+    }
+
+    [HttpGet("config")]
+    [AllowAnonymous]
+    public IActionResult GetAuthConfig()
+    {
+        return Ok(new
+        {
+            googleConfigured = _googleOptions.IsConfigured,
+            allowLegacyPasswordLogin = _googleOptions.AllowLegacyPasswordLogin
+        });
+    }
+
+    [HttpGet("google/login")]
+    [AllowAnonymous]
+    public IActionResult GoogleLogin([FromQuery] string? returnUrl = null)
+    {
+        if (!_googleOptions.IsConfigured)
+        {
+            return Redirect("/login?error=google_not_configured");
+        }
+
+        string safeReturnUrl = SanitizeLocalReturnUrl(returnUrl, "/diagrams");
+        var props = new AuthenticationProperties
+        {
+            RedirectUri = $"/api/auth/google/callback?returnUrl={Uri.EscapeDataString(safeReturnUrl)}"
+        };
+        return Challenge(props, "Google");
+    }
+
+    [HttpGet("google/callback")]
+    [AllowAnonymous]
+    public async Task<IActionResult> GoogleCallback([FromQuery] string? returnUrl = null)
+    {
+        var extResult = await HttpContext.AuthenticateAsync(ExternalGoogleCookieScheme);
+        await HttpContext.SignOutAsync(ExternalGoogleCookieScheme);
+
+        if (!extResult.Succeeded || extResult.Principal is null)
+        {
+            return Redirect("/login?error=google_auth_failed");
+        }
+
+        string? googleSub = extResult.Principal.FindFirstValue(ClaimTypes.NameIdentifier)?.Trim();
+        string? googleEmail = extResult.Principal.FindFirstValue(ClaimTypes.Email)?.Trim().ToLowerInvariant();
+        string? googleName = extResult.Principal.FindFirstValue(ClaimTypes.Name)?.Trim();
+        string? googlePic = SanitizeHttpUrl(extResult.Principal.FindFirstValue("urn:google:picture"));
+
+        if (string.IsNullOrWhiteSpace(googleSub) || string.IsNullOrWhiteSpace(googleEmail))
+        {
+            return Redirect("/login?error=google_auth_failed");
+        }
+
+        var now = DateTime.UtcNow;
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.GoogleSubjectId == googleSub);
+
+        if (user is null)
+        {
+            // Refuse silent takeover if an existing unbound account owns the same Email
+            bool emailExists = await _db.Users.AnyAsync(u => u.Email == googleEmail);
+            if (emailExists)
+            {
+                return Redirect("/login?error=google_email_conflict");
+            }
+
+            string generatedUsername = await GenerateUniqueUsernameAsync(googleEmail, googleName);
+            string? displayName = string.IsNullOrWhiteSpace(googleName)
+                ? generatedUsername
+                : (googleName.Length > 60 ? googleName[..60] : googleName);
+
+            user = new User
+            {
+                Id = Guid.NewGuid(),
+                Username = generatedUsername,
+                Email = googleEmail,
+                DisplayName = displayName,
+                GoogleSubjectId = googleSub,
+                GoogleEmail = googleEmail,
+                GooglePictureUrl = googlePic,
+                PasswordHash = null,
+                PasswordSalt = null,
+                PreferredTheme = "dark",
+                PreferredLanguage = "zh-TW",
+                CreatedAt = now
+            };
+            _db.Users.Add(user);
+        }
+        else
+        {
+            // Enforce Policy B Single-Device Login before issuing a new session
+            var idleTimeout = TimeSpan.FromMinutes(Math.Max(1, _securityOptions.SessionIdleTimeoutMinutes));
+            DateTime? lastSeenUtc = user.SessionLastSeenAt.HasValue
+                ? SessionTokenService.EnsureUtc(user.SessionLastSeenAt.Value)
+                : null;
+            TimeSpan elapsed = lastSeenUtc.HasValue ? (now - lastSeenUtc.Value) : TimeSpan.MaxValue;
+            bool hasActiveSession = !string.IsNullOrEmpty(user.ActiveSessionTokenHash) &&
+                                    lastSeenUtc.HasValue &&
+                                    elapsed < idleTimeout;
+
+            if (hasActiveSession)
+            {
+                bool isSameDevice = false;
+                if (Request.Cookies.TryGetValue(SessionTokenService.SessionCookieName, out string? existingCookie) &&
+                    _tokenService.TryParseSignedCookieValue(existingCookie, out Guid cookieUserId, out string existingRawToken) &&
+                    cookieUserId == user.Id)
+                {
+                    string existingHash = _tokenService.ComputeSha256Hex(existingRawToken);
+                    isSameDevice = _tokenService.FixedTimeEqualsString(existingHash, user.ActiveSessionTokenHash);
+                }
+
+                if (!isSameDevice)
+                {
+                    TimeSpan remaining = idleTimeout - elapsed;
+                    if (remaining < TimeSpan.Zero) remaining = TimeSpan.Zero;
+                    int remainingMinutes = Math.Max(1, (int)Math.Ceiling(remaining.TotalMinutes));
+                    return Redirect($"/login?error=already_logged_in&remaining={remainingMinutes}");
+                }
+            }
+
+            user.GoogleEmail = googleEmail;
+            if (!string.IsNullOrWhiteSpace(googlePic))
+            {
+                user.GooglePictureUrl = googlePic;
+            }
+        }
+
+        // Release any previous account's session held by this browser cookie (prevents orphan lock)
+        await ClearExistingCookieSessionOwnerAsync(excludeUserId: user.Id);
+
+        string rawSessionToken = _tokenService.GenerateRandomToken(32);
+        user.ActiveSessionTokenHash = _tokenService.ComputeSha256Hex(rawSessionToken);
+        user.SessionLastSeenAt = now;
+        await _db.SaveChangesAsync();
+
+        string signedSession = _tokenService.CreateSignedCookieValue(user.Id, rawSessionToken);
+        Response.Cookies.Append(
+            SessionTokenService.SessionCookieName,
+            signedSession,
+            _tokenService.BuildSessionCookieOptions(HttpContext));
+
+        string targetUrl = SanitizeLocalReturnUrl(returnUrl, "/diagrams");
+        return Redirect(targetUrl);
+    }
+
+    [HttpGet("google/link")]
+    [Authorize]
+    public IActionResult GoogleLink()
+    {
+        if (!_googleOptions.IsConfigured)
+        {
+            return Redirect("/profile?error=google_not_configured");
+        }
+
+        var props = new AuthenticationProperties
+        {
+            RedirectUri = "/api/auth/google/link-callback"
+        };
+        return Challenge(props, "Google");
+    }
+
+    [HttpGet("google/link-callback")]
+    [Authorize]
+    public async Task<IActionResult> GoogleLinkCallback()
+    {
+        var extResult = await HttpContext.AuthenticateAsync(ExternalGoogleCookieScheme);
+        await HttpContext.SignOutAsync(ExternalGoogleCookieScheme);
+
+        if (!TryGetUserId(out Guid userId) || !extResult.Succeeded || extResult.Principal is null)
+        {
+            return Redirect("/profile?error=google_auth_failed");
+        }
+
+        string? googleSub = extResult.Principal.FindFirstValue(ClaimTypes.NameIdentifier)?.Trim();
+        string? googleEmail = extResult.Principal.FindFirstValue(ClaimTypes.Email)?.Trim().ToLowerInvariant();
+        string? googlePic = SanitizeHttpUrl(extResult.Principal.FindFirstValue("urn:google:picture"));
+
+        if (string.IsNullOrWhiteSpace(googleSub) || string.IsNullOrWhiteSpace(googleEmail))
+        {
+            return Redirect("/profile?error=google_auth_failed");
+        }
+
+        if (await _db.Users.AnyAsync(u => u.GoogleSubjectId == googleSub && u.Id != userId))
+        {
+            return Redirect("/profile?error=google_already_bound");
+        }
+
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId);
+        if (user is null)
+        {
+            return Redirect("/login");
+        }
+
+        user.GoogleSubjectId = googleSub;
+        user.GoogleEmail = googleEmail;
+        if (!string.IsNullOrWhiteSpace(googlePic))
+        {
+            user.GooglePictureUrl = googlePic;
+        }
+        await _db.SaveChangesAsync();
+
+        return Redirect("/profile?linked=1");
     }
 
     [HttpGet("csrf")]
@@ -55,6 +260,11 @@ public class AuthController : ControllerBase
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Register([FromBody] RegisterRequest request)
     {
+        if (!_googleOptions.AllowLegacyPasswordLogin)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { errorCode = "AUTH_LEGACY_DISABLED" });
+        }
+
         if (!ModelState.IsValid)
         {
             return BadRequest(new { errorCode = "VALIDATION_FAILED" });
@@ -171,6 +381,11 @@ public class AuthController : ControllerBase
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Login([FromBody] LoginRequest request)
     {
+        if (!_googleOptions.AllowLegacyPasswordLogin)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { errorCode = "AUTH_LEGACY_DISABLED" });
+        }
+
         if (!ModelState.IsValid)
         {
             return BadRequest(new { errorCode = "VALIDATION_FAILED" });
@@ -182,7 +397,10 @@ public class AuthController : ControllerBase
         var user = await _db.Users.FirstOrDefaultAsync(u =>
             u.Username == identifier || u.Email == lowerIdentifier);
 
-        if (user is null || !_passwordHasher.VerifyPassword(request.Password, user.PasswordHash, user.PasswordSalt))
+        if (user is null ||
+            string.IsNullOrEmpty(user.PasswordHash) ||
+            string.IsNullOrEmpty(user.PasswordSalt) ||
+            !_passwordHasher.VerifyPassword(request.Password, user.PasswordHash, user.PasswordSalt))
         {
             return Unauthorized(new { errorCode = "AUTH_INVALID_CREDENTIALS" });
         }
@@ -356,6 +574,10 @@ public class AuthController : ControllerBase
             DisplayName = user.DisplayName,
             Bio = user.Bio,
             AvatarFileName = user.AvatarFileName,
+            GoogleEmail = user.GoogleEmail,
+            GooglePictureUrl = user.GooglePictureUrl,
+            IsGoogleBound = !string.IsNullOrEmpty(user.GoogleSubjectId),
+            HasLocalPassword = !string.IsNullOrEmpty(user.PasswordHash) && !string.IsNullOrEmpty(user.PasswordSalt),
             PreferredTheme = user.PreferredTheme,
             PreferredLanguage = user.PreferredLanguage,
             CreatedAt = SessionTokenService.EnsureUtc(user.CreatedAt),
@@ -403,10 +625,18 @@ public class AuthController : ControllerBase
             return Conflict(new { errorCode = "AUTH_USERNAME_TAKEN" });
         }
 
+        bool isGoogleBound = !string.IsNullOrEmpty(user.GoogleSubjectId);
         bool emailChanged = !string.Equals(user.Email, newEmail, StringComparison.OrdinalIgnoreCase);
         if (emailChanged)
         {
+            if (isGoogleBound)
+            {
+                return BadRequest(new { errorCode = "AUTH_GOOGLE_EMAIL_READONLY" });
+            }
+
             if (string.IsNullOrEmpty(request.CurrentPassword) ||
+                string.IsNullOrEmpty(user.PasswordHash) ||
+                string.IsNullOrEmpty(user.PasswordSalt) ||
                 !_passwordHasher.VerifyPassword(request.CurrentPassword, user.PasswordHash, user.PasswordSalt))
             {
                 return BadRequest(new { errorCode = "AUTH_CURRENT_PASSWORD_REQUIRED" });
@@ -447,6 +677,11 @@ public class AuthController : ControllerBase
         if (user is null)
         {
             return Unauthorized();
+        }
+
+        if (string.IsNullOrEmpty(user.PasswordHash) || string.IsNullOrEmpty(user.PasswordSalt))
+        {
+            return BadRequest(new { errorCode = "AUTH_NO_LOCAL_PASSWORD" });
         }
 
         if (!_passwordHasher.VerifyPassword(request.CurrentPassword, user.PasswordHash, user.PasswordSalt))
@@ -577,9 +812,24 @@ public class AuthController : ControllerBase
             return Unauthorized();
         }
 
-        if (!_passwordHasher.VerifyPassword(request.CurrentPassword, userCheck.PasswordHash, userCheck.PasswordSalt))
+        bool hasLocalPwd = !string.IsNullOrEmpty(userCheck.PasswordHash) && !string.IsNullOrEmpty(userCheck.PasswordSalt);
+        if (hasLocalPwd)
         {
-            return BadRequest(new { errorCode = "AUTH_CURRENT_PASSWORD_INVALID" });
+            if (string.IsNullOrEmpty(request.CurrentPassword) ||
+                !_passwordHasher.VerifyPassword(request.CurrentPassword, userCheck.PasswordHash!, userCheck.PasswordSalt!))
+            {
+                return BadRequest(new { errorCode = "AUTH_CURRENT_PASSWORD_INVALID" });
+            }
+        }
+        else
+        {
+            string confirm = request.ConfirmText?.Trim() ?? string.Empty;
+            bool okConfirm = string.Equals(confirm, userCheck.Username, StringComparison.Ordinal) ||
+                             string.Equals(confirm, "DELETE", StringComparison.OrdinalIgnoreCase);
+            if (!okConfirm)
+            {
+                return BadRequest(new { errorCode = "AUTH_DELETE_CONFIRM_INVALID" });
+            }
         }
 
         List<Guid> ownedDiagramIds = new();
@@ -721,6 +971,56 @@ public class AuthController : ControllerBase
         return Guid.TryParse(raw, out userId);
     }
 
+    private async Task<string> GenerateUniqueUsernameAsync(string email, string? displayName)
+    {
+        string emailPrefix = email.Split('@')[0];
+        string raw = !string.IsNullOrWhiteSpace(emailPrefix) ? emailPrefix : (displayName ?? "user");
+        string cleaned = Regex.Replace(raw, @"[^a-zA-Z0-9_.\-\u4e00-\u9fff]", "");
+        if (cleaned.Length < 3)
+        {
+            cleaned = $"user_{cleaned}".TrimEnd('_');
+            if (cleaned.Length < 3) cleaned = "user_nm";
+        }
+        if (cleaned.Length > 40)
+        {
+            cleaned = cleaned[..40];
+        }
+
+        string candidate = cleaned;
+        int suffix = 1;
+        while (await _db.Users.AnyAsync(u => u.Username == candidate))
+        {
+            string tag = suffix <= 99 ? suffix.ToString() : Guid.NewGuid().ToString("N")[..6];
+            string stem = cleaned.Length > 42 ? cleaned[..42] : cleaned;
+            candidate = $"{stem}_{tag}";
+            suffix++;
+        }
+        return candidate;
+    }
+
+    private static string SanitizeLocalReturnUrl(string? returnUrl, string fallback)
+    {
+        if (!string.IsNullOrWhiteSpace(returnUrl) &&
+            returnUrl.StartsWith('/') &&
+            !returnUrl.StartsWith("//") &&
+            !returnUrl.StartsWith("/\\"))
+        {
+            return returnUrl;
+        }
+        return fallback;
+    }
+
+    private static string? SanitizeHttpUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return null;
+        string trimmed = url.Trim();
+        if (trimmed.Length > 500) return null;
+        return Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+               (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+            ? trimmed
+            : null;
+    }
+
     private static UserProfileDto ToProfileDto(User user) => new()
     {
         Id = user.Id,
@@ -729,6 +1029,10 @@ public class AuthController : ControllerBase
         DisplayName = user.DisplayName,
         Bio = user.Bio,
         AvatarFileName = user.AvatarFileName,
+        GoogleEmail = user.GoogleEmail,
+        GooglePictureUrl = user.GooglePictureUrl,
+        IsGoogleBound = !string.IsNullOrEmpty(user.GoogleSubjectId),
+        HasLocalPassword = !string.IsNullOrEmpty(user.PasswordHash) && !string.IsNullOrEmpty(user.PasswordSalt),
         PreferredTheme = user.PreferredTheme,
         PreferredLanguage = user.PreferredLanguage
     };

@@ -216,6 +216,7 @@ export class ContextMenuManager {
             return items;
         }
 
+        const isSticky = node.nodeType === 'sticky';
         const items = [];
         if (isContainer) {
             items.push(
@@ -228,8 +229,12 @@ export class ContextMenuManager {
 
         items.push(
             { icon: '✎', label: isContainer ? t('ctx.containerSettings') : t('ctx.editProps'), action: () => this.actions.openNodeModal(nodeId) },
-            { icon: '📝', label: t('ctx.editContent'), action: () => this.actions.openNodeModal(nodeId, { focusContent: true }) },
-            { icon: '⤤', label: t('ctx.connectFromHere'), action: () => this.canvas.startEdgeFromNode(nodeId) },
+            { icon: '📝', label: t('ctx.editContent'), action: () => this.actions.openNodeModal(nodeId, { focusContent: true }) }
+        );
+        if (!isSticky) {
+            items.push({ icon: '⤤', label: t('ctx.connectFromHere'), action: () => this.canvas.startEdgeFromNode(nodeId) });
+        }
+        items.push(
             { sep: true },
             { icon: '⎘', label: t('ctx.copy'), shortcut: 'Ctrl+C', action: () => this.actions.copyNode(nodeId) },
             { icon: '⧉', label: t('ctx.duplicate'), action: () => this.actions.duplicateNode(nodeId) },
@@ -274,12 +279,14 @@ export class ContextMenuManager {
             items.push(
                 { icon: '⛶', label: t('tool.fitView'), action: () => this.canvas.fitView() },
                 { icon: '1:1', label: t('ctx.resetZoom'), action: () => this.canvas.resetZoom() },
+                { icon: '📌', label: this.store.showStickyNotes ? t('sticky.hideAll') : t('sticky.showAll'), action: () => this.actions.toggleStickyVisibility() },
                 { icon: '☰', label: t('ctx.toggleOutline'), action: () => this.actions.toggleOutline() }
             );
             const canDownload = !this.store.isPublicShare || Boolean(d?.allowPublicDownload);
             if (canDownload) {
                 items.push(
                     { sep: true },
+                    { icon: '⬇', label: t('nav.downloadPng'), action: () => this.actions.exportPng() },
                     { icon: '⬇', label: t('nav.downloadSvg'), action: () => this.actions.exportSvg() },
                     { icon: '⬇', label: t('nav.downloadJson'), action: () => this.actions.exportJson() }
                 );
@@ -291,6 +298,8 @@ export class ContextMenuManager {
             { icon: '▢', label: t('ctx.addNodeHere'), action: () => this.canvas.createNodeAt('node', world.x, world.y, ctrlKey) },
             { icon: '▣', label: t('ctx.addContainerHere'), action: () => this.canvas.createNodeAt('container', world.x, world.y, ctrlKey) },
             { icon: '🖼', label: t('ctx.addImageHere'), action: () => this.canvas.createNodeAt('image', world.x, world.y, ctrlKey) },
+            { icon: '📌', label: t('ctx.addStickyHere'), action: () => this.canvas.createNodeAt('sticky', world.x, world.y, ctrlKey) },
+            { icon: '👁', label: this.store.showStickyNotes ? t('sticky.hideAll') : t('sticky.showAll'), action: () => this.actions.toggleStickyVisibility() },
             {
                 icon: '📋',
                 label: t('ctx.pasteHere'),

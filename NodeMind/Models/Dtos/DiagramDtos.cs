@@ -41,6 +41,7 @@ public class ThumbnailNodeDto
     public string BorderColor { get; set; } = "#38bdf8";
     public string TextColor { get; set; } = "#f1f5f9";
     public double BorderRadius { get; set; } = 8;
+    public int FontSize { get; set; } = 14;
     public bool IsCollapsed { get; set; }
 }
 

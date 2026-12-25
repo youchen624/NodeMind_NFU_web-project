@@ -8,8 +8,12 @@ public class User
     public string? DisplayName { get; set; }
     public string? Bio { get; set; }
     public string? AvatarFileName { get; set; }
-    public string PasswordHash { get; set; } = string.Empty;
-    public string PasswordSalt { get; set; } = string.Empty;
+    public string? PasswordHash { get; set; }
+    public string? PasswordSalt { get; set; }
+
+    public string? GoogleSubjectId { get; set; }
+    public string? GoogleEmail { get; set; }
+    public string? GooglePictureUrl { get; set; }
 
     public string? ActiveSessionTokenHash { get; set; }
     public DateTime? SessionLastSeenAt { get; set; }

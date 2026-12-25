@@ -1,6 +1,6 @@
 import { t } from './i18n.js';
 import { showToast } from './api.js';
-import { getAncestorIds } from './geometry.js';
+import { getAncestorIds, groupParallelEdges } from './geometry.js';
 
 export class OutlinePanel {
     constructor(store, canvas, { duplicateNodeTree }) {
@@ -12,11 +12,33 @@ export class OutlinePanel {
         this.backdrop = document.getElementById('outline-backdrop');
         this.treeEl = document.getElementById('outline-tree');
         this.searchInput = document.getElementById('outline-search-input');
+        this.tabNodesBtn = document.getElementById('btn-outline-tab-nodes');
+        this.tabEdgesBtn = document.getElementById('btn-outline-tab-edges');
+        this.edgeScopeFilterWrap = document.getElementById('outline-edge-scope-wrap');
+        this.edgeScopeFilter = document.getElementById('outline-edge-scope-filter');
+
+        this.activeTab = 'nodes'; // 'nodes' | 'edges'
+        this.edgeScopeMode = 'all'; // 'all' | 'current'
         this.collapsedInTree = new Set();
         this.searchQuery = '';
 
         this.searchInput?.addEventListener('input', () => {
             this.searchQuery = this.searchInput.value.trim().toLowerCase();
+            this.render();
+        });
+
+        this.tabNodesBtn?.addEventListener('click', () => {
+            this.activeTab = 'nodes';
+            this.render();
+        });
+
+        this.tabEdgesBtn?.addEventListener('click', () => {
+            this.activeTab = 'edges';
+            this.render();
+        });
+
+        this.edgeScopeFilter?.addEventListener('change', (e) => {
+            this.edgeScopeMode = e.target.value === 'current' ? 'current' : 'all';
             this.render();
         });
 
@@ -35,10 +57,42 @@ export class OutlinePanel {
         if (isOpen) this.render();
     }
 
+    updateTabsUi() {
+        const d = this.store.diagram;
+        const nodeCount = d?.nodes?.length || 0;
+        const edgeCount = d?.edges?.length || 0;
+
+        if (this.tabNodesBtn) {
+            this.tabNodesBtn.classList.toggle('active', this.activeTab === 'nodes');
+            this.tabNodesBtn.textContent = `${t('outline.tabNodes')} (${nodeCount})`;
+        }
+        if (this.tabEdgesBtn) {
+            this.tabEdgesBtn.classList.toggle('active', this.activeTab === 'edges');
+            this.tabEdgesBtn.textContent = `${t('outline.tabEdges')} (${edgeCount})`;
+        }
+        if (this.edgeScopeFilterWrap) {
+            this.edgeScopeFilterWrap.hidden = this.activeTab !== 'edges';
+        }
+        if (this.searchInput) {
+            this.searchInput.placeholder = this.activeTab === 'edges'
+                ? t('outline.searchEdges')
+                : t('outline.search');
+        }
+    }
+
     render() {
         if (!this.treeEl) return;
+        this.updateTabsUi();
         this.treeEl.replaceChildren();
 
+        if (this.activeTab === 'edges') {
+            this.renderEdgesOutline();
+            return;
+        }
+        this.renderNodesOutline();
+    }
+
+    renderNodesOutline() {
         const d = this.store.diagram;
         if (!d || d.nodes.length === 0) {
             const empty = document.createElement('div');
@@ -113,6 +167,9 @@ export class OutlinePanel {
                 icon.className = 'nm-outline-type-icon';
                 if (node.nodeType === 'container') {
                     icon.textContent = '▣';
+                } else if (node.nodeType === 'sticky') {
+                    icon.textContent = '📌';
+                    icon.title = t('sticky.markerShort');
                 } else if (node.nodeType === 'image' || node.imageSourceType !== 'none') {
                     icon.textContent = '🖼';
                 } else {
@@ -122,14 +179,24 @@ export class OutlinePanel {
 
                 const label = document.createElement('span');
                 label.className = 'nm-outline-label';
-                label.textContent = node.title || t(node.nodeType === 'container' ? 'node.defaultContainerTitle' : 'node.defaultTitle');
+                const fallbackKey = node.nodeType === 'container'
+                    ? 'node.defaultContainerTitle'
+                    : (node.nodeType === 'sticky' ? 'sticky.defaultTitle' : 'node.defaultTitle');
+                label.textContent = node.title || t(fallbackKey);
                 row.appendChild(label);
+
+                if (node.nodeType === 'sticky') {
+                    const tag = document.createElement('span');
+                    tag.className = 'nm-outline-edge-badge';
+                    tag.textContent = t('sticky.badgeTag');
+                    tag.title = t('sticky.markerBanner');
+                    row.appendChild(tag);
+                }
 
                 row.addEventListener('click', () => {
                     this.locateNode(node.id);
                 });
 
-                // Enter container scope button (works in both Edit & View mode!)
                 if (node.nodeType === 'container') {
                     const enterBtn = document.createElement('button');
                     enterBtn.type = 'button';
@@ -138,12 +205,11 @@ export class OutlinePanel {
                     enterBtn.textContent = '↗';
                     enterBtn.addEventListener('click', (e) => {
                         e.stopPropagation();
-                        this.canvas.enterScopeAndFitIfNeeded(node.id);
+                        this.canvas.enterScopeAndFitIfNeeded(node.id, { animate: true });
                     });
                     row.appendChild(enterBtn);
                 }
 
-                // Duplicate button (Edit mode)
                 if (this.store.isEditMode()) {
                     const dupBtn = document.createElement('button');
                     dupBtn.type = 'button';
@@ -168,7 +234,103 @@ export class OutlinePanel {
         renderBranch('__root__', 0);
     }
 
-    // Clicking any deep node automatically switches scope to its parent container & focuses it!
+    renderEdgesOutline() {
+        const d = this.store.diagram;
+        if (!d || d.edges.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'nm-outline-empty';
+            empty.textContent = t('outline.emptyEdges');
+            this.treeEl.appendChild(empty);
+            return;
+        }
+
+        const nodeById = new Map(d.nodes.map(n => [n.id, n]));
+        const parallelMap = groupParallelEdges(d.edges);
+        const activeScope = this.store.currentScopeParentId || null;
+
+        const arrowSymbol = (arrowType) => {
+            if (arrowType === 'both') return '↔';
+            if (arrowType === 'backward') return '←';
+            if (arrowType === 'none') return '—';
+            return '→';
+        };
+        const curveLabel = (curveType) => {
+            if (curveType === 'straight') return t('edge.curveStraight');
+            if (curveType === 'orthogonal') return t('edge.curveOrthogonal');
+            return t('edge.curveBezier');
+        };
+
+        let shownCount = 0;
+        for (const edge of d.edges) {
+            const src = nodeById.get(edge.sourceNodeId);
+            const tgt = nodeById.get(edge.targetNodeId);
+            if (!src || !tgt) continue;
+
+            const edgeScope = src.parentNodeId || null;
+            if (this.edgeScopeMode === 'current' && edgeScope !== activeScope) continue;
+
+            const srcTitle = src.title || t('node.defaultTitle');
+            const tgtTitle = tgt.title || t('node.defaultTitle');
+            const labelTxt = (edge.label || '').trim();
+            if (this.searchQuery) {
+                const hay = `${srcTitle} ${tgtTitle} ${labelTxt} ${edge.curveType}`.toLowerCase();
+                if (!hay.includes(this.searchQuery)) continue;
+            }
+
+            shownCount++;
+            const info = parallelMap.get(edge.id) || { index: 0, count: 1 };
+            const isSelfLoop = edge.sourceNodeId === edge.targetNodeId;
+
+            const row = document.createElement('div');
+            row.className = 'nm-outline-row nm-outline-edge-row' + (this.store.selectedEdgeId === edge.id ? ' selected' : '');
+
+            const mainCol = document.createElement('div');
+            mainCol.className = 'nm-outline-edge-main';
+
+            const topLine = document.createElement('div');
+            topLine.className = 'nm-outline-edge-endpoints';
+            const arrowSpan = document.createElement('span');
+            arrowSpan.className = 'nm-outline-edge-arrow';
+            arrowSpan.textContent = arrowSymbol(edge.arrowType);
+            const routeSpan = document.createElement('span');
+            routeSpan.className = 'nm-outline-label';
+            routeSpan.textContent = isSelfLoop
+                ? `${srcTitle} (${t('outline.selfLoop')})`
+                : `${srcTitle} ${arrowSymbol(edge.arrowType)} ${tgtTitle}`;
+            topLine.append(arrowSpan, routeSpan);
+            mainCol.appendChild(topLine);
+
+            const metaLine = document.createElement('div');
+            metaLine.className = 'nm-outline-edge-meta';
+            if (labelTxt) {
+                const lblChip = document.createElement('span');
+                lblChip.className = 'nm-outline-edge-label-chip';
+                lblChip.textContent = labelTxt;
+                metaLine.appendChild(lblChip);
+            }
+            const curveBadge = document.createElement('span');
+            curveBadge.className = 'nm-outline-edge-badge';
+            curveBadge.textContent = curveLabel(edge.curveType) + (info.count > 1 ? ` #${info.index + 1}` : '');
+            metaLine.appendChild(curveBadge);
+            mainCol.appendChild(metaLine);
+
+            row.appendChild(mainCol);
+
+            row.addEventListener('click', () => this.locateEdge(edge.id));
+            row.addEventListener('pointerenter', () => this.canvas.setHoveredEdgeId?.(edge.id));
+            row.addEventListener('pointerleave', () => this.canvas.setHoveredEdgeId?.(null));
+
+            this.treeEl.appendChild(row);
+        }
+
+        if (shownCount === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'nm-outline-empty';
+            empty.textContent = t('outline.emptyEdges');
+            this.treeEl.appendChild(empty);
+        }
+    }
+
     locateNode(nodeId) {
         const d = this.store.diagram;
         if (!d) return;
@@ -183,5 +345,23 @@ export class OutlinePanel {
 
         this.store.selectNode(nodeId);
         this.canvas.focusNode(nodeId);
+    }
+
+    locateEdge(edgeId) {
+        const d = this.store.diagram;
+        if (!d) return;
+        const edge = d.edges.find(e => e.id === edgeId);
+        if (!edge) return;
+        const src = d.nodes.find(n => n.id === edge.sourceNodeId);
+        if (!src) return;
+
+        const targetScope = src.parentNodeId || null;
+        if ((this.store.currentScopeParentId || null) !== targetScope) {
+            this.store.setScope(targetScope);
+            showToast(t('outline.switchedScope'), 'info');
+        }
+
+        this.store.selectEdge(edgeId);
+        this.canvas.focusEdge?.(edgeId);
     }
 }

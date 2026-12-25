@@ -20,11 +20,19 @@ function renderAvatarEl(targetEl, p) {
     if (!targetEl) return;
     const shown = p.displayName || p.username;
     targetEl.replaceChildren();
-    if (p.avatarFileName) {
+    const imgSrc = p.avatarFileName
+        ? `/api/auth/avatar/${encodeURIComponent(p.avatarFileName)}?t=${Date.now()}`
+        : (p.googlePictureUrl || null);
+    if (imgSrc) {
         const img = document.createElement('img');
-        img.src = `/api/auth/avatar/${encodeURIComponent(p.avatarFileName)}?t=${Date.now()}`;
+        img.src = imgSrc;
         img.alt = shown;
+        img.referrerPolicy = 'no-referrer';
         img.className = 'nm-avatar-img';
+        img.addEventListener('error', () => {
+            targetEl.replaceChildren();
+            targetEl.textContent = (shown || '?')[0].toUpperCase();
+        });
         targetEl.appendChild(img);
     } else {
         targetEl.textContent = (shown || '?')[0].toUpperCase();
@@ -48,7 +56,19 @@ function renderProfile() {
 
     document.getElementById('prof-displayName').value = profile.displayName || '';
     document.getElementById('prof-username').value = profile.username || '';
-    document.getElementById('prof-email').value = profile.email || '';
+    const emailInput = document.getElementById('prof-email');
+    emailInput.value = profile.googleEmail || profile.email || '';
+    emailInput.readOnly = Boolean(profile.isGoogleBound);
+    emailInput.classList.toggle('nm-input-readonly', Boolean(profile.isGoogleBound));
+
+    const googleBadgeRow = document.getElementById('prof-google-badge-row');
+    const googleLinkRow = document.getElementById('prof-google-link-row');
+    if (googleBadgeRow) googleBadgeRow.hidden = !profile.isGoogleBound;
+    if (googleLinkRow) googleLinkRow.hidden = Boolean(profile.isGoogleBound);
+
+    const pwdSection = document.getElementById('profile-password-section');
+    if (pwdSection) pwdSection.hidden = !profile.hasLocalPassword;
+
     document.getElementById('prof-bio').value = profile.bio || '';
     document.getElementById('prof-email-password').value = '';
     document.getElementById('prof-email-password-wrap').hidden = true;
@@ -60,6 +80,7 @@ function renderProfile() {
     const secList = document.getElementById('profile-security-list');
     secList.replaceChildren();
     const rows = [
+        [t('profile.googleStatus'), profile.isGoogleBound ? `${t('profile.googleBoundBadge')} (${profile.googleEmail || profile.email})` : t('profile.googleUnbound')],
         [t('profile.createdAt'), formatDateTime(profile.createdAt)],
         [t('profile.sessionStatus'), t('profile.sessionActive')],
         [t('profile.lastHeartbeat'), formatDateTime(profile.sessionLastSeenAt)],
@@ -247,23 +268,29 @@ function bindEvents() {
         }
     });
 
-    // Danger Zone: Delete Account Modal
+    // Danger Zone: Delete Account Modal (Password for legacy accounts; Username or DELETE for Google passwordless accounts)
     document.getElementById('btn-delete-account')?.addEventListener('click', () => {
+        const hasPwd = Boolean(profile?.hasLocalPassword);
         const desc = document.createElement('p');
         desc.style.margin = '0';
         desc.style.lineHeight = '1.6';
-        desc.textContent = t('profile.deleteAccountConfirm');
+        desc.textContent = hasPwd
+            ? t('profile.deleteAccountConfirm')
+            : t('profile.deleteGoogleConfirm', { username: profile?.username || 'DELETE' });
 
-        const pwdLabel = document.createElement('label');
-        pwdLabel.textContent = t('profile.currentPassword');
-        const pwdInput = document.createElement('input');
-        pwdInput.type = 'password';
-        pwdInput.className = 'nm-input';
-        pwdInput.autocomplete = 'current-password';
+        const inputLabel = document.createElement('label');
+        inputLabel.textContent = hasPwd
+            ? t('profile.currentPassword')
+            : t('profile.deleteConfirmLabel', { username: profile?.username || 'DELETE' });
+        const confirmInput = document.createElement('input');
+        confirmInput.type = hasPwd ? 'password' : 'text';
+        confirmInput.className = 'nm-input';
+        confirmInput.autocomplete = hasPwd ? 'current-password' : 'off';
+        if (!hasPwd) confirmInput.placeholder = profile?.username || 'DELETE';
 
         const field = document.createElement('div');
         field.className = 'nm-field';
-        field.append(pwdLabel, pwdInput);
+        field.append(inputLabel, confirmInput);
 
         const cancelBtn = document.createElement('button');
         cancelBtn.type = 'button';
@@ -276,13 +303,14 @@ function bindEvents() {
         delBtn.className = 'nm-btn nm-btn-danger';
         delBtn.textContent = t('profile.deleteAccountBtn');
         delBtn.addEventListener('click', async () => {
-            if (!pwdInput.value) return;
+            const val = confirmInput.value.trim();
+            if (!val) return;
             delBtn.disabled = true;
             try {
                 stopHeartbeat();
                 await apiRequest('/api/auth/account', {
                     method: 'DELETE',
-                    body: { currentPassword: pwdInput.value },
+                    body: hasPwd ? { currentPassword: confirmInput.value } : { confirmText: val },
                     skipAuthRedirect: true
                 });
                 modals.close();
@@ -294,13 +322,22 @@ function bindEvents() {
         });
 
         modals.open(t('profile.dangerTitle'), [desc, field], [cancelBtn, delBtn]);
-        setTimeout(() => pwdInput.focus(), 30);
+        setTimeout(() => confirmInput.focus(), 30);
     });
 }
 
 async function init() {
     applyI18n(document);
     bindEvents();
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('linked') === '1') {
+        showToast(t('profile.googleLinkedSuccess'), 'success');
+    } else if (params.get('error') === 'google_already_bound') {
+        showToast(t('profile.googleAlreadyBound'), 'error');
+    } else if (params.get('error') === 'google_not_configured') {
+        showToast(t('auth.googleNotConfigured'), 'warning');
+    }
 
     try {
         profile = await apiRequest('/api/auth/profile');

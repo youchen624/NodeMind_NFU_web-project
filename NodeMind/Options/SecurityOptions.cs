@@ -18,3 +18,16 @@ public class SecurityOptions
     public bool StrictDeviceFingerprintCheck { get; set; } = true;
     public int DeviceCookieDays { get; set; } = 365;
 }
+
+public class GoogleAuthOptions
+{
+    public const string SectionName = "Authentication:Google";
+
+    public string ClientId { get; set; } = string.Empty;
+    public string ClientSecret { get; set; } = string.Empty;
+    public bool AllowLegacyPasswordLogin { get; set; } = false;
+
+    public bool IsConfigured =>
+        !string.IsNullOrWhiteSpace(ClientId) &&
+        !string.IsNullOrWhiteSpace(ClientSecret);
+}

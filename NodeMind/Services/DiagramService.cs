@@ -10,7 +10,7 @@ namespace NodeMind.Services;
 public class DiagramService
 {
     private static readonly HashSet<string> AllowedNodeTypes = new(StringComparer.OrdinalIgnoreCase)
-        { "node", "container", "image" };
+        { "node", "container", "image", "sticky" };
 
     private static readonly HashSet<string> AllowedShapes = new(StringComparer.OrdinalIgnoreCase)
         { "rect", "rounded", "ellipse", "diamond", "pill", "container" };
@@ -154,7 +154,7 @@ public class DiagramService
         }
 
         var rootNodes = await _db.DiagramNodes.AsNoTracking()
-            .Where(n => n.DiagramId == diagramId && n.ParentNodeId == null)
+            .Where(n => n.DiagramId == diagramId && n.ParentNodeId == null && n.NodeType != "sticky")
             .OrderBy(n => n.ZIndex)
             .ThenBy(n => n.CreatedAt)
             .Select(n => new ThumbnailNodeDto
@@ -162,7 +162,7 @@ public class DiagramService
                 Id = n.Id,
                 NodeType = n.NodeType,
                 Shape = n.Shape,
-                Title = n.Title,
+                Title = n.Title.Length > 40 ? n.Title.Substring(0, 40) : n.Title,
                 PosX = n.PosX,
                 PosY = n.PosY,
                 Width = n.Width,
@@ -172,6 +172,7 @@ public class DiagramService
                 BorderColor = n.BorderColor,
                 TextColor = n.TextColor,
                 BorderRadius = n.BorderRadius,
+                FontSize = n.FontSize,
                 IsCollapsed = n.IsCollapsed
             })
             .ToListAsync();
@@ -847,6 +848,12 @@ public class DiagramService
                 !nodeMap.TryGetValue(e.TargetNodeId, out var tgt))
             {
                 return (false, "EDGE_NODE_NOT_FOUND", null);
+            }
+
+            if (src.NodeType.Equals("sticky", StringComparison.OrdinalIgnoreCase) ||
+                tgt.NodeType.Equals("sticky", StringComparison.OrdinalIgnoreCase))
+            {
+                return (false, "EDGE_STICKY_FORBIDDEN", null);
             }
 
             if (src.ParentNodeId != tgt.ParentNodeId)

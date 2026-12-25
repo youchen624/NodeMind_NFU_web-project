@@ -41,6 +41,9 @@ services:
       Security__SessionIdleTimeoutMinutes: "${SECURITY_SESSION_IDLE_MINUTES:-30}"
       Security__StrictDeviceRegister: "${SECURITY_STRICT_DEVICE_REGISTER:-true}"
       Security__StrictDeviceFingerprintCheck: "${SECURITY_STRICT_DEVICE_FINGERPRINT:-true}"
+      Authentication__Google__ClientId: "${Authentication__Google__ClientId:-}"
+      Authentication__Google__ClientSecret: "${Authentication__Google__ClientSecret:-}"
+      Auth__AllowLegacyPasswordLogin: "${AUTH_ALLOW_LEGACY_PASSWORD_LOGIN:-false}"
       Storage__UploadPath: "/data/uploads"
       Storage__MaxImageBytes: "${STORAGE_MAX_IMAGE_BYTES:-10485760}"
     volumes:

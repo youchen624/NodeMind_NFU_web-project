@@ -1,5 +1,5 @@
-import { applyI18n, getLang, setLang, t } from './i18n.js';
-import { apiRequest, computeLightweightFingerprint, getOrCreateDeviceToken, refreshCsrfToken } from './api.js';
+import { applyI18n, getLang, setLang, onLangChange, t } from './i18n.js';
+import { apiRequest, refreshCsrfToken } from './api.js';
 
 function initThemeToggle() {
     const btn = document.getElementById('btn-auth-theme') || document.getElementById('btn-toggle-theme');
@@ -9,6 +9,8 @@ function initThemeToggle() {
         const next = curr === 'dark' ? 'light' : 'dark';
         document.documentElement.setAttribute('data-theme', next);
         localStorage.setItem('nodemind_theme', next);
+        const meta = document.getElementById('meta-theme-color');
+        if (meta) meta.setAttribute('content', next === 'light' ? '#ffffff' : '#0f172a');
     });
 }
 
@@ -34,15 +36,68 @@ function clearError() {
         box.hidden = true;
     }
     const takeoverBox = document.getElementById('auth-takeover-box');
-    if (takeoverBox) {
-        takeoverBox.hidden = true;
+    if (takeoverBox) takeoverBox.hidden = true;
+}
+
+function renderUrlErrorBanner() {
+    const params = new URLSearchParams(window.location.search);
+    const err = params.get('error');
+    if (!err) return;
+    if (err === 'already_logged_in') {
+        const mins = Number(params.get('remaining'));
+        if (mins > 0) {
+            showError(t('err.AUTH_ALREADY_LOGGED_IN_WITH_TIME', { minutes: mins }));
+        } else {
+            showError(t('err.AUTH_ALREADY_LOGGED_IN_OTHER_DEVICE'));
+        }
+    } else if (err === 'google_not_configured') {
+        showError(t('auth.googleNotConfigured'));
+    } else if (err === 'google_email_conflict') {
+        showError(t('auth.googleEmailConflict'));
+    } else if (err === 'google_auth_failed') {
+        showError(t('auth.googleAuthFailed'));
     }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
     applyI18n(document);
     initThemeToggle();
     initLangToggle();
+    renderUrlErrorBanner();
+
+    onLangChange(() => renderUrlErrorBanner());
+
+    // Preserve returnUrl on Google login button
+    const params = new URLSearchParams(window.location.search);
+    const ret = params.get('returnUrl');
+    const googleBtn = document.getElementById('btn-google-signin');
+    if (googleBtn && ret && ret.startsWith('/') && !ret.startsWith('//')) {
+        googleBtn.href = `/api/auth/google/login?returnUrl=${encodeURIComponent(ret)}`;
+    }
+
+    // Fetch backend auth configuration (never crashes when Google ClientId/Secret not set)
+    try {
+        const cfg = await apiRequest('/api/auth/config', { skipAuthRedirect: true });
+        const warnBox = document.getElementById('auth-config-warn');
+        if (cfg && !cfg.googleConfigured) {
+            if (warnBox) {
+                warnBox.textContent = t('auth.googleNotConfigured');
+                warnBox.hidden = false;
+            }
+            if (googleBtn) {
+                googleBtn.classList.add('is-disabled');
+                googleBtn.setAttribute('aria-disabled', 'true');
+                googleBtn.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    showError(t('auth.googleNotConfigured'));
+                });
+            }
+        }
+        if (cfg?.allowLegacyPasswordLogin) {
+            const legacyWrap = document.getElementById('legacy-login-wrap');
+            if (legacyWrap) legacyWrap.hidden = false;
+        }
+    } catch {}
 
     const loginForm = document.getElementById('login-form');
     if (loginForm) {
@@ -70,9 +125,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     localStorage.setItem('nodemind_theme', res.user.preferredTheme || 'dark');
                     localStorage.setItem('nodemind_lang', res.user.preferredLanguage || 'zh-TW');
                 }
-                const params = new URLSearchParams(window.location.search);
-                const ret = params.get('returnUrl');
-                window.location.href = (ret && ret.startsWith('/') && !ret.startsWith('//')) ? ret : '/';
+                window.location.href = (ret && ret.startsWith('/') && !ret.startsWith('//')) ? ret : '/diagrams';
             } catch (err) {
                 if (err.status === 409 && err.errorCode === 'AUTH_ALREADY_LOGGED_IN_OTHER_DEVICE' && err.data?.remainingMinutes) {
                     showError(t('err.AUTH_ALREADY_LOGGED_IN_WITH_TIME', { minutes: err.data.remainingMinutes }));
@@ -97,60 +150,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
         document.getElementById('btn-force-takeover')?.addEventListener('click', async () => {
             await submitLogin(true);
-        });
-    }
-
-    const regForm = document.getElementById('register-form');
-    if (regForm) {
-        regForm.addEventListener('submit', async (e) => {
-            e.preventDefault();
-            clearError();
-
-            const username = document.getElementById('reg-username').value.trim();
-            const email = document.getElementById('reg-email').value.trim();
-            const password = document.getElementById('reg-password').value;
-            const confirmPassword = document.getElementById('reg-confirm').value;
-
-            if (!username || !email || !password) {
-                showError(t('auth.fieldsRequired'));
-                return;
-            }
-            if (password !== confirmPassword) {
-                showError(t('auth.passwordMismatch'));
-                return;
-            }
-
-            const submitBtn = document.getElementById('btn-register-submit');
-            submitBtn.disabled = true;
-            try {
-                const deviceToken = getOrCreateDeviceToken();
-                const deviceFingerprint = await computeLightweightFingerprint();
-                const preferredTheme = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
-                const preferredLanguage = getLang();
-
-                const res = await apiRequest('/api/auth/register', {
-                    method: 'POST',
-                    body: {
-                        username,
-                        email,
-                        password,
-                        deviceToken,
-                        deviceFingerprint,
-                        preferredTheme,
-                        preferredLanguage
-                    },
-                    skipAuthRedirect: true
-                });
-                if (res?.deviceToken) {
-                    localStorage.setItem('nodemind_device_token', res.deviceToken);
-                }
-                window.location.href = '/';
-            } catch (err) {
-                showError(err.message || t('err.UNKNOWN'));
-                await refreshCsrfToken();
-            } finally {
-                submitBtn.disabled = false;
-            }
         });
     }
 });

@@ -1,7 +1,7 @@
 import { applyI18n, getLang, setLang, onLangChange, t } from './i18n.js';
 import { apiRequest, showToast } from './api.js';
 import { ModalManager } from './modals.js';
-import { exportDiagramJson } from './exporter.js';
+import { exportDiagramJson, exportDiagramSvg, exportDiagramToPng } from './exporter.js';
 import { computeNodesBoundingBox, parseWaypoints } from './geometry.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -32,27 +32,46 @@ function renderNavAccount(u) {
     const em = document.getElementById('account-email');
     const shown = u.displayName || u.username;
     if (av) {
+        const setInitial = () => { av.textContent = (shown || '?')[0].toUpperCase(); };
         if (u.avatarFileName) {
             av.textContent = '';
             const img = document.createElement('img');
             img.src = `/api/auth/avatar/${encodeURIComponent(u.avatarFileName)}`;
             img.alt = shown;
             img.className = 'nm-avatar-img';
+            img.onerror = setInitial;
+            av.appendChild(img);
+        } else if (u.googlePictureUrl) {
+            av.textContent = '';
+            const img = document.createElement('img');
+            img.src = u.googlePictureUrl;
+            img.alt = shown;
+            img.className = 'nm-avatar-img';
+            img.referrerPolicy = 'no-referrer';
+            img.onerror = setInitial;
             av.appendChild(img);
         } else {
-            av.textContent = (shown || '?')[0].toUpperCase();
+            setInitial();
         }
     }
     if (un) un.textContent = shown;
     if (em) em.textContent = u.email;
 }
 
-function buildMiniThumbnailSvg(thumb) {
+function closeAllDropdownMenus() {
+    document.querySelectorAll('.nm-dropdown-menu').forEach(m => { m.hidden = true; });
+    document.querySelectorAll('[aria-haspopup="menu"]').forEach(b => b.setAttribute('aria-expanded', 'false'));
+}
+
+// Req 10: Mini SVG thumbnail now renders top-level node text safely inside <clipPath> (stickies excluded!)
+function buildMiniThumbnailSvg(thumb, diagramKey = 't') {
     const svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('class', 'nm-thumb-svg');
     svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
 
-    if (!thumb || !thumb.nodes || thumb.nodes.length === 0) {
+    const visibleNodes = (thumb?.nodes || []).filter(n => n.nodeType !== 'sticky');
+
+    if (!thumb || visibleNodes.length === 0) {
         svg.setAttribute('viewBox', '0 0 240 130');
         const txt = document.createElementNS(SVG_NS, 'text');
         txt.setAttribute('x', '120');
@@ -65,8 +84,14 @@ function buildMiniThumbnailSvg(thumb) {
         return svg;
     }
 
-    const bbox = computeNodesBoundingBox(thumb.nodes, thumb.edges || []);
+    const byId = new Map(visibleNodes.map(n => [n.id, n]));
+    const visibleEdges = (thumb.edges || []).filter(e => byId.has(e.sourceNodeId) && byId.has(e.targetNodeId));
+
+    const bbox = computeNodesBoundingBox(visibleNodes, visibleEdges);
     svg.setAttribute('viewBox', `${bbox.x} ${bbox.y} ${bbox.w} ${bbox.h}`);
+
+    const defs = document.createElementNS(SVG_NS, 'defs');
+    svg.appendChild(defs);
 
     if (thumb.backgroundColor) {
         const bg = document.createElementNS(SVG_NS, 'rect');
@@ -78,8 +103,7 @@ function buildMiniThumbnailSvg(thumb) {
         svg.appendChild(bg);
     }
 
-    const byId = new Map(thumb.nodes.map(n => [n.id, n]));
-    for (const e of thumb.edges || []) {
+    for (const e of visibleEdges) {
         const s = byId.get(e.sourceNodeId);
         const tg = byId.get(e.targetNodeId);
         if (!s || !tg) continue;
@@ -98,8 +122,9 @@ function buildMiniThumbnailSvg(thumb) {
         svg.appendChild(path);
     }
 
-    const sorted = thumb.nodes.slice().sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
-    for (const n of sorted) {
+    const safePrefix = String(diagramKey).replace(/[^a-zA-Z0-9]/g, '').slice(0, 12);
+    const sorted = visibleNodes.slice().sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
+    sorted.forEach((n, idx) => {
         const shape = n.shape === 'container' ? 'rounded' : n.shape;
         let el;
         if (shape === 'ellipse') {
@@ -125,20 +150,47 @@ function buildMiniThumbnailSvg(thumb) {
         el.setAttribute('stroke', n.borderColor || '#38bdf8');
         el.setAttribute('stroke-width', '3');
         svg.appendChild(el);
-    }
+
+        // Render centered node text safely clipped to node box
+        const rawTitle = (n.title || '').trim();
+        if (rawTitle && n.width >= 30 && n.height >= 20) {
+            const clipId = `nm-th-${safePrefix}-${idx}`;
+            const cp = document.createElementNS(SVG_NS, 'clipPath');
+            cp.setAttribute('id', clipId);
+            const cr = document.createElementNS(SVG_NS, 'rect');
+            cr.setAttribute('x', String(n.posX + 5));
+            cr.setAttribute('y', String(n.posY + 3));
+            cr.setAttribute('width', String(Math.max(10, n.width - 10)));
+            cr.setAttribute('height', String(Math.max(10, n.height - 6)));
+            cp.appendChild(cr);
+            defs.appendChild(cp);
+
+            const fs = Math.max(11, Math.min(34, Number(n.fontSize) || 14, n.height * 0.48));
+            const txt = document.createElementNS(SVG_NS, 'text');
+            txt.setAttribute('x', String(n.posX + n.width / 2));
+            txt.setAttribute('y', String(n.posY + n.height / 2 + fs * 0.35));
+            txt.setAttribute('text-anchor', 'middle');
+            txt.setAttribute('fill', n.textColor || '#f1f5f9');
+            txt.setAttribute('font-size', String(fs));
+            txt.setAttribute('font-weight', '600');
+            txt.setAttribute('clip-path', `url(#${clipId})`);
+            txt.textContent = rawTitle;
+            svg.appendChild(txt);
+        }
+    });
 
     return svg;
 }
 
 async function loadThumbnailInto(diagramId, containerEl) {
     if (thumbnailCache.has(diagramId)) {
-        containerEl.replaceChildren(buildMiniThumbnailSvg(thumbnailCache.get(diagramId)));
+        containerEl.replaceChildren(buildMiniThumbnailSvg(thumbnailCache.get(diagramId), diagramId));
         return;
     }
     try {
         const data = await apiRequest(`/api/diagrams/${diagramId}/thumbnail`);
         thumbnailCache.set(diagramId, data);
-        containerEl.replaceChildren(buildMiniThumbnailSvg(data));
+        containerEl.replaceChildren(buildMiniThumbnailSvg(data, diagramId));
     } catch {
         // Ignore thumbnail error silently
     }
@@ -233,65 +285,177 @@ function openRenameModal(item) {
     setTimeout(() => { titleInput.focus(); titleInput.select(); }, 30);
 }
 
-function buildActionButtons(item) {
-    const wrap = document.createElement('div');
-    wrap.className = 'nm-mgr-actions';
+async function runDiagramExport(item, format) {
+    try {
+        const detail = await apiRequest(`/api/diagrams/${item.id}`);
+        if (format === 'png') {
+            await exportDiagramToPng(detail);
+        } else if (format === 'svg') {
+            await exportDiagramSvg(detail);
+        } else {
+            exportDiagramJson(detail);
+        }
+    } catch (err) {
+        showToast(err.message, 'error');
+    }
+}
 
-    const addAction = (label, onClick, isDanger = false) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = isDanger ? 'nm-btn nm-btn-sm nm-btn-danger' : 'nm-btn nm-btn-sm';
-        b.textContent = label;
-        b.addEventListener('click', (e) => { e.stopPropagation(); onClick(); });
-        wrap.appendChild(b);
+async function runDuplicateDiagram(item) {
+    try {
+        await apiRequest(`/api/diagrams/${item.id}/duplicate?suffix=${encodeURIComponent(t('diagram.copySuffix'))}`, { method: 'POST' });
+        showToast(t('diagram.duplicated'), 'success');
+        await reloadList();
+    } catch (err) {
+        showToast(err.message, 'error');
+    }
+}
+
+function openDeleteDiagramConfirm(item) {
+    modals.openConfirm({
+        title: t('nav.deleteDiagram'),
+        message: t('diagram.deleteConfirm', { title: item.title }),
+        confirmText: t('common.delete'),
+        danger: true,
+        onConfirm: async () => {
+            try {
+                await apiRequest(`/api/diagrams/${item.id}`, { method: 'DELETE' });
+                thumbnailCache.delete(item.id);
+                showToast(t('diagram.deleted'), 'success');
+                await reloadList();
+            } catch (err) {
+                showToast(err.message, 'error');
+            }
+        }
+    });
+}
+
+// Req 15 & 16: Visually unified single-body split download button (2 real <button>s, default = PNG, dropdown = PNG/SVG/JSON)
+function buildSplitDownloadControl(item) {
+    const wrap = document.createElement('div');
+    wrap.className = 'nm-split-wrap nm-split-sm';
+
+    const face = document.createElement('div');
+    face.className = 'nm-split-face';
+
+    const mainBtn = document.createElement('button');
+    mainBtn.type = 'button';
+    mainBtn.className = 'nm-split-main nm-btn nm-btn-sm';
+    mainBtn.title = t('nav.downloadPng');
+    mainBtn.textContent = t('nav.download');
+    mainBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeAllDropdownMenus();
+        runDiagramExport(item, 'png');
+    });
+
+    const caretBtn = document.createElement('button');
+    caretBtn.type = 'button';
+    caretBtn.className = 'nm-split-caret nm-btn nm-btn-sm';
+    caretBtn.setAttribute('aria-haspopup', 'menu');
+    caretBtn.setAttribute('aria-expanded', 'false');
+    caretBtn.title = t('nav.downloadOptions');
+    caretBtn.innerHTML = '<svg viewBox="0 0 12 12" width="10" height="10"><path d="M3 4.5l3 3.5 3-3.5z" fill="currentColor"/></svg>';
+
+    const menu = document.createElement('div');
+    menu.className = 'nm-dropdown-menu nm-dropdown-right nm-download-menu';
+    menu.hidden = true;
+
+    const addOption = (label, fmt) => {
+        const opt = document.createElement('button');
+        opt.type = 'button';
+        opt.className = 'nm-menu-item';
+        opt.textContent = label;
+        opt.addEventListener('click', (e) => {
+            e.stopPropagation();
+            closeAllDropdownMenus();
+            runDiagramExport(item, fmt);
+        });
+        menu.appendChild(opt);
     };
+    addOption(t('nav.downloadPng'), 'png');
+    addOption(t('nav.downloadSvg'), 'svg');
+    addOption(t('nav.downloadJson'), 'json');
+
+    caretBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const willOpen = menu.hidden;
+        closeAllDropdownMenus();
+        menu.hidden = !willOpen;
+        caretBtn.setAttribute('aria-expanded', String(willOpen));
+    });
+
+    face.append(mainBtn, caretBtn);
+    wrap.append(face, menu);
+    return wrap;
+}
+
+function makeActionBtn(label, onClick, extraClass = '') {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `nm-btn nm-btn-sm ${extraClass}`.trim();
+    b.textContent = label;
+    b.addEventListener('click', (e) => { e.stopPropagation(); onClick(); });
+    return b;
+}
+
+// Req 16: Strict 2-row card button layout
+// Row 1: Left [Rename] [Share]  |  Right [Download | ▾]
+// Row 2: Left [⚠ Delete]       |  Right [Duplicate]
+function buildCardActionRows(item) {
+    const rows = document.createElement('div');
+    rows.className = 'nm-card-actions-rows';
+
+    // Row 1
+    const row1 = document.createElement('div');
+    row1.className = 'nm-card-actions-row';
+    const row1Left = document.createElement('div');
+    row1Left.className = 'nm-card-actions-group';
 
     if (item.role === 'owner' || item.role === 'editor') {
-        addAction(t('diagrams.renameShort'), () => openRenameModal(item));
+        row1Left.appendChild(makeActionBtn(t('diagrams.renameShort'), () => openRenameModal(item)));
     }
     if (item.role === 'owner') {
-        addAction(t('diagrams.shareShort'), () => {
+        row1Left.appendChild(makeActionBtn(t('diagrams.shareShort'), () => {
             modals.openSharePermissions(item.id, { onUpdated: () => reloadList() });
-        });
+        }));
     }
-    addAction(t('ring.duplicate'), async () => {
-        try {
-            await apiRequest(`/api/diagrams/${item.id}/duplicate?suffix=${encodeURIComponent(t('diagram.copySuffix'))}`, { method: 'POST' });
-            showToast(t('diagram.duplicated'), 'success');
-            await reloadList();
-        } catch (err) {
-            showToast(err.message, 'error');
-        }
-    });
-    addAction('JSON', async () => {
-        try {
-            const detail = await apiRequest(`/api/diagrams/${item.id}`);
-            exportDiagramJson(detail);
-        } catch (err) {
-            showToast(err.message, 'error');
-        }
-    });
+    row1.append(row1Left, buildSplitDownloadControl(item));
+
+    // Row 2
+    const row2 = document.createElement('div');
+    row2.className = 'nm-card-actions-row';
+    const row2Left = document.createElement('div');
+    row2Left.className = 'nm-card-actions-group';
+
     if (item.role === 'owner') {
-        addAction(t('common.delete'), () => {
-            modals.openConfirm({
-                title: t('nav.deleteDiagram'),
-                message: t('diagram.deleteConfirm', { title: item.title }),
-                confirmText: t('common.delete'),
-                danger: true,
-                onConfirm: async () => {
-                    try {
-                        await apiRequest(`/api/diagrams/${item.id}`, { method: 'DELETE' });
-                        thumbnailCache.delete(item.id);
-                        showToast(t('diagram.deleted'), 'success');
-                        await reloadList();
-                    } catch (err) {
-                        showToast(err.message, 'error');
-                    }
-                }
-            });
-        }, true);
+        const delBtn = makeActionBtn(`⚠ ${t('common.delete')}`, () => openDeleteDiagramConfirm(item), 'nm-btn-danger-outline');
+        row2Left.appendChild(delBtn);
     }
 
+    const dupBtn = makeActionBtn(t('ring.duplicate'), () => runDuplicateDiagram(item));
+    row2.append(row2Left, dupBtn);
+
+    rows.append(row1, row2);
+    return rows;
+}
+
+function buildTableActions(item) {
+    const wrap = document.createElement('div');
+    wrap.className = 'nm-mgr-actions nm-table-actions';
+
+    if (item.role === 'owner' || item.role === 'editor') {
+        wrap.appendChild(makeActionBtn(t('diagrams.renameShort'), () => openRenameModal(item)));
+    }
+    if (item.role === 'owner') {
+        wrap.appendChild(makeActionBtn(t('diagrams.shareShort'), () => {
+            modals.openSharePermissions(item.id, { onUpdated: () => reloadList() });
+        }));
+    }
+    wrap.appendChild(buildSplitDownloadControl(item));
+    wrap.appendChild(makeActionBtn(t('ring.duplicate'), () => runDuplicateDiagram(item)));
+    if (item.role === 'owner') {
+        wrap.appendChild(makeActionBtn(`⚠ ${t('common.delete')}`, () => openDeleteDiagramConfirm(item), 'nm-btn-danger-outline'));
+    }
     return wrap;
 }
 
@@ -321,7 +485,15 @@ function renderList() {
     if (viewMode === 'table') {
         container.className = 'nm-mgr-table-wrap';
         const table = document.createElement('table');
-        table.className = 'nm-table';
+        table.className = 'nm-table nm-table-fixed';
+
+        const colgroup = document.createElement('colgroup');
+        ['34%', '15%', '12%', '14%', '25%'].forEach(w => {
+            const c = document.createElement('col');
+            c.style.width = w;
+            colgroup.appendChild(c);
+        });
+        table.appendChild(colgroup);
 
         const thead = document.createElement('thead');
         const hr = document.createElement('tr');
@@ -346,20 +518,26 @@ function renderList() {
             tr.addEventListener('click', () => { window.location.href = `/editor/${item.id}`; });
 
             const tdTitle = document.createElement('td');
+            tdTitle.className = 'nm-table-title-cell';
+            const titleLine = document.createElement('div');
+            titleLine.className = 'nm-table-title-line';
             const strong = document.createElement('strong');
+            strong.className = 'nm-table-title-text';
             strong.textContent = item.title;
-            tdTitle.appendChild(strong);
+            strong.title = item.title;
+            titleLine.appendChild(strong);
             if (item.isPublic) {
                 const pub = document.createElement('span');
                 pub.className = 'nm-role-badge nm-role-public';
-                pub.style.marginLeft = '8px';
                 pub.textContent = t('diagrams.publicBadge');
-                tdTitle.appendChild(pub);
+                titleLine.appendChild(pub);
             }
+            tdTitle.appendChild(titleLine);
             if (item.description) {
                 const sub = document.createElement('div');
-                sub.className = 'nm-help-text';
+                sub.className = 'nm-table-desc';
                 sub.textContent = item.description;
+                sub.title = item.description;
                 tdTitle.appendChild(sub);
             }
 
@@ -376,7 +554,7 @@ function renderList() {
             tdUpdated.textContent = formatDateTime(item.updatedAt);
 
             const tdAct = document.createElement('td');
-            tdAct.appendChild(buildActionButtons(item));
+            tdAct.appendChild(buildTableActions(item));
 
             tr.append(tdTitle, tdRole, tdCounts, tdUpdated, tdAct);
             tbody.appendChild(tr);
@@ -386,7 +564,7 @@ function renderList() {
         return;
     }
 
-    // Card Grid View with Dynamic Root SVG Mini-Thumbnails
+    // Card Grid View with Dynamic Root SVG Mini-Thumbnails (with Node Text) & 2-Row Actions
     container.className = 'nm-mgr-grid';
     for (const item of items) {
         const card = document.createElement('article');
@@ -404,6 +582,7 @@ function renderList() {
         topRow.className = 'nm-card-title-row';
         const titleEl = document.createElement('h3');
         titleEl.textContent = item.title;
+        titleEl.title = item.title;
 
         const badges = document.createElement('div');
         badges.className = 'nm-card-badges';
@@ -422,12 +601,13 @@ function renderList() {
         const desc = document.createElement('p');
         desc.className = 'nm-card-desc';
         desc.textContent = item.description || t('diagrams.noDescription');
+        if (item.description) desc.title = item.description;
 
         const meta = document.createElement('div');
         meta.className = 'nm-card-meta';
         meta.textContent = `${t('diagrams.countsSummary', { nodes: item.nodeCount, edges: item.edgeCount })} · ${formatDateTime(item.updatedAt)}`;
 
-        body.append(topRow, desc, meta, buildActionButtons(item));
+        body.append(topRow, desc, meta, buildCardActionRows(item));
         card.append(thumbBox, body);
         container.appendChild(card);
     }
@@ -442,18 +622,18 @@ function bindEvents() {
     onLangChange(() => renderList());
 
     document.addEventListener('click', (e) => {
-        if (!e.target.closest('.nm-dropdown')) {
-            document.querySelectorAll('.nm-dropdown-menu').forEach(m => { m.hidden = true; });
+        if (!e.target.closest('.nm-dropdown') && !e.target.closest('.nm-split-wrap')) {
+            closeAllDropdownMenus();
         }
     });
-
-    // Account menu & Logout are handled by decoupled session-heartbeat.js
 
     document.getElementById('btn-toggle-theme')?.addEventListener('click', async () => {
         const curr = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
         const next = curr === 'dark' ? 'light' : 'dark';
         document.documentElement.setAttribute('data-theme', next);
         localStorage.setItem('nodemind_theme', next);
+        const metaTheme = document.querySelector('meta[name="theme-color"]');
+        if (metaTheme) metaTheme.setAttribute('content', next === 'light' ? '#ffffff' : '#0f172a');
         try { await apiRequest('/api/auth/preferences', { method: 'PATCH', body: { preferredTheme: next } }); } catch {}
     });
 

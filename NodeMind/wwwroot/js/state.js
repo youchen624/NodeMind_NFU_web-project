@@ -26,7 +26,8 @@ export class DiagramStore {
         this.clipboard = null; // { mode: 'copy' | 'cut', nodes: [...], edges: [...] }
 
         this.mode = 'edit'; // 'edit' | 'view'
-        this.tool = 'select'; // 'select' | 'node' | 'container' | 'image' | 'edge' | 'pan'
+        this.tool = 'select'; // 'select' | 'node' | 'container' | 'image' | 'sticky' | 'edge' | 'pan'
+        this.showStickyNotes = true;
         this.selectedNodeId = null;
         this.selectedEdgeId = null;
 

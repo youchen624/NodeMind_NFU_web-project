@@ -67,6 +67,9 @@ export class CanvasEngine {
         this.ghostCursor = null; // { worldX, worldY, ctrlKey }
         this.alignmentGuides = []; // [{ orientation: 'v'|'h', coord, from, to }]
         this.angleHint = null; // { x, y, deg }
+        this.diveHint = null; // { x, y, nodeId }
+        this.hoveredEdgeId = null;
+        this.lastPointerWorld = null;
         this.lastAutoScopeAt = 0;
         this._vpAnimFrame = null;
         this._viewClickTimer = null;
@@ -113,6 +116,7 @@ export class CanvasEngine {
         let w = 180, h = 76;
         if (tool === 'container') { w = 220; h = 120; }
         else if (tool === 'image') { w = 200; h = 150; }
+        else if (tool === 'sticky') { w = 190; h = 130; }
         const x = snapValue(worldX - w / 2, d?.gridSize || 20, Boolean(d?.gridSnapEnabled), ctrlKey);
         const y = snapValue(worldY - h / 2, d?.gridSize || 20, Boolean(d?.gridSnapEnabled), ctrlKey);
         return { x, y, w, h };
@@ -221,7 +225,7 @@ export class CanvasEngine {
     }
 
     updateCursorClass() {
-        this.svg.classList.remove('tool-pan', 'is-panning', 'tool-node', 'tool-container', 'tool-image', 'tool-edge');
+        this.svg.classList.remove('tool-pan', 'is-panning', 'tool-node', 'tool-container', 'tool-image', 'tool-sticky', 'tool-edge');
         if (this.interaction?.type === 'pan') {
             this.svg.classList.add('tool-pan', 'is-panning');
             return;
@@ -235,6 +239,7 @@ export class CanvasEngine {
         if (this.store.tool === 'node') this.svg.classList.add('tool-node');
         else if (this.store.tool === 'container') this.svg.classList.add('tool-container');
         else if (this.store.tool === 'image') this.svg.classList.add('tool-image');
+        else if (this.store.tool === 'sticky') this.svg.classList.add('tool-sticky');
         else if (this.store.tool === 'edge' || this.pendingEdgeSource) this.svg.classList.add('tool-edge');
     }
 
@@ -286,15 +291,19 @@ export class CanvasEngine {
 
         const now = Date.now();
         const canAutoScope = !this.interaction && (now - this.lastAutoScopeAt > 250);
+        this.diveHint = null;
 
-        // Seamless Zoom Dive-In: zooming deeply into an expanded container promotes its scope
-        if (canAutoScope && factor > 1 && newZoom > 3.5) {
+        // Req 6: Seamless Zoom Dive-In works on BOTH expanded AND collapsed containers!
+        if (canAutoScope && factor > 1) {
             const hit = this.findTopmostNodeAt(wx, wy);
-            if (hit && hit.nodeType === 'container' && !hit.isCollapsed) {
+            if (hit && hit.nodeType === 'container') {
                 const b = getEffectiveBox(hit);
                 const screenW = b.w * newZoom;
                 const screenH = b.h * newZoom;
-                if (screenW >= rect.width * 0.8 || screenH >= rect.height * 0.8) {
+                const thresholdRatio = hit.isCollapsed ? 0.58 : 0.78;
+                const diveZoomThreshold = hit.isCollapsed ? 3.2 : 3.5;
+
+                if (newZoom > diveZoomThreshold && (screenW >= rect.width * thresholdRatio || screenH >= rect.height * thresholdRatio)) {
                     const directKids = getDirectChildren(d.nodes, hit.id);
                     const childIds = new Set(directKids.map(c => c.id));
                     const childEdges = d.edges.filter(e => childIds.has(e.sourceNodeId) && childIds.has(e.targetNodeId));
@@ -305,7 +314,7 @@ export class CanvasEngine {
                     const innerH = Math.max(16, b.h - headerH - 10);
 
                     let nextChildVp = null;
-                    if (directKids.length > 0) {
+                    if (!hit.isCollapsed && directKids.length > 0) {
                         const bbox = computeNodesBoundingBox(directKids, childEdges);
                         const vbScale = Math.min(innerW / bbox.w, innerH / bbox.h);
                         const renderedW = bbox.w * vbScale;
@@ -313,7 +322,6 @@ export class CanvasEngine {
                         const padX = (innerW - renderedW) / 2;
                         const padY = (innerH - renderedH) / 2;
 
-                        // Inner world point currently under cursor
                         const childWx = bbox.x + (wx - (innerX + padX)) / vbScale;
                         const childWy = bbox.y + (wy - (innerY + padY)) / vbScale;
                         const seamlessZoom = Math.max(0.55, Math.min(2.2, vbScale * newZoom));
@@ -324,7 +332,7 @@ export class CanvasEngine {
                         };
                     }
 
-                    // Restore comfortable parent zoom before leaving parent scope so parent doesn't remain stuck at >3.5x
+                    // Restore comfortable parent zoom before leaving parent scope
                     const comfortableParentZoom = Math.min(oldZoom, 1.8);
                     this.store.setCurrentViewport(
                         rect.width / 2 - (b.x + b.w / 2) * comfortableParentZoom,
@@ -332,6 +340,7 @@ export class CanvasEngine {
                         comfortableParentZoom
                     );
                     this.lastAutoScopeAt = now;
+                    this.diveHint = null;
                     this.clearGhostPreview();
                     this.store.enterContainerScope(hit.id);
                     if (nextChildVp) {
@@ -342,6 +351,11 @@ export class CanvasEngine {
                         this.fitView();
                     }
                     return;
+                }
+
+                // Approaching dive threshold on a collapsed container: show subtle capsule hint!
+                if (hit.isCollapsed && newZoom >= 1.85) {
+                    this.diveHint = { x: b.x + b.w / 2, y: b.y - 12 / newZoom, nodeId: hit.id };
                 }
             }
         }
@@ -444,14 +458,55 @@ export class CanvasEngine {
         this.callbacks.onZoomChanged?.(zoom);
     }
 
+    setHoveredEdgeId(edgeId) {
+        const next = edgeId || null;
+        if (this.hoveredEdgeId === next) return;
+        this.hoveredEdgeId = next;
+        this.renderOverlayLayer();
+    }
+
+    focusEdge(edgeId) {
+        const d = this.store.diagram;
+        if (!d) return;
+        const edge = d.edges.find(e => e.id === edgeId);
+        if (!edge) return;
+        const rect = this.svg.getBoundingClientRect();
+        let cx = 0, cy = 0;
+        const geom = this.edgeGeomCache.get(edgeId);
+        if (geom) {
+            cx = geom.labelX;
+            cy = geom.labelY;
+        } else {
+            const s = d.nodes.find(n => n.id === edge.sourceNodeId);
+            const tg = d.nodes.find(n => n.id === edge.targetNodeId);
+            if (!s || !tg) return;
+            const sc = getNodeCenter(s);
+            const tc = getNodeCenter(tg);
+            cx = (sc.x + tc.x) / 2;
+            cy = (sc.y + tc.y) / 2;
+        }
+        const vp = this.store.getCurrentViewport();
+        const zoom = Math.max(0.75, Math.min(1.3, vp.zoom || 1));
+        this.store.setCurrentViewport(rect.width / 2 - cx * zoom, rect.height / 2 - cy * zoom, zoom);
+        this.updateViewportTransform();
+        this.renderOverlayLayer();
+        this.renderHtmlOverlay();
+        this.callbacks.onZoomChanged?.(zoom);
+    }
+
     startEdgeFromNode(nodeId) {
         if (!this.store.isEditMode()) return;
         const node = this.store.getScopeNodes().find(n => n.id === nodeId);
         if (!node) return;
+        if (node.nodeType === 'sticky') {
+            showToast(t('sticky.cannotConnect'), 'warning');
+            return;
+        }
         this.pendingEdgeSource = nodeId;
         this.clearGhostPreview();
         this.store.setTool('edge');
         this.renderOverlayLayer();
+        this.renderHtmlOverlay();
         this.updateCursorClass();
     }
 
@@ -483,6 +538,7 @@ export class CanvasEngine {
     findTopmostNodeAt(worldX, worldY) {
         const scopeNodes = this.store.getScopeNodes();
         const hits = scopeNodes.filter(n => {
+            if (n.nodeType === 'sticky' && !this.store.showStickyNotes) return false;
             const b = getEffectiveBox(n);
             return worldX >= b.x && worldX <= b.x + b.w && worldY >= b.y && worldY <= b.y + b.h;
         });
@@ -495,15 +551,18 @@ export class CanvasEngine {
         const box = this.getPlacementBox(tool, worldX, worldY, ctrlKey);
         const isContainer = tool === 'container';
         const isImg = tool === 'image';
+        const isSticky = tool === 'sticky';
 
         const newNode = {
             id: createUuid(),
             parentNodeId: this.store.currentScopeParentId || null,
-            nodeType: isContainer ? 'container' : (isImg ? 'image' : 'node'),
-            shape: 'rounded',
-            title: isContainer
-                ? t('node.defaultContainerTitle')
-                : (isImg ? t('node.defaultImageTitle') : t('node.defaultTitle')),
+            nodeType: isSticky ? 'sticky' : (isContainer ? 'container' : (isImg ? 'image' : 'node')),
+            shape: isSticky ? 'rect' : 'rounded',
+            title: isSticky
+                ? t('node.defaultStickyTitle')
+                : (isContainer
+                    ? t('node.defaultContainerTitle')
+                    : (isImg ? t('node.defaultImageTitle') : t('node.defaultTitle'))),
             content: '',
             imageSourceType: 'none',
             imageFileName: null,
@@ -514,14 +573,14 @@ export class CanvasEngine {
             width: box.w,
             height: box.h,
             zIndex: this.store.getNextZIndex(),
-            fillColor: this.getThemeVar('--node-default-fill') || '#1e293b',
-            textColor: this.getThemeVar('--node-default-text') || '#f1f5f9',
-            borderColor: this.getThemeVar('--node-default-border') || '#38bdf8',
-            borderWidth: 2,
-            borderStyle: 'solid', // v2: Container defaults to solid border like a normal node!
-            borderRadius: 8,
+            fillColor: isSticky ? '#fef08a' : (this.getThemeVar('--node-default-fill') || '#1e293b'),
+            textColor: isSticky ? '#422006' : (this.getThemeVar('--node-default-text') || '#f1f5f9'),
+            borderColor: isSticky ? '#eab308' : (this.getThemeVar('--node-default-border') || '#38bdf8'),
+            borderWidth: isSticky ? 1.5 : 2,
+            borderStyle: 'solid',
+            borderRadius: isSticky ? 4 : 8,
             fontSize: 14,
-            isCollapsed: isContainer ? true : false, // Collapsed by default = looks like normal node with badge
+            isCollapsed: isContainer ? true : false,
             collapsedWidth: null,
             collapsedHeight: null,
             innerViewX: 0,
@@ -529,6 +588,10 @@ export class CanvasEngine {
             innerViewZoom: 1.0,
             showChildBadge: true
         };
+
+        if (isSticky && !this.store.showStickyNotes) {
+            this.store.showStickyNotes = true;
+        }
 
         this.store.mutate(diag => { diag.nodes.push(newNode); });
         this.store.selectNode(newNode.id);
@@ -872,7 +935,7 @@ export class CanvasEngine {
             const srcId = portEl.getAttribute('data-port-node-id');
             const mode = portEl.getAttribute('data-port-mode');
             const srcNode = d.nodes.find(n => n.id === srcId);
-            if (!srcNode) return;
+            if (!srcNode || srcNode.nodeType === 'sticky') return;
             const ports = getDefaultPorts(srcNode);
             const port = ports.find(p => p.mode === mode) || ports[1];
             this.interaction = {
@@ -886,11 +949,12 @@ export class CanvasEngine {
                 forbidden: false
             };
             this.renderOverlayLayer();
+            this.renderHtmlOverlay();
             return;
         }
 
-        // 7. Add Node / Container / Image tool -> place at exact Ghost Preview box!
-        if (this.store.tool === 'node' || this.store.tool === 'container' || this.store.tool === 'image') {
+        // 7. Add Node / Container / Image / Sticky tool -> place at exact Ghost Preview box!
+        if (this.store.tool === 'node' || this.store.tool === 'container' || this.store.tool === 'image' || this.store.tool === 'sticky') {
             this.createNodeAt(this.store.tool, world.x, world.y, e.ctrlKey);
             return;
         }
@@ -898,6 +962,10 @@ export class CanvasEngine {
         // 8. Edge Tool (or pendingEdgeSource)
         if (this.store.tool === 'edge' || this.pendingEdgeSource) {
             const hitNode = this.findTopmostNodeAt(world.x, world.y);
+            if (hitNode && hitNode.nodeType === 'sticky') {
+                showToast(t('sticky.cannotConnect'), 'warning');
+                return;
+            }
             if (this.pendingEdgeSource && hitNode) {
                 const srcNode = d.nodes.find(n => n.id === this.pendingEdgeSource);
                 if (srcNode) {
@@ -908,6 +976,7 @@ export class CanvasEngine {
                 this.pendingEdgeSource = null;
                 this.store.setTool('select');
                 this.renderOverlayLayer();
+                this.renderHtmlOverlay();
                 return;
             }
             if (hitNode) {
@@ -923,10 +992,12 @@ export class CanvasEngine {
                     forbidden: false
                 };
                 this.renderOverlayLayer();
+                this.renderHtmlOverlay();
             } else {
                 this.pendingEdgeSource = null;
                 this.store.setTool('select');
                 this.renderOverlayLayer();
+                this.renderHtmlOverlay();
             }
             return;
         }
@@ -978,14 +1049,16 @@ export class CanvasEngine {
         const d = this.store.diagram;
         if (!d) return;
 
+        const ptrWorld = this.screenToWorld(e.clientX, e.clientY);
+        this.lastPointerWorld = ptrWorld;
+
         if (!this.interaction) {
-            // Ghost Preview for node / container / image placement tools
-            if (this.store.isEditMode() && (this.store.tool === 'node' || this.store.tool === 'container' || this.store.tool === 'image')) {
+            // Ghost Preview for node / container / image / sticky placement tools
+            if (this.store.isEditMode() && (this.store.tool === 'node' || this.store.tool === 'container' || this.store.tool === 'image' || this.store.tool === 'sticky')) {
                 const rect = this.svg.getBoundingClientRect();
                 const inside = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
                 if (inside && !this.callbacks.isContextMenuOpen?.()) {
-                    const world = this.screenToWorld(e.clientX, e.clientY);
-                    this.ghostCursor = { worldX: world.x, worldY: world.y, ctrlKey: e.ctrlKey };
+                    this.ghostCursor = { worldX: ptrWorld.x, worldY: ptrWorld.y, ctrlKey: e.ctrlKey };
                 } else {
                     this.ghostCursor = null;
                 }
@@ -994,10 +1067,14 @@ export class CanvasEngine {
             }
 
             if (this.store.isEditMode() && (this.store.tool === 'edge' || this.pendingEdgeSource)) {
-                const world = this.screenToWorld(e.clientX, e.clientY);
-                const hit = this.findTopmostNodeAt(world.x, world.y);
-                this.hoverPortHint = hit ? { ...this.resolvePerimeterAnchor(hit, world.x, world.y), nodeId: hit.id } : null;
+                const hit = this.findTopmostNodeAt(ptrWorld.x, ptrWorld.y);
+                this.hoverPortHint = (hit && hit.nodeType !== 'sticky')
+                    ? { ...this.resolvePerimeterAnchor(hit, ptrWorld.x, ptrWorld.y), nodeId: hit.id }
+                    : null;
                 this.renderOverlayLayer();
+                if (this.store.selectedNodeId) {
+                    this.renderHtmlOverlay();
+                }
             }
             return;
         }
@@ -1205,7 +1282,7 @@ export class CanvasEngine {
                 inter.currY = world.y;
                 inter.hoverTargetId = hit.id;
                 inter.hoverTargetAnchor = this.resolvePerimeterAnchor(hit, world.x, world.y);
-                inter.forbidden = (srcNode.parentNodeId || null) !== (hit.parentNodeId || null);
+                inter.forbidden = hit.nodeType === 'sticky' || (srcNode.parentNodeId || null) !== (hit.parentNodeId || null);
                 this.angleHint = null;
             } else {
                 inter.hoverTargetId = null;
@@ -1234,9 +1311,9 @@ export class CanvasEngine {
             const otherEndNodeId = inter.end === 'source' ? edge.targetNodeId : edge.sourceNodeId;
             const otherNode = d.nodes.find(n => n.id === otherEndNodeId);
 
-            // Allow re-targeting to another node in the same scope!
+            // Allow re-targeting to another non-sticky node in the same scope!
             let targetNode = d.nodes.find(n => n.id === currentEndNodeId);
-            if (hitNode && otherNode && (hitNode.parentNodeId || null) === (otherNode.parentNodeId || null)) {
+            if (hitNode && hitNode.nodeType !== 'sticky' && otherNode && (hitNode.parentNodeId || null) === (otherNode.parentNodeId || null)) {
                 targetNode = hitNode;
                 if (inter.end === 'source') edge.sourceNodeId = hitNode.id;
                 else edge.targetNodeId = hitNode.id;
@@ -1330,10 +1407,15 @@ export class CanvasEngine {
                 this.store.setTool('select');
             }
             this.renderOverlayLayer();
+            this.renderHtmlOverlay();
         }
     }
 
     tryCreateEdge(srcNode, tgtNode, srcAnchor, tgtAnchor) {
+        if (srcNode.nodeType === 'sticky' || tgtNode.nodeType === 'sticky') {
+            showToast(t('sticky.cannotConnect'), 'warning');
+            return false;
+        }
         if ((srcNode.parentNodeId || null) !== (tgtNode.parentNodeId || null)) {
             showToast(t('edge.crossNestingDenied'), 'error');
             return false;
@@ -1532,9 +1614,10 @@ export class CanvasEngine {
             this.layerEdges.appendChild(this.buildEdgeSvgElement(edge, geom, false));
         }
 
-        // 2. All nodes & containers in active scope (fixed outer bounds; zIndex order)
+        // 2. All nodes, containers & visible sticky notes in active scope (fixed outer bounds; zIndex order)
         const vpZoom = this.store.getCurrentViewport().zoom || 1;
         for (const n of scopeNodes) {
+            if (n.nodeType === 'sticky' && !this.store.showStickyNotes) continue;
             this.layerNodes.appendChild(this.buildNodeSvgElement(n, 0, vpZoom, new Set(), 'full'));
         }
     }
@@ -1588,16 +1671,60 @@ export class CanvasEngine {
         const effectiveDetail = (lodDetail === 'simple' || (isPreview && minScreenDim < 28)) ? 'simple' : 'full';
 
         // ---------------------------------------------------------------------
-        // CONTAINER NODE (v3 Screen-Pixel LOD + Unlimited Safe Nesting):
+        // STICKY NOTE (Req 8: Marker-only annotation, folded corner, excluded from SVG/PNG)
+        // ---------------------------------------------------------------------
+        if (node.nodeType === 'sticky') {
+            const fold = Math.min(18, b.w * 0.2, b.h * 0.25);
+            const stickyFill = fill === 'none' ? '#fef08a' : fill;
+            const stickyStroke = stroke === 'none' ? '#eab308' : stroke;
+            const bodyPath = `M ${b.x} ${b.y} L ${b.x + b.w - fold} ${b.y} L ${b.x + b.w} ${b.y + fold} L ${b.x + b.w} ${b.y + b.h} L ${b.x} ${b.y + b.h} Z`;
+            g.appendChild(svgEl('path', {
+                d: bodyPath,
+                fill: stickyFill,
+                stroke: stickyStroke,
+                'stroke-width': strokeWidth || 1.5,
+                'stroke-dasharray': dash,
+                'stroke-linejoin': 'round'
+            }));
+            // Folded corner flap
+            g.appendChild(svgEl('polygon', {
+                points: `${b.x + b.w - fold},${b.y} ${b.x + b.w},${b.y + fold} ${b.x + b.w - fold},${b.y + fold}`,
+                fill: 'rgba(0,0,0,0.12)',
+                stroke: stickyStroke,
+                'stroke-width': 1,
+                'stroke-linejoin': 'round',
+                'pointer-events': 'none'
+            }));
+            if (effectiveDetail === 'full') {
+                // Subtle top-left marker pill tag (non-export indicator)
+                if (!isPreview && b.w >= 96 && b.h >= 54) {
+                    const tagTxt = svgEl('text', {
+                        x: b.x + 8,
+                        y: b.y + 14,
+                        fill: node.textColor || '#422006',
+                        'font-size': 9.5,
+                        'font-weight': '600',
+                        opacity: 0.65,
+                        'pointer-events': 'none'
+                    });
+                    tagTxt.textContent = `📌 ${t('sticky.tagShort')}`;
+                    g.appendChild(tagTxt);
+                    this.appendNodeText(g, node, b, b.y + 18, Math.max(20, b.h - 22));
+                } else {
+                    this.appendNodeText(g, node, b, b.y + 4, Math.max(20, b.h - 8));
+                }
+            }
+            return g;
+        }
+
+        // ---------------------------------------------------------------------
+        // CONTAINER NODE (v3/v5 Screen-Pixel LOD + Unlimited Safe Nesting + Clean Expanded Header):
         // - Collapsed: IDENTICAL appearance to a normal node + refined corner child badge
         // - Expanded: SAME fixed outer Width/Height + Scaled nested <svg viewBox> inside!
-        //   LOD thresholds by rendered screen pixel size:
-        //     < 40px  -> compact badge only
-        //     40-119px -> simplified outlines & primary edges (no unreadable tiny text)
-        //     >= 120px -> full vector rendering + recurse into inner containers
+        //   Req 5: Hide redundant default "群組容器" placeholder title when expanded!
         // ---------------------------------------------------------------------
         if (node.nodeType === 'container') {
-            const directKids = getDirectChildren(d.nodes, node.id);
+            const directKids = getDirectChildren(d.nodes, node.id).filter(c => c.nodeType !== 'sticky' || this.store.showStickyNotes);
             const totalDesc = getDescendantIds(d.nodes, node.id).size;
 
             const allowPreview = !node.isCollapsed &&
@@ -1611,66 +1738,51 @@ export class CanvasEngine {
                 const r = Math.min(node.borderRadius ?? 8, b.w / 2, b.h / 2);
                 g.appendChild(svgEl('rect', { x: b.x, y: b.y, width: b.w, height: b.h, rx: r, ry: r, ...shapeAttrs }));
 
-                const headerH = Math.min(30, b.h * 0.38);
-                // Subtle header divider
-                g.appendChild(svgEl('line', {
-                    x1: b.x, y1: b.y + headerH, x2: b.x + b.w, y2: b.y + headerH,
-                    stroke: stroke === 'none' ? 'rgba(148,163,184,0.35)' : stroke,
-                    'stroke-width': 1,
-                    opacity: 0.45
-                }));
+                const rawTitle = (node.title || '').trim();
+                const isPlaceholderTitle = !rawTitle || rawTitle === '群組容器' || rawTitle === 'Group Container' || rawTitle === t('node.defaultContainerTitle');
+                const showCustomHeader = !isPlaceholderTitle;
+                const headerFs = Math.max(10, Math.min(72, Number(node.fontSize) || 14));
+                const headerH = showCustomHeader
+                    ? Math.min(b.h * 0.48, Math.max(30, headerFs * 1.38 + 10))
+                    : 0;
 
-                // Header controls (only interactive at depth 0)
-                let titleLeft = b.x + 10;
-                if (!isPreview) {
-                    const toggleG = svgEl('g', { 'data-collapse-node-id': node.id, style: 'cursor:pointer' });
-                    toggleG.appendChild(svgEl('rect', {
-                        x: b.x + 6, y: b.y + (headerH - 18) / 2, width: 18, height: 18, rx: 4,
-                        fill: 'rgba(148,163,184,0.18)'
+                if (showCustomHeader) {
+                    // Subtle header divider
+                    g.appendChild(svgEl('line', {
+                        x1: b.x, y1: b.y + headerH, x2: b.x + b.w, y2: b.y + headerH,
+                        stroke: stroke === 'none' ? 'rgba(148,163,184,0.35)' : stroke,
+                        'stroke-width': 1,
+                        opacity: 0.45
                     }));
-                    toggleG.appendChild(svgEl('path', {
-                        d: `M ${b.x + 11} ${b.y + headerH / 2 - 2} L ${b.x + 15} ${b.y + headerH / 2 + 2} L ${b.x + 19} ${b.y + headerH / 2 - 2}`,
-                        fill: 'none', stroke: node.textColor || '#f1f5f9', 'stroke-width': 1.6, 'stroke-linecap': 'round'
-                    }));
-                    g.appendChild(toggleG);
-                    titleLeft = b.x + 30;
 
-                    // Enter subflow drill-down icon button on top-right
-                    const enterG = svgEl('g', { 'data-enter-scope-id': node.id, style: 'cursor:pointer' });
-                    const ex = b.x + b.w - 24;
-                    const ey = b.y + (headerH - 18) / 2;
-                    enterG.appendChild(svgEl('rect', {
-                        x: ex, y: ey, width: 18, height: 18, rx: 4,
-                        fill: 'rgba(56,189,248,0.2)'
-                    }));
-                    enterG.appendChild(svgEl('path', {
-                        d: `M ${ex + 6} ${ey + 12} L ${ex + 12} ${ey + 6} M ${ex + 8} ${ey + 6} H ${ex + 12} V ${ey + 10}`,
-                        fill: 'none', stroke: node.textColor || '#f1f5f9', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'
-                    }));
-                    g.appendChild(enterG);
+                    // Header title (skip unreadable header text when LOD is simplified)
+                    if (!isPreview || minScreenDim >= LOD_FULL_DETAIL_PX) {
+                        const titleRightReserve = isPreview ? 14 : 54;
+                        const maxTitleW = Math.max(24, b.w - 14 - titleRightReserve);
+                        const clipHdrId = `nm-hdr-${depth}-${node.id.replace(/[^a-zA-Z0-9]/g, '')}`;
+                        const hdrClip = svgEl('clipPath', { id: clipHdrId, 'data-dynamic-def': '1' });
+                        hdrClip.appendChild(svgEl('rect', { x: b.x + 8, y: b.y, width: maxTitleW, height: headerH }));
+                        this.defs.appendChild(hdrClip);
+
+                        const titleEl = svgEl('text', {
+                            x: b.x + 10,
+                            y: b.y + headerH / 2 + headerFs * 0.34,
+                            fill: node.textColor || '#f1f5f9',
+                            'font-size': headerFs,
+                            'font-weight': '600',
+                            'clip-path': `url(#${clipHdrId})`,
+                            'pointer-events': 'none'
+                        });
+                        titleEl.textContent = rawTitle;
+                        g.appendChild(titleEl);
+                    }
                 }
 
-                // Header title (skip unreadable header text when LOD is simplified)
-                if (!isPreview || minScreenDim >= LOD_FULL_DETAIL_PX) {
-                    const titleEl = svgEl('text', {
-                        x: titleLeft,
-                        y: b.y + headerH / 2 + 4.5,
-                        fill: node.textColor || '#f1f5f9',
-                        'font-size': Math.min(node.fontSize || 14, 14),
-                        'font-weight': '600',
-                        'pointer-events': 'none'
-                    });
-                    const maxChars = Math.max(4, Math.floor((b.w - (isPreview ? 20 : 62)) / 8.5));
-                    const rawTitle = node.title || t('node.defaultContainerTitle');
-                    titleEl.textContent = rawTitle.length > maxChars ? rawTitle.slice(0, maxChars - 1) + '…' : rawTitle;
-                    g.appendChild(titleEl);
-                }
-
-                // Inner Scaled SVG Viewport (vector proportional fit!)
+                // Inner Scaled SVG Viewport (vector proportional fit! Maximum space when default title is hidden)
                 const innerX = b.x + 6;
-                const innerY = b.y + headerH + 4;
+                const innerY = showCustomHeader ? (b.y + headerH + 4) : (b.y + 6);
                 const innerW = Math.max(20, b.w - 12);
-                const innerH = Math.max(16, b.h - headerH - 10);
+                const innerH = showCustomHeader ? Math.max(16, b.h - headerH - 10) : Math.max(16, b.h - 12);
 
                 // Subtle recessed preview background
                 g.appendChild(svgEl('rect', {
@@ -1726,6 +1838,48 @@ export class CanvasEngine {
                     }
 
                     g.appendChild(nestedSvg);
+                }
+
+                // Compact top-right corner controls (Collapse + Enter) rendered on top at depth 0
+                if (!isPreview) {
+                    const btnSize = 18;
+                    const btnY = showCustomHeader ? (b.y + Math.max(5, (headerH - btnSize) / 2)) : (b.y + 8);
+
+                    // Collapse button
+                    const cx = b.x + b.w - 46;
+                    const toggleG = svgEl('g', { 'data-collapse-node-id': node.id, style: 'cursor:pointer' });
+                    const toggleTitle = svgEl('title');
+                    toggleTitle.textContent = t('ring.collapsePreview');
+                    toggleG.appendChild(toggleTitle);
+                    toggleG.appendChild(svgEl('rect', {
+                        x: cx, y: btnY, width: btnSize, height: btnSize, rx: 4,
+                        fill: 'rgba(15,23,42,0.55)',
+                        stroke: 'rgba(148,163,184,0.35)',
+                        'stroke-width': 0.8
+                    }));
+                    toggleG.appendChild(svgEl('path', {
+                        d: `M ${cx + 5} ${btnY + 7} L ${cx + 9} ${btnY + 11} L ${cx + 13} ${btnY + 7}`,
+                        fill: 'none', stroke: node.textColor || '#f1f5f9', 'stroke-width': 1.6, 'stroke-linecap': 'round'
+                    }));
+                    g.appendChild(toggleG);
+
+                    // Enter subflow button
+                    const ex = b.x + b.w - 24;
+                    const enterG = svgEl('g', { 'data-enter-scope-id': node.id, style: 'cursor:pointer' });
+                    const enterTitle = svgEl('title');
+                    enterTitle.textContent = t('ring.focusEditContainer');
+                    enterG.appendChild(enterTitle);
+                    enterG.appendChild(svgEl('rect', {
+                        x: ex, y: btnY, width: btnSize, height: btnSize, rx: 4,
+                        fill: 'rgba(56,189,248,0.28)',
+                        stroke: 'rgba(56,189,248,0.55)',
+                        'stroke-width': 0.8
+                    }));
+                    enterG.appendChild(svgEl('path', {
+                        d: `M ${ex + 6} ${btnY + 12} L ${ex + 12} ${btnY + 6} M ${ex + 8} ${btnY + 6} H ${ex + 12} V ${btnY + 10}`,
+                        fill: 'none', stroke: node.textColor || '#f1f5f9', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'
+                    }));
+                    g.appendChild(enterG);
                 }
 
                 return g;
@@ -1828,11 +1982,11 @@ export class CanvasEngine {
 
     appendNodeText(g, node, b, areaTop, areaHeight) {
         if (!node.title || !node.title.trim()) return;
-        const fontSize = node.fontSize || 14;
-        const lineHeight = fontSize * 1.32;
-        const horizPad = node.shape === 'diamond' ? b.w * 0.28 : (node.shape === 'ellipse' ? b.w * 0.16 : 14);
-        const maxTextW = Math.max(32, b.w - horizPad * 2);
-        const maxLines = Math.max(1, Math.floor((areaHeight - 8) / lineHeight));
+        const fontSize = Math.max(10, Math.min(72, Number(node.fontSize) || 14));
+        const lineHeight = fontSize * 1.28;
+        const horizPad = node.shape === 'diamond' ? b.w * 0.28 : (node.shape === 'ellipse' ? b.w * 0.16 : 12);
+        const maxTextW = Math.max(24, b.w - horizPad * 2);
+        const maxLines = Math.max(1, Math.floor((areaHeight - 6) / lineHeight));
         const lines = wrapTextLines(node.title, maxTextW, fontSize, maxLines);
 
         const totalTextH = lines.length * lineHeight;
@@ -1952,19 +2106,69 @@ export class CanvasEngine {
     renderOverlayLayer() {
         this.layerOverlay.replaceChildren();
         const d = this.store.diagram;
-        if (!d || !this.store.isEditMode()) return;
+        if (!d) return;
 
         const vp = this.store.getCurrentViewport();
         const zoom = vp.zoom || 1;
 
-        // 0. Ghost Preview (Change 1) for node / container / image placement tools
-        if (this.ghostCursor && !this.interaction && (this.store.tool === 'node' || this.store.tool === 'container' || this.store.tool === 'image')) {
+        // Visible in BOTH Edit & View / Share modes:
+        // A. Outline Edge Hover Glow (Req 3)
+        if (this.hoveredEdgeId) {
+            const hoverGeom = this.edgeGeomCache.get(this.hoveredEdgeId);
+            if (hoverGeom) {
+                this.layerOverlay.appendChild(svgEl('path', {
+                    d: hoverGeom.d,
+                    fill: 'none',
+                    stroke: '#38bdf8',
+                    'stroke-width': 7 / zoom,
+                    opacity: 0.45,
+                    'stroke-linecap': 'round',
+                    'stroke-linejoin': 'round',
+                    'pointer-events': 'none'
+                }));
+            }
+        }
+
+        // B. Collapsed Container Zoom Dive-In Hint Capsule (Req 6)
+        if (this.diveHint) {
+            const hintText = t('container.zoomDiveHint');
+            const fs = 11.5 / zoom;
+            const bw = (measureTextWidth(hintText, 11.5) + 22) / zoom;
+            const bh = 22 / zoom;
+            const bx = this.diveHint.x - bw / 2;
+            const by = this.diveHint.y - bh;
+            const hg = svgEl('g', { 'pointer-events': 'none' });
+            hg.appendChild(svgEl('rect', {
+                x: bx, y: by, width: bw, height: bh, rx: 11 / zoom,
+                fill: this.getThemeVar('--bg-surface') || '#0f172a',
+                stroke: '#38bdf8',
+                'stroke-width': 1.2 / zoom,
+                opacity: 0.94
+            }));
+            const txt = svgEl('text', {
+                x: bx + bw / 2,
+                y: by + 14.5 / zoom,
+                'text-anchor': 'middle',
+                fill: '#38bdf8',
+                'font-size': fs,
+                'font-weight': '600'
+            });
+            txt.textContent = hintText;
+            hg.appendChild(txt);
+            this.layerOverlay.appendChild(hg);
+        }
+
+        if (!this.store.isEditMode()) return;
+
+        // 0. Ghost Preview (Change 1 + Sticky Note) for node / container / image / sticky placement tools
+        if (this.ghostCursor && !this.interaction && (this.store.tool === 'node' || this.store.tool === 'container' || this.store.tool === 'image' || this.store.tool === 'sticky')) {
             const box = this.getPlacementBox(this.store.tool, this.ghostCursor.worldX, this.ghostCursor.worldY, this.ghostCursor.ctrlKey);
+            const isStickyTool = this.store.tool === 'sticky';
             const ghostG = svgEl('g', { 'pointer-events': 'none' });
             ghostG.appendChild(svgEl('rect', {
-                x: box.x, y: box.y, width: box.w, height: box.h, rx: 8, ry: 8,
-                fill: 'rgba(56, 189, 248, 0.14)',
-                stroke: 'var(--accent)',
+                x: box.x, y: box.y, width: box.w, height: box.h, rx: isStickyTool ? 4 : 8, ry: isStickyTool ? 4 : 8,
+                fill: isStickyTool ? 'rgba(254, 240, 138, 0.35)' : 'rgba(56, 189, 248, 0.14)',
+                stroke: isStickyTool ? '#eab308' : 'var(--accent)',
                 'stroke-width': 2 / zoom,
                 'stroke-dasharray': `${6 / zoom} ${4 / zoom}`
             }));
@@ -1978,7 +2182,7 @@ export class CanvasEngine {
             ghostG.appendChild(svgEl('rect', {
                 x: bx, y: by, width: badgeW, height: badgeH, rx: 4 / zoom,
                 fill: this.getThemeVar('--bg-surface') || '#0f172a',
-                stroke: 'var(--accent)',
+                stroke: isStickyTool ? '#eab308' : 'var(--accent)',
                 'stroke-width': 1 / zoom,
                 opacity: 0.92
             }));
@@ -1996,10 +2200,10 @@ export class CanvasEngine {
             this.layerOverlay.appendChild(ghostG);
         }
 
-        // 1. Selected Node highlight box + 8 Resize Handles + 4 Default Ports
+        // 1. Selected Node highlight box + 8 Resize Handles + 4 Default Ports (no ports on sticky notes!)
         if (this.store.selectedNodeId) {
             const node = this.store.getScopeNodes().find(n => n.id === this.store.selectedNodeId);
-            if (node) {
+            if (node && (node.nodeType !== 'sticky' || this.store.showStickyNotes)) {
                 const b = getEffectiveBox(node);
                 this.layerOverlay.appendChild(svgEl('rect', {
                     x: b.x - 3, y: b.y - 3, width: b.w + 6, height: b.h + 6,
@@ -2028,26 +2232,28 @@ export class CanvasEngine {
                     }));
                 }
 
-                const portR = 5.5 / zoom;
-                const portOffset = 14 / zoom;
-                const ports = getDefaultPorts(node);
-                const offsets = {
-                    top: { dx: 0, dy: -portOffset },
-                    right: { dx: portOffset, dy: 0 },
-                    bottom: { dx: 0, dy: portOffset },
-                    left: { dx: -portOffset, dy: 0 }
-                };
-                for (const p of ports) {
-                    const off = offsets[p.mode];
-                    this.layerOverlay.appendChild(svgEl('circle', {
-                        cx: p.x + off.dx,
-                        cy: p.y + off.dy,
-                        r: portR,
-                        class: 'nm-port-handle',
-                        'stroke-width': 2 / zoom,
-                        'data-port-node-id': node.id,
-                        'data-port-mode': p.mode
-                    }));
+                if (node.nodeType !== 'sticky') {
+                    const portR = 5.5 / zoom;
+                    const portOffset = 14 / zoom;
+                    const ports = getDefaultPorts(node);
+                    const offsets = {
+                        top: { dx: 0, dy: -portOffset },
+                        right: { dx: portOffset, dy: 0 },
+                        bottom: { dx: 0, dy: portOffset },
+                        left: { dx: -portOffset, dy: 0 }
+                    };
+                    for (const p of ports) {
+                        const off = offsets[p.mode];
+                        this.layerOverlay.appendChild(svgEl('circle', {
+                            cx: p.x + off.dx,
+                            cy: p.y + off.dy,
+                            r: portR,
+                            class: 'nm-port-handle',
+                            'stroke-width': 2 / zoom,
+                            'data-port-node-id': node.id,
+                            'data-port-mode': p.mode
+                        }));
+                    }
                 }
             }
         }
@@ -2338,18 +2544,24 @@ export class CanvasEngine {
         const d = this.store.diagram;
         if (!d || !this.store.isEditMode()) return;
 
+        // Req 7: Hide floating action rings completely during active edge drawing / endpoint dragging
+        if (this.interaction?.type === 'drawEdge' || this.interaction?.type === 'dragEdgeEnd') {
+            return;
+        }
+
         // Selected Node Floating Action Ring
         if (this.store.selectedNodeId) {
             const node = this.store.getScopeNodes().find(n => n.id === this.store.selectedNodeId);
-            if (!node) return;
+            if (!node || (node.nodeType === 'sticky' && !this.store.showStickyNotes)) return;
             const b = getEffectiveBox(node);
             const topCenter = this.worldToStage(b.x + b.w / 2, b.y);
             const bottomCenter = this.worldToStage(b.x + b.w / 2, b.y + b.h);
 
-            const topBar = document.createElement('div');
-            topBar.className = 'nm-action-ring';
-            topBar.style.left = `${topCenter.x}px`;
-            topBar.style.top = `${Math.max(46, topCenter.y - 18)}px`;
+            // Req 7: In Edge tool mode, dynamically dodge whichever half (top or bottom) the cursor is near!
+            const isEdgeTool = this.store.tool === 'edge' || Boolean(this.pendingEdgeSource);
+            const midY = b.y + b.h / 2;
+            const dodgeTop = isEdgeTool && this.lastPointerWorld && this.lastPointerWorld.y <= midY;
+            const dodgeBottom = isEdgeTool && this.lastPointerWorld && this.lastPointerWorld.y > midY;
 
             const addBtn = (bar, label, onClick, isDanger = false) => {
                 const btn = document.createElement('button');
@@ -2360,38 +2572,49 @@ export class CanvasEngine {
                 bar.appendChild(btn);
             };
 
-            if (node.nodeType === 'container') {
-                addBtn(topBar, t('ring.focusEditContainer'), () => this.enterScopeAndFitIfNeeded(node.id, { animate: true }));
-                addBtn(topBar, node.isCollapsed ? t('ring.expandPreview') : t('ring.collapsePreview'), () => this.toggleContainerCollapse(node.id));
-                addBtn(topBar, t('ring.addChild'), () => this.addChildToContainer(node.id));
-            }
-            addBtn(topBar, node.nodeType === 'container' ? t('ring.containerSettings') : t('ring.edit'), () => this.callbacks.openNodeModal?.(node.id));
-            addBtn(topBar, t('ring.connect'), () => this.startEdgeFromNode(node.id));
-            if (node.parentNodeId) {
-                addBtn(topBar, t('ring.moveUpScope'), () => this.moveNodeToParentScope(node.id));
-            }
-            this.htmlOverlay.appendChild(topBar);
+            if (!dodgeTop) {
+                const topBar = document.createElement('div');
+                topBar.className = 'nm-action-ring';
+                topBar.style.left = `${topCenter.x}px`;
+                topBar.style.top = `${Math.max(46, topCenter.y - 18)}px`;
 
-            const bottomBar = document.createElement('div');
-            bottomBar.className = 'nm-action-ring nm-action-ring-bottom';
-            bottomBar.style.left = `${bottomCenter.x}px`;
-            bottomBar.style.top = `${bottomCenter.y + 18}px`;
+                if (node.nodeType === 'container') {
+                    addBtn(topBar, t('ring.focusEditContainer'), () => this.enterScopeAndFitIfNeeded(node.id, { animate: true }));
+                    addBtn(topBar, node.isCollapsed ? t('ring.expandPreview') : t('ring.collapsePreview'), () => this.toggleContainerCollapse(node.id));
+                    addBtn(topBar, t('ring.addChild'), () => this.addChildToContainer(node.id));
+                }
+                addBtn(topBar, node.nodeType === 'container' ? t('ring.containerSettings') : t('ring.edit'), () => this.callbacks.openNodeModal?.(node.id));
+                if (node.nodeType !== 'sticky') {
+                    addBtn(topBar, t('ring.connect'), () => this.startEdgeFromNode(node.id));
+                }
+                if (node.parentNodeId) {
+                    addBtn(topBar, t('ring.moveUpScope'), () => this.moveNodeToParentScope(node.id));
+                }
+                this.htmlOverlay.appendChild(topBar);
+            }
 
-            addBtn(bottomBar, t('ring.duplicate'), () => this.callbacks.duplicateNodeTree?.(node.id));
-            addBtn(bottomBar, t('ring.bringFront'), () => {
-                this.store.mutate(diag => {
-                    const target = diag.nodes.find(n => n.id === node.id);
-                    if (target) target.zIndex = this.store.getNextZIndex();
+            if (!dodgeBottom) {
+                const bottomBar = document.createElement('div');
+                bottomBar.className = 'nm-action-ring nm-action-ring-bottom';
+                bottomBar.style.left = `${bottomCenter.x}px`;
+                bottomBar.style.top = `${bottomCenter.y + 18}px`;
+
+                addBtn(bottomBar, t('ring.duplicate'), () => this.callbacks.duplicateNodeTree?.(node.id));
+                addBtn(bottomBar, t('ring.bringFront'), () => {
+                    this.store.mutate(diag => {
+                        const target = diag.nodes.find(n => n.id === node.id);
+                        if (target) target.zIndex = this.store.getNextZIndex();
+                    });
                 });
-            });
-            addBtn(bottomBar, t('ring.sendBack'), () => {
-                this.store.mutate(diag => {
-                    const target = diag.nodes.find(n => n.id === node.id);
-                    if (target) target.zIndex = this.store.getMinZIndex();
+                addBtn(bottomBar, t('ring.sendBack'), () => {
+                    this.store.mutate(diag => {
+                        const target = diag.nodes.find(n => n.id === node.id);
+                        if (target) target.zIndex = this.store.getMinZIndex();
+                    });
                 });
-            });
-            addBtn(bottomBar, t('ring.delete'), () => this.requestDeleteNode(node.id), true);
-            this.htmlOverlay.appendChild(bottomBar);
+                addBtn(bottomBar, t('ring.delete'), () => this.requestDeleteNode(node.id), true);
+                this.htmlOverlay.appendChild(bottomBar);
+            }
             return;
         }
 

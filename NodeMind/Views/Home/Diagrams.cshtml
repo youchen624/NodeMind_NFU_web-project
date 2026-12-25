@@ -5,26 +5,19 @@
 <div class="nm-page-shell" data-page="diagrams">
     <nav class="nm-nav" aria-label="Primary">
         <div class="nm-nav-left">
-            <a href="/diagrams" class="nm-logo">
-                <svg class="nm-logo-icon" viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
-                    <line x1="7" y1="8" x2="21" y2="7" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.65" />
-                    <line x1="7" y1="8" x2="14" y2="21" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.65" />
-                    <line x1="21" y1="7" x2="14" y2="21" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.65" />
-                    <circle cx="7" cy="8" r="3.6" fill="var(--accent)" />
-                    <circle cx="21" cy="7" r="3.2" fill="var(--accent-secondary)" />
-                    <circle cx="14" cy="21" r="3.8" fill="var(--accent)" />
-                </svg>
+            <a href="/" class="nm-logo">
+                <img src="~/favicon.svg" class="nm-brand-mark" width="26" height="26" alt="" aria-hidden="true" />
                 <span class="nm-logo-text" data-i18n="app.brand">圖網 NodeMind</span>
             </a>
             <a href="/diagrams" class="nm-btn nm-btn-ghost nm-nav-link active" data-i18n="nav.diagramsManager">圖表管理</a>
-            <a href="/" class="nm-btn nm-btn-ghost nm-nav-link" data-i18n="nav.canvasEditor">畫布編輯器</a>
+            <a href="/editor" class="nm-btn nm-btn-ghost nm-nav-link" data-i18n="nav.canvasEditor">畫布編輯器</a>
         </div>
 
         <div class="nm-nav-right">
             <button type="button" class="nm-icon-btn" id="btn-toggle-theme" data-i18n-title="nav.toggleTheme">
                 <svg viewBox="0 0 20 20" width="16" height="16"><path d="M10 3a7 7 0 107 7 5.5 5.5 0 01-7-7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
             </button>
-            <button type="button" class="nm-btn nm-btn-lang" id="btn-toggle-lang">繁中</button>
+            <button type="button" class="nm-btn nm-btn-lang nm-lang-square" id="btn-toggle-lang">中</button>
             <div class="nm-dropdown" id="account-menu-wrap">
                 <button type="button" class="nm-btn nm-btn-account" id="btn-account-menu">
                     <span class="nm-avatar" id="account-avatar">?</span>

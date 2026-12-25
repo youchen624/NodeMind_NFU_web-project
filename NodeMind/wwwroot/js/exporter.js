@@ -13,6 +13,8 @@ import {
 } from './geometry.js';
 
 const MAX_EXPORT_PREVIEW_DEPTH = 8;
+const MAX_PNG_DIMENSION = 8192;
+const MAX_PNG_PIXELS = 32_000_000;
 
 function xmlEscape(str) {
     return String(str ?? '')
@@ -94,33 +96,47 @@ async function fetchExternalAsDataUri(url) {
     });
 }
 
-export async function exportDiagramSvg(store) {
-    const d = store.diagram;
-    if (!d) return;
+function isDefaultContainerPlaceholderTitle(title) {
+    const clean = (title || '').trim();
+    return !clean || clean === '群組容器' || clean === 'Group Container' || clean === '容器';
+}
 
-    if (store.isDirty) {
-        showToast(t('export.unsavedNotice'), 'warning');
-    }
+/**
+ * Core shared standalone SVG builder used by BOTH SVG export AND PNG rasterization!
+ * - Automatically excludes all sticky-note marker objects (`nodeType === 'sticky'`).
+ * - Respects full fontSize (10px-72px) and dynamic container header height.
+ * - For PNG mode (`stripUnsafeExternalImages = true`), replaces non-CORS external image URLs
+ *   with a clean vector placeholder so canvas.toBlob() NEVER fails with SecurityError!
+ */
+export async function buildStandaloneSvgPayload(storeOrDiagram, { stripUnsafeExternalImages = false } = {}) {
+    const isStore = Boolean(storeOrDiagram?.diagram);
+    const d = isStore ? storeOrDiagram.diagram : storeOrDiagram;
+    if (!d) return null;
+
+    const shareToken = isStore ? storeOrDiagram.shareToken : null;
+    const scopeParentId = isStore ? (storeOrDiagram.currentScopeParentId || null) : null;
 
     const css = getComputedStyle(document.documentElement);
     const bgFill = d.backgroundColor || css.getPropertyValue('--bg-canvas').trim() || '#0b1120';
     const textPrimary = css.getPropertyValue('--text-primary').trim() || '#f1f5f9';
+    const textMuted = css.getPropertyValue('--text-muted').trim() || '#94a3b8';
     const edgeLabelBg = css.getPropertyValue('--edge-label-bg').trim() || 'rgba(15,23,42,0.92)';
 
-    const scopeParentId = store.currentScopeParentId || null;
-    const scopeNodes = getDirectChildren(d.nodes, scopeParentId);
+    // Exclude sticky-note markers from SVG & PNG exports (Requirement 8)
+    const exportableNodes = (d.nodes || []).filter(n => n.nodeType !== 'sticky');
+    const scopeNodes = getDirectChildren(exportableNodes, scopeParentId);
     const scopeNodeIds = new Set(scopeNodes.map(n => n.id));
-    const scopeEdges = d.edges.filter(e => scopeNodeIds.has(e.sourceNodeId) && scopeNodeIds.has(e.targetNodeId));
+    const scopeEdges = (d.edges || []).filter(e => scopeNodeIds.has(e.sourceNodeId) && scopeNodeIds.has(e.targetNodeId));
 
-    // Resolve images across all nodes (including nodes shown in expanded nested <svg> previews)
     const imageHrefMap = new Map();
+    const corsSkippedNodeIds = new Set();
     let corsFallbackCount = 0;
 
-    for (const node of d.nodes) {
+    for (const node of exportableNodes) {
         if (node.nodeType === 'container') continue;
         if (node.imageSourceType === 'upload' && node.imageFileName) {
             try {
-                const q = store.shareToken ? `?shareToken=${encodeURIComponent(store.shareToken)}` : '';
+                const q = shareToken ? `?shareToken=${encodeURIComponent(shareToken)}` : '';
                 const res = await apiRequest(`/api/diagrams/${d.id}/images/${encodeURIComponent(node.imageFileName)}/data-uri${q}`, { skipAuthRedirect: true });
                 if (res?.dataUri) imageHrefMap.set(node.id, res.dataUri);
             } catch {
@@ -131,12 +147,15 @@ export async function exportDiagramSvg(store) {
                 imageHrefMap.set(node.id, await fetchExternalAsDataUri(node.imageExternalUrl));
             } catch {
                 corsFallbackCount++;
-                imageHrefMap.set(node.id, node.imageExternalUrl);
+                if (stripUnsafeExternalImages) {
+                    corsSkippedNodeIds.add(node.id);
+                } else {
+                    imageHrefMap.set(node.id, node.imageExternalUrl);
+                }
             }
         }
     }
 
-    // Compute Bounding Box of exported scope
     const baseBox = computeNodesBoundingBox(scopeNodes, scopeEdges);
     let minX = baseBox.x;
     let minY = baseBox.y;
@@ -171,11 +190,11 @@ export async function exportDiagramSvg(store) {
     const pad = 40;
     const vbX = Math.floor(minX - pad);
     const vbY = Math.floor(minY - pad);
-    const vbW = Math.ceil((maxX - minX) + pad * 2);
-    const vbH = Math.ceil((maxY - minY) + pad * 2);
+    const vbW = Math.max(200, Math.ceil((maxX - minX) + pad * 2));
+    const vbH = Math.max(150, Math.ceil((maxY - minY) + pad * 2));
 
     const defsParts = [];
-    const arrowColors = new Set(d.edges.map(e => e.color || '#94a3b8'));
+    const arrowColors = new Set((d.edges || []).map(e => e.color || '#94a3b8'));
     for (const color of arrowColors) {
         const k = colorKey(color);
         defsParts.push(
@@ -210,10 +229,10 @@ export async function exportDiagramSvg(store) {
 
     const renderTextSvg = (node, b, areaTop, areaH, textColor) => {
         if (!node.title || !node.title.trim()) return '';
-        const fs = node.fontSize || 14;
-        const lh = fs * 1.32;
-        const hPad = node.shape === 'diamond' ? b.w * 0.28 : (node.shape === 'ellipse' ? b.w * 0.16 : 14);
-        const lines = wrapTextLines(node.title, Math.max(32, b.w - hPad * 2), fs, Math.max(1, Math.floor((areaH - 8) / lh)));
+        const fs = Math.max(10, Math.min(72, Number(node.fontSize) || 14));
+        const lh = fs * 1.3;
+        const hPad = node.shape === 'diamond' ? b.w * 0.28 : (node.shape === 'ellipse' ? b.w * 0.16 : 12);
+        const lines = wrapTextLines(node.title, Math.max(28, b.w - hPad * 2), fs, Math.max(1, Math.floor((areaH - 6) / lh)));
         const totalH = lines.length * lh;
         const startY = areaTop + (areaH - totalH) / 2 + fs * 0.85;
         const tspans = lines.map((ln, idx) =>
@@ -260,25 +279,27 @@ export async function exportDiagramSvg(store) {
         const dashAttr = dash ? ` stroke-dasharray="${dash}"` : '';
         const textColor = node.textColor || textPrimary;
 
-        // Container Node: Expanded -> Nested standard <svg viewBox>; Collapsed -> Normal node + badge
+        // Container Node: Expanded -> Nested standard <svg viewBox>; hide redundant default "群組容器" text!
         if (node.nodeType === 'container') {
-            const directKids = getDirectChildren(d.nodes, node.id);
-            const totalDesc = getDescendantIds(d.nodes, node.id).size;
+            const directKids = getDirectChildren(exportableNodes, node.id);
+            const totalDesc = getDescendantIds(exportableNodes, node.id).size;
 
             if (!node.isCollapsed && depth < MAX_EXPORT_PREVIEW_DEPTH && !visited.has(node.id)) {
                 const nextVisited = new Set(visited);
                 nextVisited.add(node.id);
                 const r = Math.min(node.borderRadius ?? 8, b.w / 2, b.h / 2);
-                const headerH = Math.min(30, b.h * 0.38);
+                const hasCustomTitle = !isDefaultContainerPlaceholderTitle(node.title);
+                const headerFs = Math.max(10, Math.min(72, Number(node.fontSize) || 14));
+                const headerH = hasCustomTitle ? Math.min(b.h * 0.48, Math.max(30, headerFs * 1.45 + 10)) : 8;
                 const innerX = b.x + 6;
-                const innerY = b.y + headerH + 4;
+                const innerY = b.y + headerH + (hasCustomTitle ? 4 : 0);
                 const innerW = Math.max(20, b.w - 12);
-                const innerH = Math.max(16, b.h - headerH - 10);
+                const innerH = Math.max(16, b.h - headerH - (hasCustomTitle ? 10 : 12));
 
                 let innerSvgStr = '';
                 if (directKids.length > 0) {
                     const childIds = new Set(directKids.map(c => c.id));
-                    const childEdges = d.edges.filter(e => childIds.has(e.sourceNodeId) && childIds.has(e.targetNodeId));
+                    const childEdges = (d.edges || []).filter(e => childIds.has(e.sourceNodeId) && childIds.has(e.targetNodeId));
                     const bbox = computeNodesBoundingBox(directKids, childEdges);
                     const childById = new Map(directKids.map(c => [c.id, c]));
                     const childPar = groupParallelEdges(childEdges);
@@ -299,16 +320,19 @@ export async function exportDiagramSvg(store) {
                     innerSvgStr = `<svg x="${innerX}" y="${innerY}" width="${innerW}" height="${innerH}" viewBox="${bbox.x} ${bbox.y} ${bbox.w} ${bbox.h}" preserveAspectRatio="xMidYMid meet">${cEdgesSvg}${cNodesSvg}</svg>`;
                 }
 
+                const headerSvg = hasCustomTitle
+                    ? `<line x1="${b.x}" y1="${b.y + headerH}" x2="${b.x + b.w}" y2="${b.y + headerH}" stroke="${xmlEscape(stroke === 'none' ? '#64748b' : stroke)}" stroke-width="1" opacity="0.45" />` +
+                      `<text x="${b.x + 12}" y="${b.y + headerH / 2 + headerFs * 0.35}" fill="${xmlEscape(textColor)}" font-size="${headerFs}" font-weight="600" font-family="Inter, Noto Sans TC, sans-serif">${xmlEscape(node.title)}</text>`
+                    : '';
+
                 return `<g>` +
                     `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="${r}" ry="${r}" fill="${xmlEscape(fill)}" stroke="${xmlEscape(stroke)}" stroke-width="${sw}"${dashAttr} />` +
-                    `<line x1="${b.x}" y1="${b.y + headerH}" x2="${b.x + b.w}" y2="${b.y + headerH}" stroke="${xmlEscape(stroke === 'none' ? '#64748b' : stroke)}" stroke-width="1" opacity="0.45" />` +
-                    `<text x="${b.x + 12}" y="${b.y + headerH / 2 + 4.5}" fill="${xmlEscape(textColor)}" font-size="${Math.min(node.fontSize || 14, 14)}" font-weight="600" font-family="Inter, Noto Sans TC, sans-serif">${xmlEscape(node.title || '')}</text>` +
+                    headerSvg +
                     `<rect x="${innerX}" y="${innerY}" width="${innerW}" height="${innerH}" rx="${Math.max(2, r - 3)}" fill="rgba(15,23,42,0.22)" />` +
                     innerSvgStr +
                     `</g>`;
             }
 
-            // Collapsed container: identical to normal node + refined corner badge
             let badgeSvg = '';
             if (node.showChildBadge !== false) {
                 const badgeText = `▣ ${totalDesc}`;
@@ -330,15 +354,21 @@ export async function exportDiagramSvg(store) {
         let textTop = b.y;
         let textH = b.h;
         const imgHref = imageHrefMap.get(node.id);
-        if (imgHref) {
-            const clipId = `clip-${depth}-${node.id.replace(/[^a-zA-Z0-9]/g, '')}`;
+        if (imgHref || corsSkippedNodeIds.has(node.id)) {
             const imgPad = Math.max(2, sw);
             const imgH = hasTitle ? Math.max(24, b.h * 0.68 - imgPad) : Math.max(24, b.h - imgPad * 2);
             const imgW = Math.max(24, b.w - imgPad * 2);
             const r = node.shape === 'rect' ? 0 : Math.max(0, (node.borderRadius ?? 8) - 2);
-            defsParts.push(`<clipPath id="${clipId}"><rect x="${b.x + imgPad}" y="${b.y + imgPad}" width="${imgW}" height="${imgH}" rx="${r}" ry="${r}" /></clipPath>`);
-            const ratio = node.imageFit === 'cover' ? 'xMidYMid slice' : 'xMidYMid meet';
-            parts.push(`<image href="${xmlEscape(imgHref)}" x="${b.x + imgPad}" y="${b.y + imgPad}" width="${imgW}" height="${imgH}" preserveAspectRatio="${ratio}" clip-path="url(#${clipId})" />`);
+            if (imgHref) {
+                const clipId = `clip-${depth}-${node.id.replace(/[^a-zA-Z0-9]/g, '')}`;
+                defsParts.push(`<clipPath id="${clipId}"><rect x="${b.x + imgPad}" y="${b.y + imgPad}" width="${imgW}" height="${imgH}" rx="${r}" ry="${r}" /></clipPath>`);
+                const ratio = node.imageFit === 'cover' ? 'xMidYMid slice' : 'xMidYMid meet';
+                parts.push(`<image href="${xmlEscape(imgHref)}" x="${b.x + imgPad}" y="${b.y + imgPad}" width="${imgW}" height="${imgH}" preserveAspectRatio="${ratio}" clip-path="url(#${clipId})" />`);
+            } else {
+                // Safe vector placeholder for non-CORS external images during PNG export
+                parts.push(`<rect x="${b.x + imgPad}" y="${b.y + imgPad}" width="${imgW}" height="${imgH}" rx="${r}" ry="${r}" fill="rgba(148,163,184,0.12)" stroke="rgba(148,163,184,0.4)" stroke-dasharray="4 3" />`);
+                parts.push(`<text x="${b.x + imgPad + imgW / 2}" y="${b.y + imgPad + imgH / 2 + 4}" text-anchor="middle" fill="${xmlEscape(textMuted)}" font-size="11" font-family="Inter, Noto Sans TC, sans-serif">IMG</text>`);
+            }
             textTop = b.y + imgPad + imgH;
             textH = Math.max(20, b.y + b.h - textTop);
         }
@@ -357,7 +387,7 @@ export async function exportDiagramSvg(store) {
     const nodeSvgs = scopeNodes
         .slice()
         .sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0))
-        .map(n => renderNodeSvg(n, 0))
+        .map(n => renderNodeSvg(n, 0, new Set()))
         .join('\n  ');
 
     const svgSource = `<?xml version="1.0" encoding="UTF-8"?>\n` +
@@ -368,12 +398,94 @@ export async function exportDiagramSvg(store) {
         `  ${nodeSvgs}\n` +
         `</svg>`;
 
-    const blob = new Blob([svgSource], { type: 'image/svg+xml;charset=utf-8' });
-    triggerDownload(blob, safeFileName(d.title, 'svg'));
+    return { svgSource, vbW, vbH, bgFill, title: d.title, corsFallbackCount };
+}
 
-    if (corsFallbackCount > 0) {
+export async function exportDiagramSvg(storeOrDiagram) {
+    const isStore = Boolean(storeOrDiagram?.diagram);
+    if (isStore && storeOrDiagram.isDirty) {
+        showToast(t('export.unsavedNotice'), 'warning');
+    }
+
+    const res = await buildStandaloneSvgPayload(storeOrDiagram, { stripUnsafeExternalImages: false });
+    if (!res) return;
+
+    const blob = new Blob([res.svgSource], { type: 'image/svg+xml;charset=utf-8' });
+    triggerDownload(blob, safeFileName(res.title, 'svg'));
+
+    if (res.corsFallbackCount > 0) {
         showToast(t('export.svgCorsWarn'), 'warning', 5200);
     } else {
         showToast(t('export.svgDone'), 'success');
+    }
+}
+
+export async function exportDiagramToPng(storeOrDiagram, { scale = 2 } = {}) {
+    const isStore = Boolean(storeOrDiagram?.diagram);
+    if (isStore && storeOrDiagram.isDirty) {
+        showToast(t('export.unsavedNotice'), 'warning');
+    }
+
+    const res = await buildStandaloneSvgPayload(storeOrDiagram, { stripUnsafeExternalImages: true });
+    if (!res) return;
+
+    let effectiveScale = Math.max(1, Number(scale) || 2);
+    let outW = Math.round(res.vbW * effectiveScale);
+    let outH = Math.round(res.vbH * effectiveScale);
+    let scaledDown = false;
+
+    if (outW > MAX_PNG_DIMENSION || outH > MAX_PNG_DIMENSION) {
+        const ratio = Math.min(MAX_PNG_DIMENSION / outW, MAX_PNG_DIMENSION / outH);
+        effectiveScale *= ratio;
+        outW = Math.max(1, Math.round(res.vbW * effectiveScale));
+        outH = Math.max(1, Math.round(res.vbH * effectiveScale));
+        scaledDown = true;
+    }
+    if (outW * outH > MAX_PNG_PIXELS) {
+        const ratio = Math.sqrt(MAX_PNG_PIXELS / (outW * outH));
+        effectiveScale *= ratio;
+        outW = Math.max(1, Math.round(res.vbW * effectiveScale));
+        outH = Math.max(1, Math.round(res.vbH * effectiveScale));
+        scaledDown = true;
+    }
+
+    const svgBlob = new Blob([res.svgSource], { type: 'image/svg+xml;charset=utf-8' });
+    const svgUrl = URL.createObjectURL(svgBlob);
+    try {
+        const img = await new Promise((resolve, reject) => {
+            const image = new Image();
+            image.decoding = 'async';
+            image.onload = () => resolve(image);
+            image.onerror = () => reject(new Error('PNG_RENDER_FAILED'));
+            image.src = svgUrl;
+        });
+
+        const canvas = document.createElement('canvas');
+        canvas.width = outW;
+        canvas.height = outH;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = res.bgFill || '#0b1120';
+        ctx.fillRect(0, 0, outW, outH);
+        ctx.drawImage(img, 0, 0, outW, outH);
+
+        const pngBlob = await new Promise((resolve, reject) => {
+            canvas.toBlob((blob) => {
+                if (blob) resolve(blob);
+                else reject(new Error('PNG_BLOB_FAILED'));
+            }, 'image/png');
+        });
+
+        triggerDownload(pngBlob, safeFileName(res.title, 'png'));
+        if (res.corsFallbackCount > 0) {
+            showToast(t('export.pngCorsWarn'), 'warning', 5200);
+        } else if (scaledDown) {
+            showToast(t('export.pngScaledWarn'), 'warning', 4500);
+        } else {
+            showToast(t('export.pngDone'), 'success');
+        }
+    } catch {
+        showToast(t('export.pngFailed'), 'error');
+    } finally {
+        URL.revokeObjectURL(svgUrl);
     }
 }
