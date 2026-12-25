@@ -1,0 +1,129 @@
+@{
+    var shareToken = ViewData["ShareToken"] as string ?? "";
+    var found = (bool)(ViewData["ShareFound"] ?? false);
+    ViewData["Title"] = $"{ViewData["DiagramTitle"]} - 圖網 NodeMind";
+}
+
+<div id="app-shell" class="nm-app-shell" data-page="share" data-share-token="@shareToken">
+    <nav class="nm-nav" aria-label="Public Share">
+        <div class="nm-nav-left">
+            <a href="/" class="nm-logo">
+                <svg class="nm-logo-icon" viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
+                    <line x1="7" y1="8" x2="21" y2="7" stroke="currentColor" stroke-width="2" opacity="0.65" />
+                    <line x1="7" y1="8" x2="14" y2="21" stroke="currentColor" stroke-width="2" opacity="0.65" />
+                    <line x1="21" y1="7" x2="14" y2="21" stroke="currentColor" stroke-width="2" opacity="0.65" />
+                    <circle cx="7" cy="8" r="3.6" fill="var(--accent)" />
+                    <circle cx="21" cy="7" r="3.2" fill="var(--accent-secondary)" />
+                    <circle cx="14" cy="21" r="3.8" fill="var(--accent)" />
+                </svg>
+                <span class="nm-logo-text" data-i18n="app.brand">圖網 NodeMind</span>
+            </a>
+        </div>
+
+        <div class="nm-nav-center">
+            <span class="nm-share-title" id="current-diagram-title">@ViewData["DiagramTitle"]</span>
+            <span class="nm-role-badge nm-role-public" data-i18n="share.readOnlyBadge">公開唯讀檢視</span>
+        </div>
+
+        <div class="nm-nav-right">
+            <div class="nm-split-btn" id="download-split-wrap" hidden>
+                <button type="button" class="nm-btn nm-split-main" id="btn-download-main">
+                    <svg viewBox="0 0 20 20" width="15" height="15"><path d="M10 3v9m0 0l-3.5-3.5M10 12l3.5-3.5M4 15.5h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <span data-i18n="nav.download">下載</span>
+                </button>
+                <button type="button" class="nm-btn nm-split-caret" id="btn-download-menu" aria-haspopup="menu" aria-expanded="false">
+                    <svg viewBox="0 0 12 12" width="10" height="10"><path d="M3 4.5l3 3.5 3-3.5z" fill="currentColor"/></svg>
+                </button>
+                <div class="nm-dropdown-menu nm-download-menu" id="download-dropdown-menu" hidden>
+                    <button type="button" class="nm-menu-item" id="btn-export-svg" data-i18n="nav.downloadSvg">下載 SVG</button>
+                    <button type="button" class="nm-menu-item" id="btn-export-json" data-i18n="nav.downloadJson">下載 JSON</button>
+                </div>
+            </div>
+
+            <button type="button" class="nm-icon-btn" id="btn-toggle-outline" data-i18n-title="nav.toggleOutline" title="節點大綱面板">
+                <svg viewBox="0 0 20 20" width="16" height="16"><path d="M3 5h14M7 10h10M10 15h7M3 10h1.5M6 15h1.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </button>
+
+            <button type="button" class="nm-icon-btn" id="btn-toggle-theme" data-i18n-title="nav.toggleTheme">
+                <svg viewBox="0 0 20 20" width="16" height="16"><path d="M10 3a7 7 0 107 7 5.5 5.5 0 01-7-7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+            </button>
+
+            <button type="button" class="nm-btn nm-btn-lang" id="btn-toggle-lang">繁中</button>
+            <a href="/login" class="nm-btn nm-btn-primary" data-i18n="auth.loginBtn">登入</a>
+        </div>
+    </nav>
+
+    @if (!found)
+    {
+        <main class="nm-empty-state">
+            <h2 data-i18n="share.notFoundTitle">找不到此公開分享圖表</h2>
+            <p data-i18n="share.notFoundDesc">連結可能已失效、被擁有者關閉公開存取，或 Token 已重置。</p>
+            <a href="/login" class="nm-btn nm-btn-primary" data-i18n="auth.goLogin">前往登入</a>
+        </main>
+    }
+    else
+    {
+        <div id="scope-breadcrumb" class="nm-breadcrumb-bar" hidden></div>
+        <main class="nm-workspace" id="workspace-main">
+            <div class="nm-view-zoom-pill" id="view-zoom-pill">
+                <button type="button" class="nm-icon-btn" id="btn-view-zoom-out">-</button>
+                <span id="view-zoom-label">100%</span>
+                <button type="button" class="nm-icon-btn" id="btn-view-zoom-in">+</button>
+                <button type="button" class="nm-icon-btn" id="btn-view-fit" data-i18n-title="tool.fitView">
+                    <svg viewBox="0 0 20 20" width="14" height="14"><path d="M3.5 7.5v-4h4M16.5 7.5v-4h-4M3.5 12.5v4h4M16.5 12.5v4h-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+            </div>
+
+            <div class="nm-status-pill" id="canvas-status-pill"></div>
+
+            <div class="nm-canvas-stage" id="canvas-stage">
+                <svg id="nodemind-svg" class="nm-svg-canvas" xmlns="http://www.w3.org/2000/svg">
+                    <defs id="svg-defs">
+                        <pattern id="grid-pattern-dots" width="20" height="20" patternUnits="userSpaceOnUse">
+                            <circle cx="1" cy="1" r="1.2" class="nm-grid-dot" />
+                        </pattern>
+                        <pattern id="grid-pattern-lines" width="20" height="20" patternUnits="userSpaceOnUse">
+                            <path d="M 20 0 L 0 0 0 20" fill="none" class="nm-grid-line" stroke-width="1" />
+                        </pattern>
+                    </defs>
+                    <rect id="svg-bg-rect" x="-100000" y="-100000" width="200000" height="200000" fill="transparent" />
+                    <g id="svg-viewport">
+                        <rect id="svg-grid-rect" x="-50000" y="-50000" width="100000" height="100000" fill="url(#grid-pattern-dots)" pointer-events="none" />
+                        <g id="svg-layer-containers"></g>
+                        <g id="svg-layer-edges"></g>
+                        <g id="svg-layer-nodes"></g>
+                        <g id="svg-layer-overlay"></g>
+                    </g>
+                </svg>
+                <div id="html-overlay-layer" class="nm-html-overlay"></div>
+            </div>
+
+            <aside class="nm-outline-panel" id="outline-panel" aria-label="Node hierarchy outline">
+                <div class="nm-outline-header">
+                    <h2 data-i18n="outline.title">節點層級大綱</h2>
+                    <button type="button" class="nm-icon-btn" id="btn-close-outline" data-i18n-title="common.close">
+                        <svg viewBox="0 0 20 20" width="15" height="15"><path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                    </button>
+                </div>
+                <div class="nm-outline-search">
+                    <input type="text" id="outline-search-input" class="nm-input nm-input-sm" data-i18n-placeholder="outline.search" placeholder="過濾節點..." autocomplete="off" />
+                </div>
+                <div class="nm-outline-tree" id="outline-tree"></div>
+            </aside>
+        </main>
+        <div id="modal-root" class="nm-modal-backdrop" hidden></div>
+    }
+</div>
+
+@if (found)
+{
+    @section Scripts {
+        <script type="module" src="~/js/app.js" asp-append-version="true"></script>
+    }
+}
+else
+{
+    @section Scripts {
+        <script type="module" src="~/js/auth.js" asp-append-version="true"></script>
+    }
+}

@@ -1,0 +1,690 @@
+// Pure SVG Geometry, Perimeter Anchors, Flexible Waypoint Routing (Straight/Catmull-Rom Bezier/Orthogonal),
+// Arc-Length Label Positioning, Hierarchy & Text Wrapping
+
+const measureCanvas = document.createElement('canvas');
+const measureCtx = measureCanvas.getContext('2d');
+
+export function snapValue(val, gridSize, enabled, ctrlPressed) {
+    if (!enabled || ctrlPressed || !gridSize || gridSize <= 1) {
+        return Math.round(val);
+    }
+    return Math.round(val / gridSize) * gridSize;
+}
+
+// v2: Containers maintain fixed outer Width/Height whether collapsed or showing internal SVG preview!
+export function getEffectiveBox(node) {
+    return {
+        x: node.posX,
+        y: node.posY,
+        w: Math.max(40, node.width),
+        h: Math.max(30, node.height)
+    };
+}
+
+export function getNodeCenter(node) {
+    const b = getEffectiveBox(node);
+    return { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+}
+
+export function getDefaultPorts(node) {
+    const b = getEffectiveBox(node);
+    return [
+        { mode: 'top', x: b.x + b.w / 2, y: b.y, normX: 0.5, normY: 0 },
+        { mode: 'right', x: b.x + b.w, y: b.y + b.h / 2, normX: 1, normY: 0.5 },
+        { mode: 'bottom', x: b.x + b.w / 2, y: b.y + b.h, normX: 0.5, normY: 1 },
+        { mode: 'left', x: b.x, y: b.y + b.h / 2, normX: 0, normY: 0.5 }
+    ];
+}
+
+// Parse / serialize WaypointsJson safely
+export function parseWaypoints(edge) {
+    if (!edge || !edge.waypointsJson) return [];
+    try {
+        const arr = JSON.parse(edge.waypointsJson);
+        if (!Array.isArray(arr)) return [];
+        const pts = [];
+        for (const item of arr) {
+            if (item && Number.isFinite(item.x) && Number.isFinite(item.y)) {
+                pts.push({ x: Number(item.x), y: Number(item.y) });
+            }
+        }
+        return pts;
+    } catch {
+        return [];
+    }
+}
+
+export function serializeWaypoints(points) {
+    if (!points || points.length === 0) return null;
+    const clean = points
+        .filter(p => p && Number.isFinite(p.x) && Number.isFinite(p.y))
+        .map(p => ({ x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 }));
+    return clean.length > 0 ? JSON.stringify(clean) : null;
+}
+
+function intersectShapeRay(node, dx, dy) {
+    const b = getEffectiveBox(node);
+    const cx = b.x + b.w / 2;
+    const cy = b.y + b.h / 2;
+    const rx = b.w / 2;
+    const ry = b.h / 2;
+
+    if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) {
+        return { x: b.x + b.w, y: cy, normX: 1, normY: 0.5 };
+    }
+
+    const shape = node.shape === 'container' ? 'rounded' : node.shape;
+
+    let ix, iy;
+    if (shape === 'ellipse') {
+        const scale = 1 / Math.hypot(dx / rx, dy / ry);
+        ix = cx + dx * scale;
+        iy = cy + dy * scale;
+    } else if (shape === 'diamond') {
+        const scale = 1 / (Math.abs(dx) / rx + Math.abs(dy) / ry);
+        ix = cx + dx * scale;
+        iy = cy + dy * scale;
+    } else {
+        const tx = Math.abs(dx) > 1e-6 ? rx / Math.abs(dx) : Infinity;
+        const ty = Math.abs(dy) > 1e-6 ? ry / Math.abs(dy) : Infinity;
+        const t = Math.min(tx, ty);
+        ix = cx + dx * t;
+        iy = cy + dy * t;
+
+        let r = 0;
+        if (shape === 'pill') {
+            r = Math.min(rx, ry);
+        } else if (shape === 'rounded') {
+            r = Math.min(node.borderRadius ?? 8, rx, ry);
+        }
+
+        if (r > 1) {
+            const innerX = rx - r;
+            const innerY = ry - r;
+            const relX = ix - cx;
+            const relY = iy - cy;
+            if (Math.abs(relX) > innerX && Math.abs(relY) > innerY) {
+                const cornerCx = cx + Math.sign(relX) * innerX;
+                const cornerCy = cy + Math.sign(relY) * innerY;
+                const ang = Math.atan2(iy - cornerCy, ix - cornerCx);
+                ix = cornerCx + Math.cos(ang) * r;
+                iy = cornerCy + Math.sin(ang) * r;
+            }
+        }
+    }
+
+    return {
+        x: ix,
+        y: iy,
+        normX: Math.max(0, Math.min(1, (ix - b.x) / b.w)),
+        normY: Math.max(0, Math.min(1, (iy - b.y) / b.h))
+    };
+}
+
+export function projectToShapeBoundary(node, worldX, worldY) {
+    const b = getEffectiveBox(node);
+    const cx = b.x + b.w / 2;
+    const cy = b.y + b.h / 2;
+    return intersectShapeRay(node, worldX - cx, worldY - cy);
+}
+
+export function getAnchorPoint(node, mode, normX, normY, otherPoint) {
+    const b = getEffectiveBox(node);
+    switch (mode) {
+        case 'top':
+            return { x: b.x + b.w / 2, y: b.y };
+        case 'right':
+            return { x: b.x + b.w, y: b.y + b.h / 2 };
+        case 'bottom':
+            return { x: b.x + b.w / 2, y: b.y + b.h };
+        case 'left':
+            return { x: b.x, y: b.y + b.h / 2 };
+        case 'custom': {
+            const nx = typeof normX === 'number' ? Math.max(0, Math.min(1, normX)) : 0.5;
+            const ny = typeof normY === 'number' ? Math.max(0, Math.min(1, normY)) : 0.5;
+            const rawX = b.x + nx * b.w;
+            const rawY = b.y + ny * b.h;
+            const projected = projectToShapeBoundary(node, rawX, rawY);
+            return { x: projected.x, y: projected.y };
+        }
+        case 'auto':
+        default: {
+            const cx = b.x + b.w / 2;
+            const cy = b.y + b.h / 2;
+            const target = otherPoint || { x: cx + 100, y: cy };
+            const p = intersectShapeRay(node, target.x - cx, target.y - cy);
+            return { x: p.x, y: p.y };
+        }
+    }
+}
+
+function getOutwardNormal(node, pt) {
+    const c = getNodeCenter(node);
+    const dx = pt.x - c.x;
+    const dy = pt.y - c.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-4) return { x: 1, y: 0 };
+    return { x: dx / len, y: dy / len };
+}
+
+export function groupParallelEdges(edges) {
+    const groups = new Map();
+    for (const e of edges) {
+        const key = e.sourceNodeId <= e.targetNodeId
+            ? `${e.sourceNodeId}::${e.targetNodeId}`
+            : `${e.targetNodeId}::${e.sourceNodeId}`;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(e.id);
+    }
+    const map = new Map();
+    for (const ids of groups.values()) {
+        ids.forEach((id, idx) => {
+            map.set(id, { index: idx, count: ids.length });
+        });
+    }
+    return map;
+}
+
+// Arc-length sampling utilities
+function evalCubic(p0, c1, c2, p3, t) {
+    const mt = 1 - t;
+    const mt2 = mt * mt;
+    const t2 = t * t;
+    return {
+        x: mt2 * mt * p0.x + 3 * mt2 * t * c1.x + 3 * mt * t2 * c2.x + t2 * t * p3.x,
+        y: mt2 * mt * p0.y + 3 * mt2 * t * c1.y + 3 * mt * t2 * c2.y + t2 * t * p3.y
+    };
+}
+
+function evalQuad(p0, q, p2, t) {
+    const mt = 1 - t;
+    return {
+        x: mt * mt * p0.x + 2 * mt * t * q.x + t * t * p2.x,
+        y: mt * mt * p0.y + 2 * mt * t * q.y + t * t * p2.y
+    };
+}
+
+function buildArcSamples(rawPts) {
+    const samples = [];
+    let total = 0;
+    for (let i = 0; i < rawPts.length; i++) {
+        if (i > 0) {
+            total += Math.hypot(rawPts[i].x - rawPts[i - 1].x, rawPts[i].y - rawPts[i - 1].y);
+        }
+        samples.push({ x: rawPts[i].x, y: rawPts[i].y, dist: total });
+    }
+    return { samples, totalLength: total };
+}
+
+export function samplePolylineAtT(samples, t) {
+    if (!samples || samples.length === 0) return { x: 0, y: 0 };
+    if (samples.length === 1) return { x: samples[0].x, y: samples[0].y };
+    const total = samples[samples.length - 1].dist;
+    if (total < 1e-4) return { x: samples[0].x, y: samples[0].y };
+    const targetDist = Math.max(0, Math.min(1, t)) * total;
+    for (let i = 1; i < samples.length; i++) {
+        if (samples[i].dist >= targetDist) {
+            const prev = samples[i - 1];
+            const curr = samples[i];
+            const seg = Math.max(1e-6, curr.dist - prev.dist);
+            const f = (targetDist - prev.dist) / seg;
+            return {
+                x: prev.x + (curr.x - prev.x) * f,
+                y: prev.y + (curr.y - prev.y) * f
+            };
+        }
+    }
+    const last = samples[samples.length - 1];
+    return { x: last.x, y: last.y };
+}
+
+export function projectPointToSamplesT(samples, wx, wy) {
+    if (!samples || samples.length < 2) return 0.5;
+    const total = samples[samples.length - 1].dist;
+    if (total < 1e-4) return 0.5;
+
+    let bestDistSq = Infinity;
+    let bestArc = total * 0.5;
+
+    for (let i = 1; i < samples.length; i++) {
+        const a = samples[i - 1];
+        const b = samples[i];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const lenSq = dx * dx + dy * dy;
+        let f = 0;
+        if (lenSq > 1e-6) {
+            f = Math.max(0, Math.min(1, ((wx - a.x) * dx + (wy - a.y) * dy) / lenSq));
+        }
+        const px = a.x + dx * f;
+        const py = a.y + dy * f;
+        const dSq = (wx - px) ** 2 + (wy - py) ** 2;
+        if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestArc = a.dist + (b.dist - a.dist) * f;
+        }
+    }
+
+    return Math.max(0.05, Math.min(0.95, Math.round((bestArc / total) * 1000) / 1000));
+}
+
+// Find best waypoint insertion index for a point clicked on an edge
+export function findInsertIndexForPoint(edgeGeom, wx, wy) {
+    const anchors = [edgeGeom.startPoint, ...(edgeGeom.waypoints || []), edgeGeom.endPoint];
+    if (anchors.length < 2) return 0;
+    let bestIdx = 0;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < anchors.length - 1; i++) {
+        const a = anchors[i];
+        const b = anchors[i + 1];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const lenSq = dx * dx + dy * dy;
+        const f = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((wx - a.x) * dx + (wy - a.y) * dy) / lenSq)) : 0;
+        const px = a.x + dx * f;
+        const py = a.y + dy * f;
+        const dSq = (wx - px) ** 2 + (wy - py) ** 2;
+        if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestIdx = i;
+        }
+    }
+    return bestIdx;
+}
+
+// Build orthogonal 90-degree polyline passing through pts = [p1, ...waypoints, p2]
+function buildOrthogonalPathPoints(pts) {
+    const out = [pts[0]];
+    for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        if (Math.abs(a.x - b.x) > 0.5 && Math.abs(a.y - b.y) > 0.5) {
+            if (Math.abs(b.x - a.x) >= Math.abs(b.y - a.y)) {
+                out.push({ x: b.x, y: a.y });
+            } else {
+                out.push({ x: a.x, y: b.y });
+            }
+        }
+        out.push(b);
+    }
+    return out;
+}
+
+// Convert Catmull-Rom spline through pts into smooth SVG Cubic Bezier segments (passes THROUGH every waypoint!)
+function buildCatmullRomBezier(pts) {
+    const rawSamples = [pts[0]];
+    const segmentMidpoints = [];
+    let d = `M ${pts[0].x} ${pts[0].y}`;
+    const tension = 1 / 6;
+
+    for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[Math.max(0, i - 1)];
+        const p1 = pts[i];
+        const p2 = pts[i + 1];
+        const p3 = pts[Math.min(pts.length - 1, i + 2)];
+
+        const c1 = {
+            x: p1.x + (p2.x - p0.x) * tension,
+            y: p1.y + (p2.y - p0.y) * tension
+        };
+        const c2 = {
+            x: p2.x - (p3.x - p1.x) * tension,
+            y: p2.y - (p3.y - p1.y) * tension
+        };
+
+        d += ` C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${p2.x} ${p2.y}`;
+
+        const steps = 16;
+        for (let s = 1; s <= steps; s++) {
+            rawSamples.push(evalCubic(p1, c1, c2, p2, s / steps));
+        }
+
+        const mid = evalCubic(p1, c1, c2, p2, 0.5);
+        segmentMidpoints.push({ x: mid.x, y: mid.y, insertIndex: i });
+    }
+
+    const { samples } = buildArcSamples(rawSamples);
+    return { d, samples, segmentMidpoints };
+}
+
+export function computeEdgeGeometry(edge, srcNode, tgtNode, parallelInfo = { index: 0, count: 1 }) {
+    const { index, count } = parallelInfo;
+    const waypoints = parseWaypoints(edge);
+    const labelT = typeof edge.labelPositionT === 'number' && Number.isFinite(edge.labelPositionT)
+        ? Math.max(0.05, Math.min(0.95, edge.labelPositionT))
+        : 0.5;
+
+    // 1. Custom Waypoints Path (overrides automatic parallel/self-loop offset for all 3 curveTypes!)
+    if (waypoints.length > 0) {
+        const p1 = getAnchorPoint(srcNode, edge.sourceAnchorMode, edge.sourceAnchorX, edge.sourceAnchorY, waypoints[0]);
+        const p2 = getAnchorPoint(tgtNode, edge.targetAnchorMode, edge.targetAnchorX, edge.targetAnchorY, waypoints[waypoints.length - 1]);
+        const pts = [p1, ...waypoints, p2];
+
+        if (edge.curveType === 'straight') {
+            const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+            const { samples } = buildArcSamples(pts);
+            const segmentMidpoints = [];
+            for (let i = 0; i < pts.length - 1; i++) {
+                segmentMidpoints.push({ x: (pts[i].x + pts[i + 1].x) / 2, y: (pts[i].y + pts[i + 1].y) / 2, insertIndex: i });
+            }
+            const lbl = samplePolylineAtT(samples, labelT);
+            return { d, labelX: lbl.x, labelY: lbl.y, startPoint: p1, endPoint: p2, waypoints, segmentMidpoints, samples };
+        }
+
+        if (edge.curveType === 'orthogonal') {
+            const orthoPts = buildOrthogonalPathPoints(pts);
+            const d = orthoPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+            const { samples } = buildArcSamples(orthoPts);
+            const segmentMidpoints = [];
+            for (let i = 0; i < pts.length - 1; i++) {
+                const a = pts[i], b = pts[i + 1];
+                const corner = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y) ? { x: b.x, y: a.y } : { x: a.x, y: b.y };
+                segmentMidpoints.push({ x: corner.x, y: corner.y, insertIndex: i });
+            }
+            const lbl = samplePolylineAtT(samples, labelT);
+            return { d, labelX: lbl.x, labelY: lbl.y, startPoint: p1, endPoint: p2, waypoints, segmentMidpoints, samples };
+        }
+
+        // Default: Catmull-Rom Cubic Bezier smoothly passing through all waypoints
+        const bez = buildCatmullRomBezier(pts);
+        const lbl = samplePolylineAtT(bez.samples, labelT);
+        return {
+            d: bez.d,
+            labelX: lbl.x,
+            labelY: lbl.y,
+            startPoint: p1,
+            endPoint: p2,
+            waypoints,
+            segmentMidpoints: bez.segmentMidpoints,
+            samples: bez.samples
+        };
+    }
+
+    // 2. Self-Loop without custom waypoints
+    if (srcNode.id === tgtNode.id) {
+        const b = getEffectiveBox(srcNode);
+        const loopRadius = 38 + index * 24;
+        const spread = 16 + index * 7;
+
+        let p1, p2, c1, c2;
+        if (edge.sourceAnchorMode === 'left') {
+            p1 = { x: b.x, y: b.y + b.h * 0.32 };
+            p2 = { x: b.x, y: b.y + b.h * 0.68 };
+            c1 = { x: p1.x - loopRadius * 1.4, y: p1.y - spread };
+            c2 = { x: p2.x - loopRadius * 1.4, y: p2.y + spread };
+        } else if (edge.sourceAnchorMode === 'bottom') {
+            p1 = { x: b.x + b.w * 0.32, y: b.y + b.h };
+            p2 = { x: b.x + b.w * 0.68, y: b.y + b.h };
+            c1 = { x: p1.x - spread, y: p1.y + loopRadius * 1.4 };
+            c2 = { x: p2.x + spread, y: p2.y + loopRadius * 1.4 };
+        } else if (edge.sourceAnchorMode === 'right') {
+            p1 = { x: b.x + b.w, y: b.y + b.h * 0.32 };
+            p2 = { x: b.x + b.w, y: b.y + b.h * 0.68 };
+            c1 = { x: p1.x + loopRadius * 1.4, y: p1.y - spread };
+            c2 = { x: p2.x + loopRadius * 1.4, y: p2.y + spread };
+        } else {
+            p1 = { x: b.x + b.w * 0.55, y: b.y };
+            p2 = { x: b.x + b.w, y: b.y + b.h * 0.45 };
+            c1 = { x: p1.x + spread, y: b.y - loopRadius * 1.35 };
+            c2 = { x: b.x + b.w + loopRadius * 1.35, y: p2.y - spread };
+        }
+
+        const rawSamples = [];
+        for (let s = 0; s <= 24; s++) rawSamples.push(evalCubic(p1, c1, c2, p2, s / 24));
+        const { samples } = buildArcSamples(rawSamples);
+        const lbl = samplePolylineAtT(samples, labelT);
+        const mid = samplePolylineAtT(samples, 0.5);
+        const d = `M ${p1.x} ${p1.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${p2.x} ${p2.y}`;
+        return {
+            d,
+            labelX: lbl.x,
+            labelY: lbl.y,
+            startPoint: p1,
+            endPoint: p2,
+            waypoints: [],
+            segmentMidpoints: [{ x: mid.x, y: mid.y, insertIndex: 0 }],
+            samples
+        };
+    }
+
+    // 3. Standard Auto-Routed Edge (with Parallel Edge Offset)
+    const srcCenter = getNodeCenter(srcNode);
+    const tgtCenter = getNodeCenter(tgtNode);
+
+    const p1 = getAnchorPoint(srcNode, edge.sourceAnchorMode, edge.sourceAnchorX, edge.sourceAnchorY, tgtCenter);
+    const p2 = getAnchorPoint(tgtNode, edge.targetAnchorMode, edge.targetAnchorX, edge.targetAnchorY, srcCenter);
+
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
+    const dist = Math.max(1, Math.hypot(dx, dy));
+
+    const canonicalSign = edge.sourceNodeId <= edge.targetNodeId ? 1 : -1;
+    const nx = (-dy / dist) * canonicalSign;
+    const ny = (dx / dist) * canonicalSign;
+    const offsetRank = index - (count - 1) / 2;
+    const parallelOffset = offsetRank * 36;
+
+    if (edge.curveType === 'straight') {
+        if (count === 1) {
+            const { samples } = buildArcSamples([p1, p2]);
+            const lbl = samplePolylineAtT(samples, labelT);
+            const mid = samplePolylineAtT(samples, 0.5);
+            return {
+                d: `M ${p1.x} ${p1.y} L ${p2.x} ${p2.y}`,
+                labelX: lbl.x,
+                labelY: lbl.y,
+                startPoint: p1,
+                endPoint: p2,
+                waypoints: [],
+                segmentMidpoints: [{ x: mid.x, y: mid.y, insertIndex: 0 }],
+                samples
+            };
+        }
+        const q = { x: (p1.x + p2.x) / 2 + nx * parallelOffset, y: (p1.y + p2.y) / 2 + ny * parallelOffset };
+        const rawSamples = [];
+        for (let s = 0; s <= 20; s++) rawSamples.push(evalQuad(p1, q, p2, s / 20));
+        const { samples } = buildArcSamples(rawSamples);
+        const lbl = samplePolylineAtT(samples, labelT);
+        const mid = samplePolylineAtT(samples, 0.5);
+        return {
+            d: `M ${p1.x} ${p1.y} Q ${q.x} ${q.y} ${p2.x} ${p2.y}`,
+            labelX: lbl.x,
+            labelY: lbl.y,
+            startPoint: p1,
+            endPoint: p2,
+            waypoints: [],
+            segmentMidpoints: [{ x: mid.x, y: mid.y, insertIndex: 0 }],
+            samples
+        };
+    }
+
+    if (edge.curveType === 'orthogonal') {
+        const shift = offsetRank * 22;
+        const horizontalPrimary = Math.abs(dx) >= Math.abs(dy);
+        let pts;
+        if (horizontalPrimary) {
+            const midX = (p1.x + p2.x) / 2 + shift;
+            pts = [p1, { x: midX, y: p1.y }, { x: midX, y: p2.y }, p2];
+        } else {
+            const midY = (p1.y + p2.y) / 2 + shift;
+            pts = [p1, { x: p1.x, y: midY }, { x: p2.x, y: midY }, p2];
+        }
+        const { samples } = buildArcSamples(pts);
+        const lbl = samplePolylineAtT(samples, labelT);
+        const mid = samplePolylineAtT(samples, 0.5);
+        const d = `M ${pts[0].x} ${pts[0].y} L ${pts[1].x} ${pts[1].y} L ${pts[2].x} ${pts[2].y} L ${pts[3].x} ${pts[3].y}`;
+        return {
+            d,
+            labelX: lbl.x,
+            labelY: lbl.y,
+            startPoint: p1,
+            endPoint: p2,
+            waypoints: [],
+            segmentMidpoints: [{ x: mid.x, y: mid.y, insertIndex: 0 }],
+            samples
+        };
+    }
+
+    // Default Bezier without custom waypoints
+    const handleLen = Math.min(140, Math.max(36, dist * 0.35));
+    const n1 = getOutwardNormal(srcNode, p1);
+    const n2 = getOutwardNormal(tgtNode, p2);
+
+    const c1 = {
+        x: p1.x + n1.x * handleLen + nx * parallelOffset,
+        y: p1.y + n1.y * handleLen + ny * parallelOffset
+    };
+    const c2 = {
+        x: p2.x + n2.x * handleLen + nx * parallelOffset,
+        y: p2.y + n2.y * handleLen + ny * parallelOffset
+    };
+
+    const rawSamples = [];
+    for (let s = 0; s <= 24; s++) rawSamples.push(evalCubic(p1, c1, c2, p2, s / 24));
+    const { samples } = buildArcSamples(rawSamples);
+    const lbl = samplePolylineAtT(samples, labelT);
+    const mid = samplePolylineAtT(samples, 0.5);
+    const d = `M ${p1.x} ${p1.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${p2.x} ${p2.y}`;
+    return {
+        d,
+        labelX: lbl.x,
+        labelY: lbl.y,
+        startPoint: p1,
+        endPoint: p2,
+        waypoints: [],
+        segmentMidpoints: [{ x: mid.x, y: mid.y, insertIndex: 0 }],
+        samples
+    };
+}
+
+export function getStrokeDashArray(style, strokeWidth = 2) {
+    if (style === 'dashed') return `${strokeWidth * 4} ${strokeWidth * 2.5}`;
+    if (style === 'dotted') return `${strokeWidth} ${strokeWidth * 2.2}`;
+    return null;
+}
+
+export function wrapTextLines(text, maxWidth, fontSize = 14, maxLines = 12) {
+    if (!text) return [''];
+    const safeMax = Math.max(30, maxWidth);
+    measureCtx.font = `500 ${fontSize}px "Inter", "Noto Sans TC", "Microsoft JhengHei", sans-serif`;
+
+    const paragraphs = String(text).split(/\r?\n/);
+    const lines = [];
+
+    for (const para of paragraphs) {
+        if (!para) {
+            lines.push('');
+            continue;
+        }
+        let current = '';
+        const tokens = para.match(/[\u4e00-\u9fff\u3040-\u30ff\uff00-\uffef]|\S+|\s+/g) || [para];
+        for (const tok of tokens) {
+            const candidate = current + tok;
+            if (measureCtx.measureText(candidate).width <= safeMax) {
+                current = candidate;
+            } else {
+                if (current.trim().length > 0) {
+                    lines.push(current.trimEnd());
+                    current = tok.trimStart();
+                } else {
+                    let chunk = '';
+                    for (const ch of tok) {
+                        if (measureCtx.measureText(chunk + ch).width > safeMax && chunk.length > 0) {
+                            lines.push(chunk);
+                            chunk = ch;
+                        } else {
+                            chunk += ch;
+                        }
+                    }
+                    current = chunk;
+                }
+            }
+            if (lines.length >= maxLines) break;
+        }
+        if (current && lines.length < maxLines) {
+            lines.push(current.trimEnd());
+        }
+        if (lines.length >= maxLines) break;
+    }
+
+    return lines.length > 0 ? lines : [''];
+}
+
+export function measureTextWidth(text, fontSize = 12) {
+    measureCtx.font = `500 ${fontSize}px "Inter", "Noto Sans TC", "Microsoft JhengHei", sans-serif`;
+    return measureCtx.measureText(text || '').width;
+}
+
+export function getDescendantIds(nodes, parentId) {
+    const result = new Set();
+    const queue = [parentId];
+    while (queue.length > 0) {
+        const curr = queue.shift();
+        for (const n of nodes) {
+            if (n.parentNodeId === curr && !result.has(n.id)) {
+                result.add(n.id);
+                queue.push(n.id);
+            }
+        }
+    }
+    return result;
+}
+
+export function getDirectChildren(nodes, parentId) {
+    const pid = parentId || null;
+    return nodes.filter(n => (n.parentNodeId || null) === pid);
+}
+
+export function isCircularNesting(nodes, movingNodeId, candidateParentId) {
+    if (!candidateParentId) return false;
+    if (movingNodeId === candidateParentId) return true;
+    const descendants = getDescendantIds(nodes, movingNodeId);
+    return descendants.has(candidateParentId);
+}
+
+export function getAncestorIds(nodes, nodeId) {
+    const byId = new Map(nodes.map(n => [n.id, n]));
+    const ancestors = [];
+    const visited = new Set([nodeId]);
+    let curr = byId.get(nodeId);
+    while (curr && curr.parentNodeId && !visited.has(curr.parentNodeId)) {
+        visited.add(curr.parentNodeId);
+        ancestors.push(curr.parentNodeId);
+        curr = byId.get(curr.parentNodeId);
+    }
+    return ancestors;
+}
+
+export function getNodeDepth(nodes, nodeId) {
+    return getAncestorIds(nodes, nodeId).length;
+}
+
+export function computeNodesBoundingBox(nodes, edges = []) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const n of nodes) {
+        const b = getEffectiveBox(n);
+        if (b.x < minX) minX = b.x;
+        if (b.y < minY) minY = b.y;
+        if (b.x + b.w > maxX) maxX = b.x + b.w;
+        if (b.y + b.h > maxY) maxY = b.y + b.h;
+    }
+    for (const e of edges) {
+        const wps = parseWaypoints(e);
+        for (const wp of wps) {
+            if (wp.x < minX) minX = wp.x;
+            if (wp.y < minY) minY = wp.y;
+            if (wp.x > maxX) maxX = wp.x;
+            if (wp.y > maxY) maxY = wp.y;
+        }
+    }
+    if (!Number.isFinite(minX)) {
+        return { x: 0, y: 0, w: 400, h: 300 };
+    }
+    const pad = 28;
+    return {
+        x: minX - pad,
+        y: minY - pad,
+        w: Math.max(80, (maxX - minX) + pad * 2),
+        h: Math.max(60, (maxY - minY) + pad * 2)
+    };
+}

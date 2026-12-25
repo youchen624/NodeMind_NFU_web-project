@@ -1,0 +1,61 @@
+@{
+    ViewData["Title"] = "註冊 - 圖網 NodeMind";
+}
+
+<div class="nm-auth-page" data-auth-mode="register">
+    <div class="nm-auth-topbar">
+        <div class="nm-logo">
+            <svg class="nm-logo-icon" viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
+                <line x1="7" y1="8" x2="21" y2="7" stroke="currentColor" stroke-width="2" opacity="0.65" />
+                <line x1="7" y1="8" x2="14" y2="21" stroke="currentColor" stroke-width="2" opacity="0.65" />
+                <line x1="21" y1="7" x2="14" y2="21" stroke="currentColor" stroke-width="2" opacity="0.65" />
+                <circle cx="7" cy="8" r="3.6" fill="var(--accent)" />
+                <circle cx="21" cy="7" r="3.2" fill="var(--accent-secondary)" />
+                <circle cx="14" cy="21" r="3.8" fill="var(--accent)" />
+            </svg>
+            <span class="nm-logo-text" data-i18n="app.brand">圖網 NodeMind</span>
+        </div>
+        <div class="nm-auth-toggles">
+            <button type="button" class="nm-icon-btn" id="btn-auth-theme" data-i18n-title="nav.toggleTheme">
+                <svg viewBox="0 0 20 20" width="16" height="16"><path d="M10 3a7 7 0 107 7 5.5 5.5 0 01-7-7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="nm-btn nm-btn-lang" id="btn-auth-lang">繁中</button>
+        </div>
+    </div>
+
+    <div class="nm-auth-card">
+        <h1 data-i18n="auth.registerTitle">建立 NodeMind 帳號</h1>
+        <p class="nm-auth-subtitle" data-i18n="auth.registerSubtitle">採用 Argon2id 雜湊與單裝置防護機制</p>
+
+        <div id="auth-error-box" class="nm-alert nm-alert-danger" hidden></div>
+
+        <form id="register-form" class="nm-form" novalidate>
+            <div class="nm-field">
+                <label for="reg-username" data-i18n="auth.username">使用者名稱</label>
+                <input id="reg-username" name="username" type="text" class="nm-input" minlength="3" maxlength="50" required autocomplete="username" />
+            </div>
+            <div class="nm-field">
+                <label for="reg-email" data-i18n="auth.email">電子郵件</label>
+                <input id="reg-email" name="email" type="email" class="nm-input" maxlength="150" required autocomplete="email" />
+            </div>
+            <div class="nm-field">
+                <label for="reg-password" data-i18n="auth.passwordMin">密碼（至少 8 碼）</label>
+                <input id="reg-password" name="password" type="password" class="nm-input" minlength="8" maxlength="128" required autocomplete="new-password" />
+            </div>
+            <div class="nm-field">
+                <label for="reg-confirm" data-i18n="auth.confirmPassword">確認密碼</label>
+                <input id="reg-confirm" name="confirmPassword" type="password" class="nm-input" minlength="8" maxlength="128" required autocomplete="new-password" />
+            </div>
+            <button type="submit" class="nm-btn nm-btn-primary nm-btn-block" id="btn-register-submit" data-i18n="auth.registerBtn">註冊並進入工作區</button>
+        </form>
+
+        <div class="nm-auth-footer">
+            <span data-i18n="auth.hasAccount">已經有帳號？</span>
+            <a href="/login" data-i18n="auth.goLogin">返回登入</a>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script type="module" src="~/js/auth.js" asp-append-version="true"></script>
+}

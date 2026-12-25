@@ -1,0 +1,316 @@
+import { applyI18n, getLang, setLang, onLangChange, t } from './i18n.js';
+import { apiRequest, showToast, stopHeartbeat } from './api.js';
+import { ModalManager } from './modals.js';
+
+const modals = new ModalManager();
+let profile = null;
+
+function formatDateTime(iso) {
+    if (!iso) return '-';
+    try {
+        return new Date(iso).toLocaleString(getLang() === 'en-US' ? 'en-US' : 'zh-TW', {
+            year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'
+        });
+    } catch {
+        return iso;
+    }
+}
+
+function renderAvatarEl(targetEl, p) {
+    if (!targetEl) return;
+    const shown = p.displayName || p.username;
+    targetEl.replaceChildren();
+    if (p.avatarFileName) {
+        const img = document.createElement('img');
+        img.src = `/api/auth/avatar/${encodeURIComponent(p.avatarFileName)}?t=${Date.now()}`;
+        img.alt = shown;
+        img.className = 'nm-avatar-img';
+        targetEl.appendChild(img);
+    } else {
+        targetEl.textContent = (shown || '?')[0].toUpperCase();
+    }
+}
+
+function renderProfile() {
+    if (!profile) return;
+
+    const shown = profile.displayName || profile.username;
+    renderAvatarEl(document.getElementById('account-avatar'), profile);
+    renderAvatarEl(document.getElementById('profile-avatar-preview'), profile);
+
+    const un = document.getElementById('account-username');
+    const em = document.getElementById('account-email');
+    if (un) un.textContent = shown;
+    if (em) em.textContent = profile.email;
+
+    const btnRemoveAvatar = document.getElementById('btn-remove-avatar');
+    if (btnRemoveAvatar) btnRemoveAvatar.hidden = !profile.avatarFileName;
+
+    document.getElementById('prof-displayName').value = profile.displayName || '';
+    document.getElementById('prof-username').value = profile.username || '';
+    document.getElementById('prof-email').value = profile.email || '';
+    document.getElementById('prof-bio').value = profile.bio || '';
+    document.getElementById('prof-email-password').value = '';
+    document.getElementById('prof-email-password-wrap').hidden = true;
+
+    document.getElementById('prof-theme').value = profile.preferredTheme === 'light' ? 'light' : 'dark';
+    document.getElementById('prof-lang').value = profile.preferredLanguage === 'en-US' ? 'en-US' : 'zh-TW';
+
+    // Security Info & Single-Device Status (never exposes any Hash or Token!)
+    const secList = document.getElementById('profile-security-list');
+    secList.replaceChildren();
+    const rows = [
+        [t('profile.createdAt'), formatDateTime(profile.createdAt)],
+        [t('profile.sessionStatus'), t('profile.sessionActive')],
+        [t('profile.lastHeartbeat'), formatDateTime(profile.sessionLastSeenAt)],
+        [t('profile.idleTimeout'), t('profile.idleTimeoutVal', { mins: profile.sessionIdleTimeoutMinutes })],
+        [t('profile.deviceBound'), profile.hasRegisteredDevice ? t('profile.deviceBoundYes') : t('profile.deviceBoundNo')]
+    ];
+    for (const [k, v] of rows) {
+        const row = document.createElement('div');
+        row.className = 'nm-kv-row';
+        const kl = document.createElement('span');
+        kl.className = 'nm-kv-key';
+        kl.textContent = k;
+        const vl = document.createElement('strong');
+        vl.className = 'nm-kv-val';
+        vl.textContent = v;
+        row.append(kl, vl);
+        secList.appendChild(row);
+    }
+
+    // Diagram Statistics Summary
+    const statsRow = document.getElementById('profile-stats-row');
+    statsRow.replaceChildren();
+    [
+        [profile.ownedCount, t('profile.statOwned')],
+        [profile.sharedCount, t('profile.statShared')],
+        [profile.publicCount, t('profile.statPublic')]
+    ].forEach(([num, label]) => {
+        const box = document.createElement('div');
+        box.className = 'nm-stat-box';
+        const n = document.createElement('div');
+        n.className = 'nm-stat-num';
+        n.textContent = String(num);
+        const l = document.createElement('div');
+        l.className = 'nm-stat-label';
+        l.textContent = label;
+        box.append(n, l);
+        statsRow.appendChild(box);
+    });
+}
+
+async function logoutAndRedirect() {
+    stopHeartbeat();
+    try { await apiRequest('/api/auth/logout', { method: 'POST', skipAuthRedirect: true }); } catch {}
+    window.location.href = '/login';
+}
+
+function bindEvents() {
+    onLangChange(() => renderProfile());
+
+    document.addEventListener('click', (e) => {
+        if (!e.target.closest('.nm-dropdown')) {
+            document.querySelectorAll('.nm-dropdown-menu').forEach(m => { m.hidden = true; });
+        }
+    });
+
+    // Top-nav account menu & #btn-logout are handled by decoupled session-heartbeat.js
+    document.getElementById('btn-release-device')?.addEventListener('click', logoutAndRedirect);
+
+    const setThemeLive = async (next) => {
+        document.documentElement.setAttribute('data-theme', next);
+        localStorage.setItem('nodemind_theme', next);
+        if (profile) profile.preferredTheme = next;
+        const sel = document.getElementById('prof-theme');
+        if (sel) sel.value = next;
+        try {
+            await apiRequest('/api/auth/preferences', { method: 'PATCH', body: { preferredTheme: next } });
+            showToast(t('profile.prefSaved'), 'success');
+        } catch (err) {
+            showToast(err.message, 'error');
+        }
+    };
+
+    const setLangLive = async (next) => {
+        setLang(next);
+        if (profile) profile.preferredLanguage = next;
+        const sel = document.getElementById('prof-lang');
+        if (sel) sel.value = next;
+        try {
+            await apiRequest('/api/auth/preferences', { method: 'PATCH', body: { preferredLanguage: next } });
+            showToast(t('profile.prefSaved'), 'success');
+        } catch (err) {
+            showToast(err.message, 'error');
+        }
+    };
+
+    document.getElementById('btn-toggle-theme')?.addEventListener('click', () => {
+        const curr = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+        setThemeLive(curr === 'dark' ? 'light' : 'dark');
+    });
+    document.getElementById('btn-toggle-lang')?.addEventListener('click', () => {
+        setLangLive(getLang() === 'zh-TW' ? 'en-US' : 'zh-TW');
+    });
+    document.getElementById('prof-theme')?.addEventListener('change', (e) => setThemeLive(e.target.value));
+    document.getElementById('prof-lang')?.addEventListener('change', (e) => setLangLive(e.target.value));
+
+    // Reveal current password field when Email changes
+    document.getElementById('prof-email')?.addEventListener('input', (e) => {
+        if (!profile) return;
+        const changed = e.target.value.trim().toLowerCase() !== (profile.email || '').toLowerCase();
+        document.getElementById('prof-email-password-wrap').hidden = !changed;
+    });
+
+    // Avatar Upload & Remove
+    document.getElementById('profile-avatar-input')?.addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const fd = new FormData();
+        fd.append('file', file);
+        try {
+            const res = await apiRequest('/api/auth/avatar', { method: 'POST', body: fd, isFormData: true });
+            profile.avatarFileName = res.avatarFileName;
+            renderProfile();
+            showToast(t('profile.avatarUpdated'), 'success');
+        } catch (err) {
+            showToast(err.message, 'error');
+        } finally {
+            e.target.value = '';
+        }
+    });
+
+    document.getElementById('btn-remove-avatar')?.addEventListener('click', async () => {
+        try {
+            await apiRequest('/api/auth/avatar', { method: 'DELETE' });
+            profile.avatarFileName = null;
+            renderProfile();
+            showToast(t('profile.avatarRemoved'), 'success');
+        } catch (err) {
+            showToast(err.message, 'error');
+        }
+    });
+
+    // Basic Profile Form
+    document.getElementById('profile-basic-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const displayName = document.getElementById('prof-displayName').value.trim();
+        const username = document.getElementById('prof-username').value.trim();
+        const email = document.getElementById('prof-email').value.trim();
+        const bio = document.getElementById('prof-bio').value.trim();
+        const currentPassword = document.getElementById('prof-email-password').value;
+
+        const btn = document.getElementById('btn-save-basic');
+        btn.disabled = true;
+        try {
+            const res = await apiRequest('/api/auth/profile', {
+                method: 'PUT',
+                body: { displayName, username, email, bio, currentPassword: currentPassword || null }
+            });
+            Object.assign(profile, res.user);
+            renderProfile();
+            showToast(t('profile.basicSaved'), 'success');
+        } catch (err) {
+            showToast(err.message, 'error');
+        } finally {
+            btn.disabled = false;
+        }
+    });
+
+    // Change Password Form
+    document.getElementById('profile-password-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const currentPassword = document.getElementById('pwd-current').value;
+        const newPassword = document.getElementById('pwd-new').value;
+        const confirmPassword = document.getElementById('pwd-confirm').value;
+
+        if (newPassword !== confirmPassword) {
+            showToast(t('auth.passwordMismatch'), 'error');
+            return;
+        }
+
+        const btn = document.getElementById('btn-change-password');
+        btn.disabled = true;
+        try {
+            await apiRequest('/api/auth/change-password', {
+                method: 'POST',
+                body: { currentPassword, newPassword }
+            });
+            document.getElementById('pwd-current').value = '';
+            document.getElementById('pwd-new').value = '';
+            document.getElementById('pwd-confirm').value = '';
+            showToast(t('profile.passwordChanged'), 'success');
+        } catch (err) {
+            showToast(err.message, 'error');
+        } finally {
+            btn.disabled = false;
+        }
+    });
+
+    // Danger Zone: Delete Account Modal
+    document.getElementById('btn-delete-account')?.addEventListener('click', () => {
+        const desc = document.createElement('p');
+        desc.style.margin = '0';
+        desc.style.lineHeight = '1.6';
+        desc.textContent = t('profile.deleteAccountConfirm');
+
+        const pwdLabel = document.createElement('label');
+        pwdLabel.textContent = t('profile.currentPassword');
+        const pwdInput = document.createElement('input');
+        pwdInput.type = 'password';
+        pwdInput.className = 'nm-input';
+        pwdInput.autocomplete = 'current-password';
+
+        const field = document.createElement('div');
+        field.className = 'nm-field';
+        field.append(pwdLabel, pwdInput);
+
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'nm-btn';
+        cancelBtn.textContent = t('common.cancel');
+        cancelBtn.addEventListener('click', () => modals.close());
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'nm-btn nm-btn-danger';
+        delBtn.textContent = t('profile.deleteAccountBtn');
+        delBtn.addEventListener('click', async () => {
+            if (!pwdInput.value) return;
+            delBtn.disabled = true;
+            try {
+                stopHeartbeat();
+                await apiRequest('/api/auth/account', {
+                    method: 'DELETE',
+                    body: { currentPassword: pwdInput.value },
+                    skipAuthRedirect: true
+                });
+                modals.close();
+                window.location.href = '/login';
+            } catch (err) {
+                showToast(err.message, 'error');
+                delBtn.disabled = false;
+            }
+        });
+
+        modals.open(t('profile.dangerTitle'), [desc, field], [cancelBtn, delBtn]);
+        setTimeout(() => pwdInput.focus(), 30);
+    });
+}
+
+async function init() {
+    applyI18n(document);
+    bindEvents();
+
+    try {
+        profile = await apiRequest('/api/auth/profile');
+        document.documentElement.setAttribute('data-theme', profile.preferredTheme === 'light' ? 'light' : 'dark');
+        localStorage.setItem('nodemind_theme', profile.preferredTheme === 'light' ? 'light' : 'dark');
+        setLang(profile.preferredLanguage || 'zh-TW');
+        renderProfile();
+    } catch (err) {
+        showToast(err.message || t('err.UNKNOWN'), 'error');
+    }
+}
+
+document.addEventListener('DOMContentLoaded', init);

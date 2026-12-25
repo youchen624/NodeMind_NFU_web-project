@@ -1,0 +1,84 @@
+@{
+    ViewData["Title"] = "圖表管理 - 圖網 NodeMind";
+}
+
+<div class="nm-page-shell" data-page="diagrams">
+    <nav class="nm-nav" aria-label="Primary">
+        <div class="nm-nav-left">
+            <a href="/diagrams" class="nm-logo">
+                <svg class="nm-logo-icon" viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
+                    <line x1="7" y1="8" x2="21" y2="7" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.65" />
+                    <line x1="7" y1="8" x2="14" y2="21" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.65" />
+                    <line x1="21" y1="7" x2="14" y2="21" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.65" />
+                    <circle cx="7" cy="8" r="3.6" fill="var(--accent)" />
+                    <circle cx="21" cy="7" r="3.2" fill="var(--accent-secondary)" />
+                    <circle cx="14" cy="21" r="3.8" fill="var(--accent)" />
+                </svg>
+                <span class="nm-logo-text" data-i18n="app.brand">圖網 NodeMind</span>
+            </a>
+            <a href="/diagrams" class="nm-btn nm-btn-ghost nm-nav-link active" data-i18n="nav.diagramsManager">圖表管理</a>
+            <a href="/" class="nm-btn nm-btn-ghost nm-nav-link" data-i18n="nav.canvasEditor">畫布編輯器</a>
+        </div>
+
+        <div class="nm-nav-right">
+            <button type="button" class="nm-icon-btn" id="btn-toggle-theme" data-i18n-title="nav.toggleTheme">
+                <svg viewBox="0 0 20 20" width="16" height="16"><path d="M10 3a7 7 0 107 7 5.5 5.5 0 01-7-7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="nm-btn nm-btn-lang" id="btn-toggle-lang">繁中</button>
+            <div class="nm-dropdown" id="account-menu-wrap">
+                <button type="button" class="nm-btn nm-btn-account" id="btn-account-menu">
+                    <span class="nm-avatar" id="account-avatar">?</span>
+                    <span class="nm-account-name" id="account-username">...</span>
+                </button>
+                <div class="nm-dropdown-menu nm-dropdown-right" id="account-dropdown-menu" hidden>
+                    <div class="nm-menu-header" id="account-email"></div>
+                    <a href="/profile" class="nm-menu-item" data-i18n="nav.profile">個人資料 / 帳號設定</a>
+                    <button type="button" class="nm-menu-item nm-menu-danger" id="btn-logout" data-i18n="nav.logout">登出</button>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <main class="nm-page-content">
+        <div class="nm-page-header">
+            <div>
+                <h1 data-i18n="diagrams.title">圖表管理</h1>
+                <p class="nm-page-subtitle" data-i18n="diagrams.subtitle">集中管理您建立與受邀協作的規劃圖與心智圖</p>
+            </div>
+            <div class="nm-page-actions">
+                <button type="button" class="nm-btn" id="btn-mgr-import" data-i18n="diagrams.importJson">匯入 JSON 建新圖</button>
+                <button type="button" class="nm-btn nm-btn-primary" id="btn-mgr-create" data-i18n="diagrams.createNew">+ 新增圖表</button>
+            </div>
+        </div>
+
+        <div class="nm-mgr-toolbar">
+            <div class="nm-tabs" id="mgr-tabs">
+                <button type="button" class="nm-tab active" data-tab="all" data-i18n="diagrams.tabAll">全部</button>
+                <button type="button" class="nm-tab" data-tab="owned" data-i18n="diagrams.tabOwned">我的圖表</button>
+                <button type="button" class="nm-tab" data-tab="shared" data-i18n="diagrams.tabShared">共用給我的</button>
+                <button type="button" class="nm-tab" data-tab="public" data-i18n="diagrams.tabPublic">公開分享中</button>
+            </div>
+
+            <div class="nm-mgr-filters">
+                <input type="text" id="mgr-search" class="nm-input nm-input-sm" style="width:220px;" data-i18n-placeholder="diagrams.searchPlaceholder" placeholder="搜尋標題或說明..." />
+                <select id="mgr-sort" class="nm-select nm-input-sm" style="width:155px;">
+                    <option value="updatedDesc" data-i18n="diagrams.sortUpdated">依更新時間</option>
+                    <option value="createdDesc" data-i18n="diagrams.sortCreated">依建立時間</option>
+                    <option value="titleAsc" data-i18n="diagrams.sortTitle">依名稱排序</option>
+                </select>
+                <div class="nm-mode-switch">
+                    <button type="button" class="nm-mode-btn active" id="btn-view-grid" data-i18n="diagrams.viewGrid">卡片</button>
+                    <button type="button" class="nm-mode-btn" id="btn-view-table" data-i18n="diagrams.viewTable">列表</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="mgr-list-container" class="nm-mgr-grid"></div>
+    </main>
+
+    <div id="modal-root" class="nm-modal-backdrop" hidden></div>
+</div>
+
+@section Scripts {
+    <script type="module" src="~/js/diagrams.js" asp-append-version="true"></script>
+}

@@ -1,0 +1,837 @@
+import { t } from './i18n.js';
+import { apiRequest, showToast } from './api.js';
+import { isCircularNesting } from './geometry.js';
+
+function el(tag, attrs = {}, children = []) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+        if (k === 'className') node.className = v;
+        else if (k === 'textContent') node.textContent = v;
+        else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v);
+        else if (v !== null && v !== undefined && v !== false) node.setAttribute(k, v === true ? '' : String(v));
+    }
+    for (const ch of children) {
+        if (typeof ch === 'string') node.appendChild(document.createTextNode(ch));
+        else if (ch) node.appendChild(ch);
+    }
+    return node;
+}
+
+export class ModalManager {
+    constructor() {
+        this.root = document.getElementById('modal-root');
+        this.onEsc = (e) => {
+            if (e.key === 'Escape' && this.root && !this.root.hidden) {
+                this.close();
+            }
+        };
+        window.addEventListener('keydown', this.onEsc);
+        this.root?.addEventListener('click', (e) => {
+            if (e.target === this.root) this.close();
+        });
+    }
+
+    open(titleText, bodyNodes, footerNodes, { large = false } = {}) {
+        if (!this.root) return;
+        this.root.replaceChildren();
+
+        const closeBtn = el('button', {
+            type: 'button',
+            className: 'nm-icon-btn',
+            title: t('common.close'),
+            onClick: () => this.close()
+        }, ['✕']);
+
+        const header = el('div', { className: 'nm-modal-header' }, [
+            el('h3', { textContent: titleText }),
+            closeBtn
+        ]);
+
+        const body = el('div', { className: 'nm-modal-body' }, bodyNodes);
+        const footer = el('div', { className: 'nm-modal-footer' }, footerNodes);
+
+        const dialog = el('div', { className: large ? 'nm-modal nm-modal-lg' : 'nm-modal' }, [header, body, footer]);
+        this.root.appendChild(dialog);
+        this.root.hidden = false;
+    }
+
+    close() {
+        if (!this.root) return;
+        this.root.hidden = true;
+        this.root.replaceChildren();
+    }
+
+    openConfirm({ title, message, confirmText = t('common.confirm'), danger = false, onConfirm }) {
+        const msg = el('p', { textContent: message, style: 'margin:0; line-height:1.6;' });
+        const cancelBtn = el('button', { type: 'button', className: 'nm-btn', textContent: t('common.cancel'), onClick: () => this.close() });
+        const okBtn = el('button', {
+            type: 'button',
+            className: danger ? 'nm-btn nm-btn-danger' : 'nm-btn nm-btn-primary',
+            textContent: confirmText,
+            onClick: () => { this.close(); onConfirm?.(); }
+        });
+        this.open(title, [msg], [cancelBtn, okBtn]);
+    }
+
+    openUnsavedGuard({ onSaveAndLeave, onDiscardAndLeave }) {
+        const msg = el('p', { textContent: t('unsaved.message'), style: 'margin:0; line-height:1.6;' });
+        const cancelBtn = el('button', { type: 'button', className: 'nm-btn', textContent: t('common.cancel'), onClick: () => this.close() });
+        const discardBtn = el('button', {
+            type: 'button',
+            className: 'nm-btn nm-btn-danger',
+            textContent: t('unsaved.discardAndLeave'),
+            onClick: () => { this.close(); onDiscardAndLeave?.(); }
+        });
+        const saveBtn = el('button', {
+            type: 'button',
+            className: 'nm-btn nm-btn-primary',
+            textContent: t('unsaved.saveAndLeave'),
+            onClick: async () => { this.close(); await onSaveAndLeave?.(); }
+        });
+        this.open(t('unsaved.title'), [msg], [cancelBtn, discardBtn, saveBtn]);
+    }
+
+    openRevisionConflict(serverRevision, { onReload }) {
+        const msg = el('p', { textContent: t('conflict.message', { rev: serverRevision }), style: 'margin:0; line-height:1.6;' });
+        const cancelBtn = el('button', { type: 'button', className: 'nm-btn', textContent: t('common.cancel'), onClick: () => this.close() });
+        const reloadBtn = el('button', {
+            type: 'button',
+            className: 'nm-btn nm-btn-primary',
+            textContent: t('conflict.reload'),
+            onClick: () => { this.close(); onReload?.(); }
+        });
+        this.open(t('conflict.title'), [msg], [cancelBtn, reloadBtn]);
+    }
+
+    openNewDiagram({ onCreate }) {
+        const titleInput = el('input', { type: 'text', className: 'nm-input', value: t('diagram.defaultNewTitle'), maxlength: '120', required: true });
+        const descInput = el('textarea', { className: 'nm-textarea', maxlength: '500', style: 'min-height:70px' });
+        const gridStyleSelect = el('select', { className: 'nm-select' }, [
+            el('option', { value: 'dots', textContent: t('diagram.gridDots') }),
+            el('option', { value: 'lines', textContent: t('diagram.gridLines') })
+        ]);
+        const gridSizeInput = el('input', { type: 'number', className: 'nm-input', min: '8', max: '100', value: '20' });
+
+        const fields = [
+            el('div', { className: 'nm-field' }, [el('label', { textContent: t('diagram.titleLabel') }), titleInput]),
+            el('div', { className: 'nm-field' }, [el('label', { textContent: t('diagram.descLabel') }), descInput]),
+            el('div', { className: 'nm-field-row' }, [
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('diagram.gridStyle') }), gridStyleSelect]),
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('diagram.gridSize') }), gridSizeInput])
+            ])
+        ];
+
+        const submit = async () => {
+            const title = titleInput.value.trim();
+            if (!title) return;
+            this.close();
+            await onCreate?.(title, descInput.value.trim(), gridStyleSelect.value, Math.max(8, Math.min(100, Number(gridSizeInput.value) || 20)));
+        };
+
+        const cancelBtn = el('button', { type: 'button', className: 'nm-btn', textContent: t('common.cancel'), onClick: () => this.close() });
+        const okBtn = el('button', { type: 'button', className: 'nm-btn nm-btn-primary', textContent: t('common.confirm'), onClick: submit });
+        this.open(t('diagram.newTitle'), fields, [cancelBtn, okBtn]);
+        setTimeout(() => { titleInput.focus(); titleInput.select(); }, 30);
+    }
+
+    openNodeViewer(node, { imageUrl }) {
+        const nodes = [
+            el('div', { style: 'font-size:17px; font-weight:700;' }, [node.title || t('node.defaultTitle')])
+        ];
+        if (imageUrl) {
+            nodes.push(el('img', { src: imageUrl, alt: node.title || '', className: 'nm-readonly-image' }));
+        }
+        nodes.push(el('div', {
+            className: 'nm-readonly-content',
+            textContent: (node.content && node.content.trim()) ? node.content : t('node.noContent')
+        }));
+
+        const closeBtn = el('button', { type: 'button', className: 'nm-btn nm-btn-primary', textContent: t('common.close'), onClick: () => this.close() });
+        this.open(t('node.viewerTitle'), nodes, [closeBtn]);
+    }
+
+    openEdgeViewer(edge) {
+        const rows = [
+            el('div', { className: 'nm-readonly-content', textContent: edge.label && edge.label.trim() ? edge.label : t('edge.noLabel') }),
+            el('div', {
+                style: 'font-size:12px; color:var(--text-secondary);',
+                textContent: `${t('edge.curveType')}: ${edge.curveType} · ${t('edge.arrowType')}: ${edge.arrowType} · ${t('edge.lineStyle')}: ${edge.lineStyle}`
+            })
+        ];
+        const closeBtn = el('button', { type: 'button', className: 'nm-btn nm-btn-primary', textContent: t('common.close'), onClick: () => this.close() });
+        this.open(t('ctx.viewEdgeInfo'), rows, [closeBtn]);
+    }
+
+    openMoveToContainer(node, allNodes, { onSelect }) {
+        const options = [
+            el('option', { value: '', selected: !node.parentNodeId, textContent: t('breadcrumb.root') })
+        ];
+        const containers = allNodes.filter(n =>
+            n.nodeType === 'container' &&
+            n.id !== node.id &&
+            !isCircularNesting(allNodes, node.id, n.id)
+        );
+        for (const c of containers) {
+            options.push(el('option', {
+                value: c.id,
+                selected: node.parentNodeId === c.id,
+                textContent: `▣ ${c.title || t('node.defaultContainerTitle')}`
+            }));
+        }
+
+        const select = el('select', { className: 'nm-select' }, options);
+        const body = [
+            el('div', { className: 'nm-field' }, [
+                el('label', { textContent: t('node.selectTargetScope') }),
+                select
+            ])
+        ];
+
+        const cancelBtn = el('button', { type: 'button', className: 'nm-btn', textContent: t('common.cancel'), onClick: () => this.close() });
+        const okBtn = el('button', {
+            type: 'button',
+            className: 'nm-btn nm-btn-primary',
+            textContent: t('common.confirm'),
+            onClick: () => {
+                const targetId = select.value || null;
+                this.close();
+                onSelect?.(targetId);
+            }
+        });
+
+        this.open(t('ctx.moveToContainer'), body, [cancelBtn, okBtn]);
+    }
+
+    openNodeEditor(node, { diagramId, focusImage = false, focusContent = false, onSave }) {
+        const titleInput = el('input', { type: 'text', className: 'nm-input', value: node.title || '', maxlength: '500' });
+        const contentInput = el('textarea', { className: 'nm-textarea' });
+        contentInput.value = node.content || '';
+
+        const posXInput = el('input', { type: 'number', className: 'nm-input', value: Math.round(node.posX) });
+        const posYInput = el('input', { type: 'number', className: 'nm-input', value: Math.round(node.posY) });
+        const widthInput = el('input', { type: 'number', className: 'nm-input', min: '40', max: '5000', value: Math.round(node.width) });
+        const heightInput = el('input', { type: 'number', className: 'nm-input', min: '30', max: '5000', value: Math.round(node.height) });
+
+        const currentShape = node.shape === 'container' ? 'rounded' : node.shape;
+        const shapeSelect = el('select', { className: 'nm-select' }, [
+            ['rect', 'node.shapeRect'],
+            ['rounded', 'node.shapeRounded'],
+            ['ellipse', 'node.shapeEllipse'],
+            ['diamond', 'node.shapeDiamond'],
+            ['pill', 'node.shapePill']
+        ].map(([val, key]) => el('option', { value: val, selected: currentShape === val, textContent: t(key) })));
+
+        const isNoFill = !node.fillColor || node.fillColor === 'transparent' || node.fillColor === 'none';
+        const fillPicker = el('input', { type: 'color', className: 'nm-color-input', value: isNoFill ? '#1e293b' : toHexColor(node.fillColor, '#1e293b') });
+        const fillText = el('input', { type: 'text', className: 'nm-input nm-input-sm', value: isNoFill ? 'transparent' : node.fillColor });
+        const noFillCheck = el('input', { type: 'checkbox', checked: isNoFill });
+
+        fillPicker.addEventListener('input', () => {
+            noFillCheck.checked = false;
+            fillText.value = fillPicker.value;
+        });
+        noFillCheck.addEventListener('change', () => {
+            fillText.value = noFillCheck.checked ? 'transparent' : fillPicker.value;
+        });
+
+        const textColorPicker = el('input', { type: 'color', className: 'nm-color-input', value: toHexColor(node.textColor, '#f1f5f9') });
+        const fontSizeInput = el('input', { type: 'number', className: 'nm-input', min: '8', max: '72', value: node.fontSize || 14 });
+
+        const borderColorPicker = el('input', { type: 'color', className: 'nm-color-input', value: toHexColor(node.borderColor, '#38bdf8') });
+        const borderWidthInput = el('input', { type: 'number', className: 'nm-input', min: '0', max: '20', step: '0.5', value: node.borderWidth ?? 2 });
+        const borderRadiusInput = el('input', { type: 'number', className: 'nm-input', min: '0', max: '200', value: node.borderRadius ?? 8 });
+        const borderStyleSelect = el('select', { className: 'nm-select' }, [
+            ['solid', 'node.styleSolid'],
+            ['dashed', 'node.styleDashed'],
+            ['dotted', 'node.styleDotted'],
+            ['none', 'node.styleNone']
+        ].map(([val, key]) => el('option', { value: val, selected: node.borderStyle === val, textContent: t(key) })));
+
+        const showBadgeCheck = el('input', { type: 'checkbox', checked: node.showChildBadge !== false });
+
+        // Image Section
+        let uploadedFileName = node.imageFileName || null;
+        const imgSourceSelect = el('select', { className: 'nm-select' }, [
+            ['none', 'node.imageNone'],
+            ['upload', 'node.imageUpload'],
+            ['url', 'node.imageUrl']
+        ].map(([val, key]) => el('option', { value: val, selected: (node.imageSourceType || 'none') === val, textContent: t(key) })));
+
+        const imgFitSelect = el('select', { className: 'nm-select' }, [
+            ['contain', 'node.imageContain'],
+            ['cover', 'node.imageCover']
+        ].map(([val, key]) => el('option', { value: val, selected: (node.imageFit || 'contain') === val, textContent: t(key) })));
+
+        const uploadInput = el('input', { type: 'file', className: 'nm-input', accept: '.png,.jpg,.jpeg,.webp,.gif' });
+        const uploadStatus = el('div', {
+            style: 'font-size:12px; color:var(--text-secondary);',
+            textContent: uploadedFileName ? t('node.imageUploaded', { name: uploadedFileName }) : ''
+        });
+        const uploadWrap = el('div', { className: 'nm-field' }, [
+            el('label', { textContent: t('node.imageFile') }),
+            uploadInput,
+            uploadStatus
+        ]);
+
+        const urlInput = el('input', { type: 'url', className: 'nm-input', value: node.imageExternalUrl || '', placeholder: 'https://...' });
+        const urlWrap = el('div', { className: 'nm-field' }, [
+            el('label', { textContent: t('node.imageExternalUrl') }),
+            urlInput
+        ]);
+
+        const syncImageVisibility = () => {
+            const v = imgSourceSelect.value;
+            uploadWrap.hidden = v !== 'upload';
+            urlWrap.hidden = v !== 'url';
+        };
+        imgSourceSelect.addEventListener('change', syncImageVisibility);
+        if (focusImage && imgSourceSelect.value === 'none') {
+            imgSourceSelect.value = 'upload';
+        }
+        syncImageVisibility();
+
+        uploadInput.addEventListener('change', async () => {
+            const file = uploadInput.files?.[0];
+            if (!file) return;
+            uploadStatus.textContent = t('node.imageUploading');
+            const fd = new FormData();
+            fd.append('file', file);
+            try {
+                const res = await apiRequest(`/api/diagrams/${diagramId}/images`, {
+                    method: 'POST',
+                    body: fd,
+                    isFormData: true
+                });
+                uploadedFileName = res.fileName;
+                uploadStatus.textContent = t('node.imageUploaded', { name: uploadedFileName });
+                showToast(t('node.imageUploaded', { name: uploadedFileName }), 'success');
+            } catch (err) {
+                uploadStatus.textContent = err.message;
+                showToast(err.message, 'error');
+            }
+        });
+
+        const body = [
+            el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.titleLabel') }), titleInput]),
+            el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.contentLabel') }), contentInput]),
+            el('div', { className: 'nm-field-row nm-field-row-4' }, [
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.posX') }), posXInput]),
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.posY') }), posYInput]),
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.width') }), widthInput]),
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.height') }), heightInput])
+            ]),
+            el('div', { className: 'nm-field-row nm-field-row-3' }, [
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.shape') }), shapeSelect]),
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.textColor') }), textColorPicker]),
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.fontSize') }), fontSizeInput])
+            ]),
+            el('div', { className: 'nm-field' }, [
+                el('label', { textContent: t('node.fillColor') }),
+                el('div', { className: 'nm-color-row' }, [
+                    fillPicker,
+                    fillText,
+                    el('label', { className: 'nm-checkbox-label' }, [noFillCheck, t('node.noFill')])
+                ])
+            ]),
+            el('div', { className: 'nm-field-row nm-field-row-4' }, [
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.borderColor') }), borderColorPicker]),
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.borderWidth') }), borderWidthInput]),
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.borderStyle') }), borderStyleSelect]),
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.borderRadius') }), borderRadiusInput])
+            ])
+        ];
+
+        if (node.nodeType === 'container') {
+            body.push(el('label', { className: 'nm-checkbox-label' }, [showBadgeCheck, t('container.showBadge')]));
+        } else {
+            body.push(el('div', { className: 'nm-section-card' }, [
+                el('h4', { textContent: t('node.imageSection') }),
+                el('div', { className: 'nm-field-row' }, [
+                    el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.imageSource') }), imgSourceSelect]),
+                    el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.imageFit') }), imgFitSelect])
+                ]),
+                uploadWrap,
+                urlWrap
+            ]));
+        }
+
+        const cancelBtn = el('button', { type: 'button', className: 'nm-btn', textContent: t('common.cancel'), onClick: () => this.close() });
+        const saveBtn = el('button', {
+            type: 'button',
+            className: 'nm-btn nm-btn-primary',
+            textContent: t('common.save'),
+            onClick: () => {
+                const imgSource = node.nodeType === 'container' ? 'none' : imgSourceSelect.value;
+                const extUrl = urlInput.value.trim();
+                if (imgSource === 'url' && extUrl && !/^https?:\/\//i.test(extUrl)) {
+                    showToast(t('err.IMAGE_INVALID_URL'), 'error');
+                    return;
+                }
+                const updated = {
+                    title: titleInput.value,
+                    content: contentInput.value,
+                    posX: Number(posXInput.value) || 0,
+                    posY: Number(posYInput.value) || 0,
+                    width: Math.max(40, Number(widthInput.value) || 180),
+                    height: Math.max(30, Number(heightInput.value) || 80),
+                    shape: shapeSelect.value,
+                    fillColor: noFillCheck.checked ? 'transparent' : (fillText.value.trim() || fillPicker.value),
+                    textColor: textColorPicker.value,
+                    fontSize: Math.max(8, Math.min(72, Number(fontSizeInput.value) || 14)),
+                    borderColor: borderColorPicker.value,
+                    borderWidth: Math.max(0, Math.min(20, Number(borderWidthInput.value) || 0)),
+                    borderStyle: borderStyleSelect.value,
+                    borderRadius: Math.max(0, Math.min(200, Number(borderRadiusInput.value) || 0)),
+                    imageSourceType: imgSource,
+                    imageFileName: imgSource === 'upload' ? uploadedFileName : null,
+                    imageExternalUrl: imgSource === 'url' ? extUrl : null,
+                    imageFit: imgFitSelect.value,
+                    showChildBadge: node.nodeType === 'container' ? showBadgeCheck.checked : true
+                };
+                this.close();
+                onSave?.(updated);
+            }
+        });
+
+        this.open(t('node.modalTitle'), body, [cancelBtn, saveBtn], { large: true });
+        if (focusContent) {
+            setTimeout(() => contentInput.focus(), 30);
+        }
+    }
+
+    openEdgeEditor(edge, { onSave, onResetPath }) {
+        const labelInput = el('input', { type: 'text', className: 'nm-input', value: edge.label || '', maxlength: '200' });
+
+        const arrowSelect = el('select', { className: 'nm-select' }, [
+            ['forward', 'edge.arrowForward'],
+            ['backward', 'edge.arrowBackward'],
+            ['both', 'edge.arrowBoth'],
+            ['none', 'edge.arrowNone']
+        ].map(([v, k]) => el('option', { value: v, selected: edge.arrowType === v, textContent: t(k) })));
+
+        const curveSelect = el('select', { className: 'nm-select' }, [
+            ['bezier', 'edge.curveBezier'],
+            ['straight', 'edge.curveStraight'],
+            ['orthogonal', 'edge.curveOrthogonal']
+        ].map(([v, k]) => el('option', { value: v, selected: edge.curveType === v, textContent: t(k) })));
+
+        const lineStyleSelect = el('select', { className: 'nm-select' }, [
+            ['solid', 'node.styleSolid'],
+            ['dashed', 'node.styleDashed'],
+            ['dotted', 'node.styleDotted']
+        ].map(([v, k]) => el('option', { value: v, selected: edge.lineStyle === v, textContent: t(k) })));
+
+        const colorPicker = el('input', { type: 'color', className: 'nm-color-input', value: toHexColor(edge.color, '#94a3b8') });
+        const widthInput = el('input', { type: 'number', className: 'nm-input', min: '1', max: '16', step: '0.5', value: edge.strokeWidth ?? 2 });
+
+        const anchorOptions = [
+            ['auto', 'edge.anchorAuto'],
+            ['top', 'edge.anchorTop'],
+            ['right', 'edge.anchorRight'],
+            ['bottom', 'edge.anchorBottom'],
+            ['left', 'edge.anchorLeft'],
+            ['custom', 'edge.anchorCustom']
+        ];
+        const srcAnchorSelect = el('select', { className: 'nm-select' },
+            anchorOptions.map(([v, k]) => el('option', { value: v, selected: edge.sourceAnchorMode === v, textContent: t(k) })));
+        const tgtAnchorSelect = el('select', { className: 'nm-select' },
+            anchorOptions.map(([v, k]) => el('option', { value: v, selected: edge.targetAnchorMode === v, textContent: t(k) })));
+
+        const body = [
+            el('div', { className: 'nm-field' }, [el('label', { textContent: t('edge.label') }), labelInput]),
+            el('div', { className: 'nm-field-row nm-field-row-3' }, [
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('edge.arrowType') }), arrowSelect]),
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('edge.curveType') }), curveSelect]),
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('edge.lineStyle') }), lineStyleSelect])
+            ]),
+            el('div', { className: 'nm-field-row' }, [
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('edge.color') }), colorPicker]),
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('edge.strokeWidth') }), widthInput])
+            ]),
+            el('div', { className: 'nm-field-row' }, [
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('edge.sourceAnchor') }), srcAnchorSelect]),
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('edge.targetAnchor') }), tgtAnchorSelect])
+            ])
+        ];
+
+        const resetBtn = el('button', {
+            type: 'button',
+            className: 'nm-btn',
+            style: 'margin-right:auto;',
+            textContent: t('ctx.resetEdgePath'),
+            onClick: () => {
+                onResetPath?.();
+                this.close();
+            }
+        });
+        const cancelBtn = el('button', { type: 'button', className: 'nm-btn', textContent: t('common.cancel'), onClick: () => this.close() });
+        const saveBtn = el('button', {
+            type: 'button',
+            className: 'nm-btn nm-btn-primary',
+            textContent: t('common.save'),
+            onClick: () => {
+                this.close();
+                onSave?.({
+                    label: labelInput.value.trim(),
+                    arrowType: arrowSelect.value,
+                    curveType: curveSelect.value,
+                    lineStyle: lineStyleSelect.value,
+                    color: colorPicker.value,
+                    strokeWidth: Math.max(1, Math.min(16, Number(widthInput.value) || 2)),
+                    sourceAnchorMode: srcAnchorSelect.value,
+                    targetAnchorMode: tgtAnchorSelect.value
+                });
+            }
+        });
+
+        this.open(t('edge.modalTitle'), body, [resetBtn, cancelBtn, saveBtn]);
+    }
+
+    openDiagramSettings(diagram, { onSave }) {
+        const titleInput = el('input', { type: 'text', className: 'nm-input', value: diagram.title || '', maxlength: '120' });
+        const descInput = el('textarea', { className: 'nm-textarea', style: 'min-height:66px' });
+        descInput.value = diagram.description || '';
+
+        const autoBg = !diagram.backgroundColor;
+        const bgAutoCheck = el('input', { type: 'checkbox', checked: autoBg });
+        const bgPicker = el('input', { type: 'color', className: 'nm-color-input', value: toHexColor(diagram.backgroundColor, '#0b1120') });
+        bgPicker.addEventListener('input', () => { bgAutoCheck.checked = false; });
+
+        const gridEnabledCheck = el('input', { type: 'checkbox', checked: diagram.gridEnabled });
+        const gridSnapCheck = el('input', { type: 'checkbox', checked: diagram.gridSnapEnabled });
+        const gridSizeInput = el('input', { type: 'number', className: 'nm-input', min: '8', max: '100', value: diagram.gridSize || 20 });
+        const gridStyleSelect = el('select', { className: 'nm-select' }, [
+            el('option', { value: 'dots', selected: diagram.gridStyle !== 'lines', textContent: t('diagram.gridDots') }),
+            el('option', { value: 'lines', selected: diagram.gridStyle === 'lines', textContent: t('diagram.gridLines') })
+        ]);
+
+        const edgeCurveSelect = el('select', { className: 'nm-select' }, [
+            ['bezier', 'edge.curveBezier'],
+            ['straight', 'edge.curveStraight'],
+            ['orthogonal', 'edge.curveOrthogonal']
+        ].map(([v, k]) => el('option', { value: v, selected: (diagram.defaultEdgeCurve || 'bezier') === v, textContent: t(k) })));
+
+        const edgeLineSelect = el('select', { className: 'nm-select' }, [
+            ['solid', 'node.styleSolid'],
+            ['dashed', 'node.styleDashed'],
+            ['dotted', 'node.styleDotted']
+        ].map(([v, k]) => el('option', { value: v, selected: (diagram.defaultEdgeLineStyle || 'solid') === v, textContent: t(k) })));
+
+        const edgeArrowSelect = el('select', { className: 'nm-select' }, [
+            ['forward', 'edge.arrowForward'],
+            ['backward', 'edge.arrowBackward'],
+            ['both', 'edge.arrowBoth'],
+            ['none', 'edge.arrowNone']
+        ].map(([v, k]) => el('option', { value: v, selected: (diagram.defaultEdgeArrowType || 'forward') === v, textContent: t(k) })));
+
+        const body = [
+            el('div', { className: 'nm-field' }, [el('label', { textContent: t('diagram.titleLabel') }), titleInput]),
+            el('div', { className: 'nm-field' }, [el('label', { textContent: t('diagram.descLabel') }), descInput]),
+            el('div', { className: 'nm-field' }, [
+                el('label', { textContent: t('diagram.bgColor') }),
+                el('div', { className: 'nm-color-row' }, [
+                    bgPicker,
+                    el('label', { className: 'nm-checkbox-label' }, [bgAutoCheck, t('diagram.bgAutoTheme')])
+                ])
+            ]),
+            el('div', { className: 'nm-field-row' }, [
+                el('label', { className: 'nm-checkbox-label' }, [gridEnabledCheck, t('diagram.gridEnabled')]),
+                el('label', { className: 'nm-checkbox-label' }, [gridSnapCheck, t('diagram.gridSnapEnabled')])
+            ]),
+            el('div', { className: 'nm-field-row' }, [
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('diagram.gridSize') }), gridSizeInput]),
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('diagram.gridStyle') }), gridStyleSelect])
+            ]),
+            el('div', { className: 'nm-section-card' }, [
+                el('h4', { textContent: t('diagram.defaultEdge') }),
+                el('div', { className: 'nm-field-row nm-field-row-3' }, [
+                    el('div', { className: 'nm-field' }, [el('label', { textContent: t('edge.curveType') }), edgeCurveSelect]),
+                    el('div', { className: 'nm-field' }, [el('label', { textContent: t('edge.lineStyle') }), edgeLineSelect]),
+                    el('div', { className: 'nm-field' }, [el('label', { textContent: t('edge.arrowType') }), edgeArrowSelect])
+                ])
+            ])
+        ];
+
+        const cancelBtn = el('button', { type: 'button', className: 'nm-btn', textContent: t('common.cancel'), onClick: () => this.close() });
+        const saveBtn = el('button', {
+            type: 'button',
+            className: 'nm-btn nm-btn-primary',
+            textContent: t('common.confirm'),
+            onClick: () => {
+                const title = titleInput.value.trim();
+                if (!title) return;
+                this.close();
+                onSave?.({
+                    title,
+                    description: descInput.value.trim() || null,
+                    backgroundColor: bgAutoCheck.checked ? null : bgPicker.value,
+                    gridEnabled: gridEnabledCheck.checked,
+                    gridSnapEnabled: gridSnapCheck.checked,
+                    gridSize: Math.max(8, Math.min(100, Number(gridSizeInput.value) || 20)),
+                    gridStyle: gridStyleSelect.value,
+                    defaultEdgeCurve: edgeCurveSelect.value,
+                    defaultEdgeLineStyle: edgeLineSelect.value,
+                    defaultEdgeArrowType: edgeArrowSelect.value
+                });
+            }
+        });
+
+        this.open(t('diagram.settingsTitle'), body, [cancelBtn, saveBtn]);
+    }
+
+    async openSharePermissions(diagramId, { onUpdated }) {
+        let summary;
+        try {
+            summary = await apiRequest(`/api/diagrams/${diagramId}/permissions`);
+        } catch (err) {
+            showToast(err.message, 'error');
+            return;
+        }
+
+        const isPublicCheck = el('input', { type: 'checkbox', checked: summary.isPublic });
+        const allowDlCheck = el('input', { type: 'checkbox', checked: summary.allowPublicDownload });
+        const linkInput = el('input', { type: 'text', className: 'nm-input', readonly: true });
+        const linkRow = el('div', { className: 'nm-field' });
+
+        const refreshLinkUi = () => {
+            if (summary.isPublic && summary.shareToken) {
+                linkInput.value = `${window.location.origin}/share/${summary.shareToken}`;
+                linkRow.hidden = false;
+            } else {
+                linkInput.value = '';
+                linkRow.hidden = true;
+            }
+        };
+
+        const copyBtn = el('button', {
+            type: 'button',
+            className: 'nm-btn',
+            textContent: t('share.copyLink'),
+            onClick: async () => {
+                if (!linkInput.value) return;
+                await navigator.clipboard.writeText(linkInput.value);
+                showToast(t('share.copiedLink'), 'success');
+            }
+        });
+
+        const resetBtn = el('button', {
+            type: 'button',
+            className: 'nm-btn nm-btn-danger',
+            textContent: t('share.resetToken'),
+            onClick: async () => {
+                if (!confirm(t('share.resetTokenConfirm'))) return;
+                try {
+                    const res = await apiRequest(`/api/diagrams/${diagramId}/share`, {
+                        method: 'PUT',
+                        body: { isPublic: isPublicCheck.checked, allowPublicDownload: allowDlCheck.checked, regenerateToken: true }
+                    });
+                    summary.shareToken = res.shareToken;
+                    summary.isPublic = res.isPublic;
+                    summary.allowPublicDownload = res.allowPublicDownload;
+                    refreshLinkUi();
+                    onUpdated?.(res);
+                    showToast(t('share.tokenReset'), 'success');
+                } catch (err) {
+                    showToast(err.message, 'error');
+                }
+            }
+        });
+
+        linkRow.append(
+            el('label', { textContent: t('share.linkLabel') }),
+            el('div', { className: 'nm-color-row' }, [linkInput, copyBtn, resetBtn])
+        );
+        refreshLinkUi();
+
+        const syncShareSettings = async () => {
+            try {
+                const res = await apiRequest(`/api/diagrams/${diagramId}/share`, {
+                    method: 'PUT',
+                    body: { isPublic: isPublicCheck.checked, allowPublicDownload: allowDlCheck.checked, regenerateToken: false }
+                });
+                summary.isPublic = res.isPublic;
+                summary.shareToken = res.shareToken;
+                summary.allowPublicDownload = res.allowPublicDownload;
+                refreshLinkUi();
+                onUpdated?.(res);
+            } catch (err) {
+                showToast(err.message, 'error');
+            }
+        };
+
+        isPublicCheck.addEventListener('change', syncShareSettings);
+        allowDlCheck.addEventListener('change', syncShareSettings);
+
+        const permListEl = el('div', { className: 'nm-perm-list' });
+        const renderPermList = () => {
+            permListEl.replaceChildren();
+            if (summary.permissions.length === 0) {
+                permListEl.appendChild(el('div', {
+                    style: 'font-size:12px; color:var(--text-muted); padding:6px 2px;',
+                    textContent: t('share.noPermissions')
+                }));
+                return;
+            }
+            for (const p of summary.permissions) {
+                const roleSelect = el('select', { className: 'nm-select', style: 'width:auto; padding:4px 8px;' }, [
+                    el('option', { value: 'viewer', selected: p.role === 'viewer', textContent: t('nav.roleViewer') }),
+                    el('option', { value: 'editor', selected: p.role === 'editor', textContent: t('nav.roleEditor') })
+                ]);
+                roleSelect.addEventListener('change', async () => {
+                    try {
+                        const updated = await apiRequest(`/api/diagrams/${diagramId}/permissions`, {
+                            method: 'POST',
+                            body: { identifier: p.username, role: roleSelect.value }
+                        });
+                        p.role = updated.role;
+                        showToast(t('share.permUpdated'), 'success');
+                    } catch (err) {
+                        showToast(err.message, 'error');
+                        roleSelect.value = p.role;
+                    }
+                });
+
+                const rmBtn = el('button', {
+                    type: 'button',
+                    className: 'nm-btn nm-btn-danger',
+                    style: 'height:28px; padding:0 8px;',
+                    textContent: t('share.removePerm'),
+                    onClick: async () => {
+                        try {
+                            await apiRequest(`/api/diagrams/${diagramId}/permissions/${p.userId}`, { method: 'DELETE' });
+                            summary.permissions = summary.permissions.filter(x => x.userId !== p.userId);
+                            renderPermList();
+                            showToast(t('share.permRemoved'), 'success');
+                        } catch (err) {
+                            showToast(err.message, 'error');
+                        }
+                    }
+                });
+
+                permListEl.appendChild(el('div', { className: 'nm-perm-row' }, [
+                    el('div', { className: 'nm-perm-user' }, [
+                        el('strong', { textContent: p.username }),
+                        el('span', { textContent: p.email })
+                    ]),
+                    el('div', { className: 'nm-perm-controls' }, [roleSelect, rmBtn])
+                ]));
+            }
+        };
+        renderPermList();
+
+        const grantInput = el('input', { type: 'text', className: 'nm-input', placeholder: t('share.grantPlaceholder') });
+        const grantRoleSelect = el('select', { className: 'nm-select', style: 'width:110px;' }, [
+            el('option', { value: 'viewer', textContent: t('nav.roleViewer') }),
+            el('option', { value: 'editor', textContent: t('nav.roleEditor') })
+        ]);
+        const grantBtn = el('button', {
+            type: 'button',
+            className: 'nm-btn nm-btn-primary',
+            textContent: t('share.grantBtn'),
+            onClick: async () => {
+                const identifier = grantInput.value.trim();
+                if (!identifier) return;
+                try {
+                    const entry = await apiRequest(`/api/diagrams/${diagramId}/permissions`, {
+                        method: 'POST',
+                        body: { identifier, role: grantRoleSelect.value }
+                    });
+                    const idx = summary.permissions.findIndex(x => x.userId === entry.userId);
+                    if (idx >= 0) summary.permissions[idx] = entry;
+                    else summary.permissions.push(entry);
+                    grantInput.value = '';
+                    renderPermList();
+                    showToast(t('share.permUpdated'), 'success');
+                } catch (err) {
+                    showToast(err.message, 'error');
+                }
+            }
+        });
+
+        const body = [
+            el('div', { className: 'nm-section-card' }, [
+                el('h4', { textContent: t('share.publicSection') }),
+                el('label', { className: 'nm-checkbox-label' }, [isPublicCheck, t('share.enablePublic')]),
+                el('label', { className: 'nm-checkbox-label' }, [allowDlCheck, t('share.allowDownload')]),
+                linkRow
+            ]),
+            el('div', { className: 'nm-section-card' }, [
+                el('h4', { textContent: t('share.permissionsSection') }),
+                el('div', { className: 'nm-color-row' }, [grantInput, grantRoleSelect, grantBtn]),
+                permListEl
+            ])
+        ];
+
+        const closeBtn = el('button', { type: 'button', className: 'nm-btn nm-btn-primary', textContent: t('common.close'), onClick: () => this.close() });
+        this.open(t('share.modalTitle'), body, [closeBtn], { large: true });
+    }
+
+    openImportJson({ canOverwrite, onImportNew, onImportOverwrite }) {
+        const fileInput = el('input', { type: 'file', className: 'nm-input', accept: '.json,application/json' });
+        const dropZone = el('div', { className: 'nm-dropzone', textContent: t('import.dropHint') });
+        let droppedFile = null;
+
+        dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('is-over'); });
+        dropZone.addEventListener('dragleave', () => dropZone.classList.remove('is-over'));
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('is-over');
+            const f = e.dataTransfer?.files?.[0];
+            if (f) {
+                droppedFile = f;
+                dropZone.textContent = f.name;
+            }
+        });
+
+        const modeSelect = el('select', { className: 'nm-select' }, [
+            el('option', { value: 'new', textContent: t('import.modeNew') }),
+            ...(canOverwrite ? [el('option', { value: 'overwrite', textContent: t('import.modeOverwrite') })] : [])
+        ]);
+
+        const body = [
+            el('div', { className: 'nm-field' }, [el('label', { textContent: t('import.selectFile') }), fileInput, dropZone]),
+            el('div', { className: 'nm-field' }, [el('label', { textContent: t('import.modeLabel') }), modeSelect])
+        ];
+
+        const cancelBtn = el('button', { type: 'button', className: 'nm-btn', textContent: t('common.cancel'), onClick: () => this.close() });
+        const okBtn = el('button', {
+            type: 'button',
+            className: 'nm-btn nm-btn-primary',
+            textContent: t('import.btn'),
+            onClick: async () => {
+                const file = fileInput.files?.[0] || droppedFile;
+                if (!file) return;
+                let parsed;
+                try {
+                    const text = await file.text();
+                    parsed = JSON.parse(text);
+                } catch {
+                    showToast(t('import.invalidJson'), 'error');
+                    return;
+                }
+                if (!parsed || !Array.isArray(parsed.nodes) || !Array.isArray(parsed.edges)) {
+                    showToast(t('import.invalidJson'), 'error');
+                    return;
+                }
+                const mode = modeSelect.value;
+                this.close();
+                if (mode === 'overwrite') {
+                    await onImportOverwrite?.(parsed);
+                } else {
+                    await onImportNew?.(parsed);
+                }
+            }
+        });
+
+        this.open(t('import.modalTitle'), body, [cancelBtn, okBtn]);
+    }
+}
+
+function toHexColor(color, fallback) {
+    if (!color) return fallback;
+    if (/^#[0-9a-f]{6}$/i.test(color)) return color;
+    if (/^#[0-9a-f]{3}$/i.test(color)) {
+        return '#' + color[1] + color[1] + color[2] + color[2] + color[3] + color[3];
+    }
+    return fallback;
+}

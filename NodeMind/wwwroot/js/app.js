@@ -1,0 +1,944 @@
+import { applyI18n, getLang, setLang, onLangChange, t } from './i18n.js';
+import { apiRequest, showToast } from './api.js';
+import { DiagramStore, createUuid } from './state.js';
+import { getDescendantIds, isCircularNesting, snapValue } from './geometry.js';
+import { CanvasEngine } from './canvas.js';
+import { OutlinePanel } from './outline.js';
+import { ModalManager } from './modals.js';
+import { ContextMenuManager } from './contextmenu.js';
+import { exportDiagramJson, exportDiagramSvg } from './exporter.js';
+
+const shell = document.getElementById('app-shell');
+const isSharePage = shell?.dataset.page === 'share';
+const shareToken = shell?.dataset.shareToken || null;
+const initialDiagramIdFromPage = shell?.dataset.initialDiagramId || new URLSearchParams(window.location.search).get('diagramId') || null;
+
+const store = new DiagramStore();
+store.isPublicShare = isSharePage;
+store.shareToken = shareToken;
+
+const modals = new ModalManager();
+
+function cloneSubtreePayload(rootNodeId) {
+    const d = store.diagram;
+    if (!d) return null;
+    const root = d.nodes.find(n => n.id === rootNodeId);
+    if (!root) return null;
+    const descIds = root.nodeType === 'container' ? getDescendantIds(d.nodes, rootNodeId) : new Set();
+    const copyIds = new Set([rootNodeId, ...descIds]);
+    const nodes = d.nodes.filter(n => copyIds.has(n.id)).map(n => JSON.parse(JSON.stringify(n)));
+    const edges = d.edges.filter(e => copyIds.has(e.sourceNodeId) && copyIds.has(e.targetNodeId)).map(e => JSON.parse(JSON.stringify(e)));
+    return { rootId: rootNodeId, nodes, edges };
+}
+
+function pasteSubtreeIntoScope(payload, targetWorldX = null, targetWorldY = null, addCopySuffix = false) {
+    if (!store.isEditMode() || !store.diagram || !payload) return null;
+    const d = store.diagram;
+    const idMap = new Map();
+    for (const n of payload.nodes) idMap.set(n.id, createUuid());
+
+    let nextZ = store.getNextZIndex();
+    const newRootId = idMap.get(payload.rootId);
+
+    store.mutate(diag => {
+        const newNodes = [];
+        for (const orig of payload.nodes) {
+            const clone = JSON.parse(JSON.stringify(orig));
+            clone.id = idMap.get(orig.id);
+            if (orig.id === payload.rootId) {
+                clone.parentNodeId = store.currentScopeParentId || null;
+                clone.zIndex = nextZ++;
+                if (targetWorldX !== null && targetWorldY !== null) {
+                    clone.posX = snapValue(targetWorldX - clone.width / 2, d.gridSize, d.gridSnapEnabled, false);
+                    clone.posY = snapValue(targetWorldY - clone.height / 2, d.gridSize, d.gridSnapEnabled, false);
+                } else {
+                    clone.posX += 28;
+                    clone.posY += 28;
+                }
+                if (addCopySuffix) {
+                    clone.title = `${orig.title || ''} ${t('node.copySuffix')}`.trim();
+                }
+            } else {
+                // Children keep their local coordinates unchanged!
+                clone.parentNodeId = idMap.get(orig.parentNodeId) || null;
+            }
+            newNodes.push(clone);
+        }
+
+        const newEdges = payload.edges.map(e => ({
+            ...JSON.parse(JSON.stringify(e)),
+            id: createUuid(),
+            sourceNodeId: idMap.get(e.sourceNodeId),
+            targetNodeId: idMap.get(e.targetNodeId)
+        }));
+
+        diag.nodes.push(...newNodes);
+        diag.edges.push(...newEdges);
+    });
+
+    store.selectNode(newRootId);
+    return newRootId;
+}
+
+function duplicateNodeSubtree(rootNodeId) {
+    const payload = cloneSubtreePayload(rootNodeId);
+    if (!payload) return;
+    pasteSubtreeIntoScope(payload, null, null, true);
+}
+
+function copyNodeToClipboard(nodeId) {
+    const payload = cloneSubtreePayload(nodeId);
+    if (!payload) return;
+    store.clipboard = { mode: 'copy', ...payload };
+    showToast(t('ctx.copiedNode'), 'info');
+}
+
+function cutNodeToClipboard(nodeId) {
+    const payload = cloneSubtreePayload(nodeId);
+    if (!payload) return;
+    store.clipboard = { mode: 'cut', ...payload };
+    const toRemove = new Set(payload.nodes.map(n => n.id));
+    store.mutate(diag => {
+        diag.edges = diag.edges.filter(e => !toRemove.has(e.sourceNodeId) && !toRemove.has(e.targetNodeId));
+        diag.nodes = diag.nodes.filter(n => !toRemove.has(n.id));
+    });
+    store.clearSelection();
+    showToast(t('ctx.cutNode'), 'info');
+}
+
+function pasteClipboard(worldX = null, worldY = null) {
+    if (!store.clipboard) return;
+    pasteSubtreeIntoScope(store.clipboard, worldX, worldY, store.clipboard.mode === 'copy');
+    if (store.clipboard.mode === 'cut') {
+        store.clipboard = null;
+    }
+}
+
+function adjustNodeZOrder(nodeId, direction) {
+    store.mutate(diag => {
+        const scopeNodes = store.getScopeNodes().slice().sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
+        const idx = scopeNodes.findIndex(n => n.id === nodeId);
+        if (idx < 0) return;
+        const target = diag.nodes.find(n => n.id === nodeId);
+        if (!target) return;
+
+        if (direction === 'front') {
+            target.zIndex = store.getNextZIndex();
+        } else if (direction === 'back') {
+            target.zIndex = store.getMinZIndex();
+        } else if (direction === 'up' && idx < scopeNodes.length - 1) {
+            const above = diag.nodes.find(n => n.id === scopeNodes[idx + 1].id);
+            if (above) {
+                const tmp = target.zIndex;
+                target.zIndex = (above.zIndex || 0) + 1;
+                if (tmp === above.zIndex) above.zIndex = tmp;
+            }
+        } else if (direction === 'down' && idx > 0) {
+            const below = diag.nodes.find(n => n.id === scopeNodes[idx - 1].id);
+            if (below) {
+                const tmp = target.zIndex;
+                target.zIndex = (below.zIndex || 0) - 1;
+                if (tmp === below.zIndex) below.zIndex = tmp;
+            }
+        }
+    });
+}
+
+let contextMenu = null;
+
+const canvas = new CanvasEngine(store, {
+    onCanvasPointerDown: () => { closeAllDropdowns(); contextMenu?.close(); },
+    onZoomChanged: (zoom) => updateZoomLabels(zoom),
+    onViewCollapseToggle: () => outline.render(),
+    isContextMenuOpen: () => contextMenu?.isOpen() || false,
+    openNodeModal: (nodeId, opts = {}) => {
+        const node = store.diagram?.nodes.find(n => n.id === nodeId);
+        if (!node) return;
+        modals.openNodeEditor(node, {
+            diagramId: store.diagram.id,
+            focusImage: Boolean(opts.focusImage),
+            focusContent: Boolean(opts.focusContent),
+            onSave: (patch) => {
+                store.mutate(diag => {
+                    const target = diag.nodes.find(n => n.id === nodeId);
+                    if (target) Object.assign(target, patch);
+                });
+            }
+        });
+    },
+    openEdgeModal: (edgeId) => {
+        const edge = store.diagram?.edges.find(e => e.id === edgeId);
+        if (!edge) return;
+        modals.openEdgeEditor(edge, {
+            onSave: (patch) => {
+                store.mutate(diag => {
+                    const target = diag.edges.find(e => e.id === edgeId);
+                    if (target) Object.assign(target, patch);
+                });
+            },
+            onResetPath: () => canvas.resetEdgeWaypoints(edgeId)
+        });
+    },
+    openNodeViewer: (nodeId) => {
+        const node = store.diagram?.nodes.find(n => n.id === nodeId);
+        if (!node) return;
+        modals.openNodeViewer(node, { imageUrl: canvas.getImageUrl(node) });
+    },
+    confirmDeleteContainer: (descCount, onConfirm) => {
+        modals.openConfirm({
+            title: t('common.delete'),
+            message: t('node.deleteContainerConfirm', { count: descCount }),
+            confirmText: t('common.delete'),
+            danger: true,
+            onConfirm
+        });
+    },
+    duplicateNodeTree: (nodeId) => duplicateNodeSubtree(nodeId)
+});
+
+const outline = new OutlinePanel(store, canvas, {
+    duplicateNodeTree: (nodeId) => duplicateNodeSubtree(nodeId)
+});
+
+contextMenu = new ContextMenuManager(store, canvas, {
+    openNodeModal: (id, opts) => canvas.callbacks.openNodeModal(id, opts),
+    openEdgeModal: (id) => canvas.callbacks.openEdgeModal(id),
+    openNodeViewer: (id) => canvas.callbacks.openNodeViewer(id),
+    viewEdgeInfo: (edge) => modals.openEdgeViewer(edge),
+    locateInOutline: (id) => { outline.toggle(true); outline.locateNode(id); },
+    copyNode: (id) => copyNodeToClipboard(id),
+    cutNode: (id) => cutNodeToClipboard(id),
+    duplicateNode: (id) => duplicateNodeSubtree(id),
+    pasteAt: (wx, wy) => pasteClipboard(wx, wy),
+    openMoveToContainerModal: (id) => {
+        const node = store.diagram?.nodes.find(n => n.id === id);
+        if (!node) return;
+        modals.openMoveToContainer(node, store.diagram.nodes, {
+            onSelect: (targetParentId) => canvas.moveNodeToTargetScope(id, targetParentId)
+        });
+    },
+    adjustZOrder: (id, dir) => adjustNodeZOrder(id, dir),
+    exitScope: () => store.exitToParentScope(),
+    toggleOutline: () => outline.toggle(),
+    saveDiagram: () => saveCurrentDiagram(),
+    exportSvg: () => exportDiagramSvg(store),
+    exportJson: () => exportDiagramJson(store)
+});
+
+function closeAllDropdowns() {
+    document.querySelectorAll('.nm-dropdown-menu').forEach(m => { m.hidden = true; });
+    document.getElementById('btn-diagram-selector')?.setAttribute('aria-expanded', 'false');
+    document.getElementById('btn-download-menu')?.setAttribute('aria-expanded', 'false');
+}
+
+function updateZoomLabels(zoom) {
+    const pct = `${Math.round((zoom || 1) * 100)}%`;
+    const z1 = document.getElementById('zoom-percent-label');
+    const z2 = document.getElementById('view-zoom-label');
+    if (z1) z1.textContent = pct;
+    if (z2) z2.textContent = pct;
+}
+
+function renderBreadcrumb() {
+    const bar = document.getElementById('scope-breadcrumb');
+    if (!bar) return;
+    if (!store.currentScopeParentId) {
+        bar.hidden = true;
+        bar.replaceChildren();
+        return;
+    }
+
+    bar.hidden = false;
+    bar.replaceChildren();
+
+    const backBtn = document.createElement('button');
+    backBtn.type = 'button';
+    backBtn.className = 'nm-crumb-back';
+    backBtn.title = `${t('ctx.backToParent')} (Alt+←)`;
+    backBtn.textContent = `← ${t('ctx.backToParent')}`;
+    backBtn.addEventListener('click', () => store.exitToParentScope());
+    bar.appendChild(backBtn);
+
+    const sep0 = document.createElement('span');
+    sep0.className = 'nm-crumb-divider';
+    sep0.textContent = '|';
+    bar.appendChild(sep0);
+
+    const crumbs = store.getScopeBreadcrumb();
+    crumbs.forEach((c, idx) => {
+        if (idx > 0) {
+            const slash = document.createElement('span');
+            slash.className = 'nm-crumb-sep';
+            slash.textContent = '/';
+            bar.appendChild(slash);
+        }
+        const isLast = idx === crumbs.length - 1;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = isLast ? 'nm-crumb-item active' : 'nm-crumb-item';
+        btn.textContent = c.id === null ? t('breadcrumb.root') : (c.title || t('node.defaultContainerTitle'));
+        if (!isLast) {
+            btn.addEventListener('click', () => store.setScope(c.id));
+        }
+        bar.appendChild(btn);
+    });
+}
+
+function updateStatusPill() {
+    const pill = document.getElementById('canvas-status-pill');
+    if (!pill) return;
+    if (!store.isEditMode()) {
+        pill.textContent = t('status.viewHint');
+        return;
+    }
+    if (store.tool === 'node') pill.textContent = t('status.placeNode');
+    else if (store.tool === 'container') pill.textContent = t('status.placeContainer');
+    else if (store.tool === 'image') pill.textContent = t('status.placeImage');
+    else if (store.tool === 'edge') pill.textContent = t('status.drawEdge');
+    else pill.textContent = t('status.editHint');
+}
+
+function updateUiState() {
+    const d = store.diagram;
+    const isEdit = store.isEditMode();
+    const canEdit = store.canEditDiagram();
+    const isOwner = d?.role === 'owner';
+
+    const workspace = document.getElementById('workspace-main');
+    workspace?.classList.toggle('is-view-mode', !isEdit);
+
+    const titleEl = document.getElementById('current-diagram-title');
+    if (titleEl && d) titleEl.textContent = d.title;
+
+    const roleBadge = document.getElementById('current-diagram-role');
+    if (roleBadge && d && !isSharePage) {
+        roleBadge.hidden = false;
+        roleBadge.className = 'nm-role-badge' + (d.role === 'viewer' ? ' nm-role-viewer' : '');
+        roleBadge.textContent = d.role === 'owner'
+            ? t('nav.roleOwner')
+            : (d.role === 'editor' ? t('nav.roleEditor') : t('nav.roleViewer'));
+    }
+
+    const modeWrap = document.getElementById('mode-switch-wrap');
+    if (modeWrap) modeWrap.hidden = !canEdit;
+
+    document.getElementById('btn-mode-edit')?.classList.toggle('active', isEdit);
+    document.getElementById('btn-mode-view')?.classList.toggle('active', !isEdit);
+
+    const toolbar = document.getElementById('floating-toolbar');
+    if (toolbar) toolbar.hidden = !isEdit;
+
+    const viewZoomPill = document.getElementById('view-zoom-pill');
+    if (viewZoomPill) viewZoomPill.hidden = isEdit;
+
+    const btnSettings = document.getElementById('btn-diagram-settings');
+    const btnSave = document.getElementById('btn-save-diagram');
+    const btnShare = document.getElementById('btn-share-diagram');
+    const btnDelete = document.getElementById('btn-delete-diagram');
+    if (btnSettings) btnSettings.hidden = !canEdit;
+    if (btnSave) btnSave.hidden = !canEdit;
+    if (btnShare) btnShare.hidden = !isOwner;
+    if (btnDelete) btnDelete.hidden = !isOwner;
+
+    const dirtyDot = document.getElementById('dirty-indicator');
+    if (dirtyDot) dirtyDot.hidden = !store.isDirty;
+    if (btnSave) btnSave.classList.toggle('is-dirty', store.isDirty);
+
+    if (isSharePage && d) {
+        const dlWrap = document.getElementById('download-split-wrap');
+        if (dlWrap) dlWrap.hidden = !d.allowPublicDownload;
+    }
+
+    const btnUndo = document.getElementById('btn-undo');
+    const btnRedo = document.getElementById('btn-redo');
+    if (btnUndo) btnUndo.disabled = store.undoStack.length === 0;
+    if (btnRedo) btnRedo.disabled = store.redoStack.length === 0;
+
+    if (d) {
+        document.getElementById('btn-grid-toggle')?.classList.toggle('active', Boolean(d.gridEnabled));
+        document.getElementById('btn-snap-toggle')?.classList.toggle('active', Boolean(d.gridSnapEnabled));
+        updateZoomLabels(store.getCurrentViewport().zoom);
+    }
+
+    document.querySelectorAll('.nm-tool-btn[data-tool]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.tool === store.tool);
+    });
+
+    renderBreadcrumb();
+    updateStatusPill();
+}
+
+function renderDiagramSelectorList(filter = '') {
+    const listEl = document.getElementById('diagram-selector-list');
+    if (!listEl) return;
+    listEl.replaceChildren();
+
+    const q = filter.trim().toLowerCase();
+    const filtered = store.diagramList.filter(item =>
+        !q || item.title.toLowerCase().includes(q) || (item.ownerUsername || '').toLowerCase().includes(q));
+
+    const owned = filtered.filter(x => x.role === 'owner');
+    const shared = filtered.filter(x => x.role !== 'owner');
+
+    if (owned.length === 0 && shared.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'nm-outline-empty';
+        empty.textContent = t('nav.noDiagramsFound');
+        listEl.appendChild(empty);
+        return;
+    }
+
+    const addGroup = (label, items) => {
+        if (items.length === 0) return;
+        const hdr = document.createElement('div');
+        hdr.className = 'nm-selector-group-label';
+        hdr.textContent = label;
+        listEl.appendChild(hdr);
+
+        for (const item of items) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'nm-selector-item' + (store.diagram?.id === item.id ? ' active' : '');
+
+            const titleSpan = document.createElement('span');
+            titleSpan.className = 'nm-selector-item-title';
+            titleSpan.textContent = item.title;
+
+            const metaSpan = document.createElement('span');
+            metaSpan.className = 'nm-selector-item-meta';
+            metaSpan.textContent = item.role === 'owner'
+                ? (item.isPublic ? '🌐' : '')
+                : `${item.ownerUsername} · ${item.role === 'editor' ? t('nav.roleEditor') : t('nav.roleViewer')}`;
+
+            btn.append(titleSpan, metaSpan);
+            btn.addEventListener('click', () => {
+                closeAllDropdowns();
+                if (store.diagram?.id === item.id) return;
+                guardUnsavedChanges(() => openDiagramById(item.id));
+            });
+            listEl.appendChild(btn);
+        }
+    };
+
+    addGroup(t('nav.myDiagrams'), owned);
+    addGroup(t('nav.sharedDiagrams'), shared);
+}
+
+async function saveCurrentDiagram() {
+    if (!store.canEditDiagram() || !store.diagram) return false;
+    const btnSave = document.getElementById('btn-save-diagram');
+    if (btnSave) btnSave.disabled = true;
+
+    try {
+        const payload = store.buildSavePayload();
+        const updated = await apiRequest(`/api/diagrams/${store.diagram.id}/snapshot`, {
+            method: 'PUT',
+            body: payload
+        });
+        store.markSaved(updated);
+        const item = store.diagramList.find(x => x.id === updated.id);
+        if (item) {
+            item.title = updated.title;
+            item.revision = updated.revision;
+            item.updatedAt = updated.updatedAt;
+        }
+        renderDiagramSelectorList(document.getElementById('diagram-search-input')?.value || '');
+        showToast(t('diagram.saved', { rev: updated.revision }), 'success');
+        return true;
+    } catch (err) {
+        if (err.status === 409 && err.errorCode === 'REVISION_CONFLICT') {
+            modals.openRevisionConflict(err.data?.serverRevision ?? '?', {
+                onReload: () => openDiagramById(store.diagram.id)
+            });
+        } else {
+            showToast(err.message, 'error');
+        }
+        return false;
+    } finally {
+        if (btnSave) btnSave.disabled = false;
+    }
+}
+
+function guardUnsavedChanges(nextAction) {
+    if (!store.isDirty) {
+        nextAction();
+        return;
+    }
+    modals.openUnsavedGuard({
+        onSaveAndLeave: async () => {
+            const ok = await saveCurrentDiagram();
+            if (ok) nextAction();
+        },
+        onDiscardAndLeave: () => {
+            store.isDirty = false;
+            nextAction();
+        }
+    });
+}
+
+async function openDiagramById(diagramId) {
+    try {
+        const detail = await apiRequest(`/api/diagrams/${diagramId}`);
+        store.loadDiagram(detail);
+        localStorage.setItem('nodemind_last_diagram', diagramId);
+        renderDiagramSelectorList(document.getElementById('diagram-search-input')?.value || '');
+        if (detail.nodes.length > 0 && detail.viewportX === 0 && detail.viewportY === 0) {
+            canvas.fitView();
+        }
+    } catch (err) {
+        showToast(err.message, 'error');
+    }
+}
+
+async function refreshDiagramList() {
+    store.diagramList = await apiRequest('/api/diagrams');
+    renderDiagramSelectorList(document.getElementById('diagram-search-input')?.value || '');
+}
+
+async function applyTheme(theme, persistServer = false) {
+    const clean = theme === 'light' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', clean);
+    localStorage.setItem('nodemind_theme', clean);
+    canvas.render();
+    if (persistServer && !isSharePage && store.user) {
+        try {
+            await apiRequest('/api/auth/preferences', { method: 'PATCH', body: { preferredTheme: clean } });
+        } catch {}
+    }
+}
+
+async function applyLanguage(lang, persistServer = false) {
+    setLang(lang);
+    updateUiState();
+    outline.render();
+    canvas.render();
+    renderDiagramSelectorList(document.getElementById('diagram-search-input')?.value || '');
+    if (persistServer && !isSharePage && store.user) {
+        try {
+            await apiRequest('/api/auth/preferences', { method: 'PATCH', body: { preferredLanguage: getLang() } });
+        } catch {}
+    }
+}
+
+function remapImportedGraphLocally(parsed) {
+    const idMap = new Map();
+    for (const n of parsed.nodes) {
+        if (!n.id || idMap.has(n.id)) return { ok: false, errorCode: 'IMPORT_DUPLICATE_OR_EMPTY_NODE_ID' };
+        idMap.set(n.id, createUuid());
+    }
+    const nodes = parsed.nodes.map(n => ({
+        ...n,
+        id: idMap.get(n.id),
+        parentNodeId: n.parentNodeId ? (idMap.get(n.parentNodeId) || null) : null
+    }));
+    for (const n of nodes) {
+        if (n.parentNodeId && isCircularNesting(nodes, n.id, n.parentNodeId)) {
+            return { ok: false, errorCode: 'NODE_CYCLE_DETECTED' };
+        }
+    }
+    const byId = new Map(nodes.map(n => [n.id, n]));
+    const edges = [];
+    for (const e of parsed.edges) {
+        const sId = idMap.get(e.sourceNodeId);
+        const tId = idMap.get(e.targetNodeId);
+        if (!sId || !tId) return { ok: false, errorCode: 'IMPORT_INVALID_EDGE_REF' };
+        const s = byId.get(sId);
+        const tg = byId.get(tId);
+        if ((s.parentNodeId || null) !== (tg.parentNodeId || null)) {
+            return { ok: false, errorCode: 'EDGE_CROSS_NESTING_FORBIDDEN' };
+        }
+        edges.push({ ...e, id: createUuid(), sourceNodeId: sId, targetNodeId: tId });
+    }
+    return { ok: true, nodes, edges };
+}
+
+function bindWorkspaceEvents() {
+    store.subscribe(() => {
+        updateUiState();
+        canvas.render();
+        outline.render();
+    });
+
+    onLangChange(() => {
+        updateUiState();
+        outline.render();
+        canvas.render();
+    });
+
+    document.addEventListener('click', (e) => {
+        if (!e.target.closest('.nm-dropdown') && !e.target.closest('.nm-split-btn')) {
+            closeAllDropdowns();
+        }
+    });
+
+    window.addEventListener('beforeunload', (e) => {
+        if (store.isDirty) {
+            e.preventDefault();
+            e.returnValue = '';
+        }
+    });
+
+    // Guard in-app navigation links (/diagrams, /profile, logo) when dirty
+    document.querySelectorAll('[data-guard-nav]').forEach(link => {
+        link.addEventListener('click', (e) => {
+            if (!store.isDirty) return;
+            e.preventDefault();
+            const href = link.getAttribute('href');
+            guardUnsavedChanges(() => { window.location.href = href; });
+        });
+    });
+
+    const btnSelector = document.getElementById('btn-diagram-selector');
+    const selectorMenu = document.getElementById('diagram-selector-menu');
+    const searchInput = document.getElementById('diagram-search-input');
+    btnSelector?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const willOpen = selectorMenu.hidden;
+        closeAllDropdowns();
+        selectorMenu.hidden = !willOpen;
+        btnSelector.setAttribute('aria-expanded', String(willOpen));
+        if (willOpen) {
+            renderDiagramSelectorList(searchInput?.value || '');
+            setTimeout(() => searchInput?.focus(), 20);
+        }
+    });
+    searchInput?.addEventListener('input', () => renderDiagramSelectorList(searchInput.value));
+
+    document.getElementById('btn-new-diagram')?.addEventListener('click', () => {
+        guardUnsavedChanges(() => {
+            modals.openNewDiagram({
+                onCreate: async (title, description, gridStyle, gridSize) => {
+                    try {
+                        const created = await apiRequest('/api/diagrams', {
+                            method: 'POST',
+                            body: { title, description, gridStyle, gridSize }
+                        });
+                        await refreshDiagramList();
+                        store.loadDiagram(created);
+                        localStorage.setItem('nodemind_last_diagram', created.id);
+                        showToast(t('diagram.created'), 'success');
+                    } catch (err) {
+                        showToast(err.message, 'error');
+                    }
+                }
+            });
+        });
+    });
+
+    document.getElementById('btn-diagram-settings')?.addEventListener('click', () => {
+        if (!store.diagram || !store.canEditDiagram()) return;
+        modals.openDiagramSettings(store.diagram, {
+            onSave: (patch) => {
+                store.mutate(diag => { Object.assign(diag, patch); });
+                showToast(t('diagram.settingsUpdated'), 'info');
+            }
+        });
+    });
+
+    document.getElementById('btn-save-diagram')?.addEventListener('click', () => saveCurrentDiagram());
+
+    document.getElementById('btn-duplicate-diagram')?.addEventListener('click', () => {
+        if (!store.diagram) return;
+        guardUnsavedChanges(async () => {
+            try {
+                const copy = await apiRequest(`/api/diagrams/${store.diagram.id}/duplicate?suffix=${encodeURIComponent(t('diagram.copySuffix'))}`, {
+                    method: 'POST'
+                });
+                await refreshDiagramList();
+                store.loadDiagram(copy);
+                localStorage.setItem('nodemind_last_diagram', copy.id);
+                showToast(t('diagram.duplicated'), 'success');
+            } catch (err) {
+                showToast(err.message, 'error');
+            }
+        });
+    });
+
+    document.getElementById('btn-share-diagram')?.addEventListener('click', () => {
+        if (!store.diagram || store.diagram.role !== 'owner') return;
+        modals.openSharePermissions(store.diagram.id, {
+            onUpdated: (res) => {
+                store.diagram.isPublic = res.isPublic;
+                store.diagram.shareToken = res.shareToken;
+                store.diagram.allowPublicDownload = res.allowPublicDownload;
+                const item = store.diagramList.find(x => x.id === store.diagram.id);
+                if (item) item.isPublic = res.isPublic;
+                renderDiagramSelectorList(searchInput?.value || '');
+            }
+        });
+    });
+
+    document.getElementById('btn-delete-diagram')?.addEventListener('click', () => {
+        if (!store.diagram || store.diagram.role !== 'owner') return;
+        const target = store.diagram;
+        modals.openConfirm({
+            title: t('nav.deleteDiagram'),
+            message: t('diagram.deleteConfirm', { title: target.title }),
+            confirmText: t('common.delete'),
+            danger: true,
+            onConfirm: async () => {
+                try {
+                    await apiRequest(`/api/diagrams/${target.id}`, { method: 'DELETE' });
+                    store.isDirty = false;
+                    showToast(t('diagram.deleted'), 'success');
+                    await refreshDiagramList();
+                    if (store.diagramList.length > 0) {
+                        await openDiagramById(store.diagramList[0].id);
+                    } else {
+                        const fresh = await apiRequest('/api/diagrams', {
+                            method: 'POST',
+                            body: { title: t('diagram.defaultNewTitle'), description: '' }
+                        });
+                        await refreshDiagramList();
+                        store.loadDiagram(fresh);
+                    }
+                } catch (err) {
+                    showToast(err.message, 'error');
+                }
+            }
+        });
+    });
+
+    document.getElementById('btn-mode-edit')?.addEventListener('click', () => store.setMode('edit'));
+    document.getElementById('btn-mode-view')?.addEventListener('click', () => store.setMode('view'));
+
+    document.getElementById('btn-download-main')?.addEventListener('click', () => exportDiagramSvg(store));
+    const btnDlCaret = document.getElementById('btn-download-menu');
+    const dlMenu = document.getElementById('download-dropdown-menu');
+    btnDlCaret?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const willOpen = dlMenu.hidden;
+        closeAllDropdowns();
+        dlMenu.hidden = !willOpen;
+        btnDlCaret.setAttribute('aria-expanded', String(willOpen));
+    });
+    document.getElementById('btn-export-svg')?.addEventListener('click', () => { closeAllDropdowns(); exportDiagramSvg(store); });
+    document.getElementById('btn-export-json')?.addEventListener('click', () => { closeAllDropdowns(); exportDiagramJson(store); });
+
+    document.getElementById('btn-toggle-outline')?.addEventListener('click', () => outline.toggle());
+    document.getElementById('btn-close-outline')?.addEventListener('click', () => outline.toggle(false));
+
+    document.getElementById('btn-toggle-theme')?.addEventListener('click', () => {
+        const curr = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+        applyTheme(curr === 'dark' ? 'light' : 'dark', true);
+    });
+    document.getElementById('btn-toggle-lang')?.addEventListener('click', () => {
+        applyLanguage(getLang() === 'zh-TW' ? 'en-US' : 'zh-TW', true);
+    });
+
+    // Register unsaved-changes hook for the decoupled global Logout button in session-heartbeat.js
+    window.__nodeMindBeforeLogout = (proceedLogout) => {
+        guardUnsavedChanges(proceedLogout);
+    };
+
+    document.querySelectorAll('.nm-tool-btn[data-tool]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            canvas.pendingEdgeSource = null;
+            if (btn.dataset.tool === 'select' || btn.dataset.tool === 'pan' || btn.dataset.tool === 'edge') {
+                canvas.clearGhostPreview();
+            }
+            store.setTool(btn.dataset.tool);
+        });
+    });
+
+    document.getElementById('btn-undo')?.addEventListener('click', () => store.undo());
+    document.getElementById('btn-redo')?.addEventListener('click', () => store.redo());
+
+    document.getElementById('btn-grid-toggle')?.addEventListener('click', () => {
+        if (!store.diagram || !store.isEditMode()) return;
+        store.mutate(diag => { diag.gridEnabled = !diag.gridEnabled; });
+    });
+    document.getElementById('btn-snap-toggle')?.addEventListener('click', () => {
+        if (!store.diagram || !store.isEditMode()) return;
+        store.mutate(diag => { diag.gridSnapEnabled = !diag.gridSnapEnabled; });
+    });
+
+    document.getElementById('btn-zoom-in')?.addEventListener('click', () => canvas.zoomByStep(1.18));
+    document.getElementById('btn-zoom-out')?.addEventListener('click', () => canvas.zoomByStep(0.84));
+    document.getElementById('btn-fit-view')?.addEventListener('click', () => canvas.fitView());
+    document.getElementById('btn-view-zoom-in')?.addEventListener('click', () => canvas.zoomByStep(1.18));
+    document.getElementById('btn-view-zoom-out')?.addEventListener('click', () => canvas.zoomByStep(0.84));
+    document.getElementById('btn-view-fit')?.addEventListener('click', () => canvas.fitView());
+
+    document.getElementById('btn-import-json')?.addEventListener('click', () => {
+        modals.openImportJson({
+            canOverwrite: store.canEditDiagram() && Boolean(store.diagram),
+            onImportNew: async (parsed) => {
+                try {
+                    const created = await apiRequest('/api/diagrams/import', { method: 'POST', body: parsed });
+                    await refreshDiagramList();
+                    store.loadDiagram(created);
+                    localStorage.setItem('nodemind_last_diagram', created.id);
+                    canvas.fitView();
+                    showToast(t('import.successNew'), 'success');
+                } catch (err) {
+                    showToast(err.message, 'error');
+                }
+            },
+            onImportOverwrite: async (parsed) => {
+                const remapped = remapImportedGraphLocally(parsed);
+                if (!remapped.ok) {
+                    showToast(t(`err.${remapped.errorCode}`), 'error');
+                    return;
+                }
+                store.mutate(diag => {
+                    if (parsed.backgroundColor !== undefined) diag.backgroundColor = parsed.backgroundColor;
+                    if (typeof parsed.gridEnabled === 'boolean') diag.gridEnabled = parsed.gridEnabled;
+                    if (typeof parsed.gridSnapEnabled === 'boolean') diag.gridSnapEnabled = parsed.gridSnapEnabled;
+                    if (typeof parsed.gridSize === 'number') diag.gridSize = parsed.gridSize;
+                    if (parsed.gridStyle) diag.gridStyle = parsed.gridStyle;
+                    diag.nodes = remapped.nodes;
+                    diag.edges = remapped.edges;
+                });
+                store.setScope(null);
+                canvas.fitView();
+                showToast(t('import.successOverwrite'), 'success');
+            }
+        });
+    });
+
+    // Keyboard Shortcuts
+    window.addEventListener('keydown', (e) => {
+        const modalOpen = !document.getElementById('modal-root')?.hidden;
+        if (modalOpen) return;
+
+        const typing = canvas.isTypingInInput(e.target);
+
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+            e.preventDefault();
+            if (store.canEditDiagram()) saveCurrentDiagram();
+            return;
+        }
+
+        if (typing) return;
+
+        // Alt + ArrowLeft -> Exit to Parent Scope (works in both Edit & View / Share mode!)
+        if (e.altKey && e.key === 'ArrowLeft') {
+            if (store.currentScopeParentId) {
+                e.preventDefault();
+                store.exitToParentScope();
+            }
+            return;
+        }
+
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+            e.preventDefault();
+            store.undo();
+            return;
+        }
+        if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) {
+            e.preventDefault();
+            store.redo();
+            return;
+        }
+
+        if (e.key === 'Escape') {
+            contextMenu?.close();
+            canvas.cancelPendingTools();
+            store.clearSelection();
+            return;
+        }
+
+        if (!store.isEditMode()) return;
+
+        // Clipboard shortcuts
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && store.selectedNodeId) {
+            e.preventDefault();
+            copyNodeToClipboard(store.selectedNodeId);
+            return;
+        }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x' && store.selectedNodeId) {
+            e.preventDefault();
+            cutNodeToClipboard(store.selectedNodeId);
+            return;
+        }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && store.clipboard) {
+            e.preventDefault();
+            pasteClipboard();
+            return;
+        }
+
+        const k = e.key.toLowerCase();
+        if (k === 'v') { canvas.clearGhostPreview(); store.setTool('select'); }
+        else if (k === 'n') store.setTool('node');
+        else if (k === 'g') store.setTool('container');
+        else if (k === 'i') store.setTool('image');
+        else if (k === 'l') { canvas.clearGhostPreview(); store.setTool('edge'); }
+        else if (k === 'h') { canvas.clearGhostPreview(); store.setTool('pan'); }
+        else if (e.key === 'Delete' || e.key === 'Backspace') {
+            if (store.selectedNodeId) {
+                canvas.requestDeleteNode(store.selectedNodeId);
+            } else if (store.selectedEdgeId) {
+                const eid = store.selectedEdgeId;
+                store.mutate(diag => { diag.edges = diag.edges.filter(ed => ed.id !== eid); });
+                store.clearSelection();
+            }
+        }
+    });
+}
+
+async function bootstrap() {
+    applyI18n(document);
+    bindWorkspaceEvents();
+
+    if (isSharePage && shareToken) {
+        try {
+            const detail = await apiRequest(`/api/share/${encodeURIComponent(shareToken)}`, { skipAuthRedirect: true });
+            store.loadDiagram(detail);
+            store.setMode('view');
+            canvas.fitView();
+        } catch (err) {
+            showToast(err.message, 'error');
+        }
+        return;
+    }
+
+    try {
+        const me = await apiRequest('/api/auth/me');
+        if (!me?.authenticated || !me.user) {
+            window.location.href = '/login';
+            return;
+        }
+        store.user = me.user;
+
+        applyTheme(me.user.preferredTheme || 'dark', false);
+        setLang(me.user.preferredLanguage || 'zh-TW');
+
+        const av = document.getElementById('account-avatar');
+        const un = document.getElementById('account-username');
+        const em = document.getElementById('account-email');
+        const shownName = me.user.displayName || me.user.username;
+        if (av) {
+            if (me.user.avatarFileName) {
+                av.textContent = '';
+                const img = document.createElement('img');
+                img.src = `/api/auth/avatar/${encodeURIComponent(me.user.avatarFileName)}`;
+                img.alt = shownName;
+                img.className = 'nm-avatar-img';
+                av.appendChild(img);
+            } else {
+                av.textContent = (shownName || '?')[0].toUpperCase();
+            }
+        }
+        if (un) un.textContent = shownName;
+        if (em) em.textContent = me.user.email;
+
+        await refreshDiagramList();
+        if (store.diagramList.length === 0) {
+            const first = await apiRequest('/api/diagrams', {
+                method: 'POST',
+                body: { title: t('diagram.defaultNewTitle'), description: '' }
+            });
+            await refreshDiagramList();
+            store.loadDiagram(first);
+        } else {
+            const preferredId = initialDiagramIdFromPage || localStorage.getItem('nodemind_last_diagram');
+            const target = store.diagramList.find(x => x.id === preferredId) || store.diagramList[0];
+            await openDiagramById(target.id);
+        }
+    } catch (err) {
+        showToast(err.message || t('err.UNKNOWN'), 'error');
+    }
+}
+
+document.addEventListener('DOMContentLoaded', bootstrap);

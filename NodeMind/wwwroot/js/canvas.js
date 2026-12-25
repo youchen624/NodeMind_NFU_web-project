@@ -1,0 +1,1903 @@
+import { t } from './i18n.js';
+import { showToast } from './api.js';
+import { createUuid } from './state.js';
+import {
+    snapValue,
+    getEffectiveBox,
+    getNodeCenter,
+    getDefaultPorts,
+    projectToShapeBoundary,
+    parseWaypoints,
+    serializeWaypoints,
+    groupParallelEdges,
+    computeEdgeGeometry,
+    projectPointToSamplesT,
+    getStrokeDashArray,
+    wrapTextLines,
+    measureTextWidth,
+    getDescendantIds,
+    getDirectChildren,
+    computeNodesBoundingBox
+} from './geometry.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const MAX_PREVIEW_DEPTH = 2;
+
+function svgEl(tag, attrs = {}) {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) {
+        if (v !== null && v !== undefined) {
+            el.setAttribute(k, String(v));
+        }
+    }
+    return el;
+}
+
+export class CanvasEngine {
+    constructor(store, callbacks) {
+        this.store = store;
+        this.callbacks = callbacks;
+
+        this.stage = document.getElementById('canvas-stage');
+        this.svg = document.getElementById('nodemind-svg');
+        this.defs = document.getElementById('svg-defs');
+        this.bgRect = document.getElementById('svg-bg-rect');
+        this.viewport = document.getElementById('svg-viewport');
+        this.gridRect = document.getElementById('svg-grid-rect');
+        this.layerContainers = document.getElementById('svg-layer-containers');
+        this.layerEdges = document.getElementById('svg-layer-edges');
+        this.layerNodes = document.getElementById('svg-layer-nodes');
+        this.layerOverlay = document.getElementById('svg-layer-overlay');
+        this.htmlOverlay = document.getElementById('html-overlay-layer');
+
+        this.spaceHeld = false;
+        this.ctrlHeld = false;
+        this.interaction = null;
+        this.pendingEdgeSource = null;
+        this.hoverPortHint = null;
+        this.ghostCursor = null; // { worldX, worldY, ctrlKey }
+        this.edgeGeomCache = new Map();
+
+        this.bindEvents();
+    }
+
+    getThemeVar(name) {
+        return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    }
+
+    screenToWorld(clientX, clientY) {
+        const rect = this.svg.getBoundingClientRect();
+        const vp = this.store.getCurrentViewport();
+        return {
+            x: (clientX - rect.left - vp.x) / vp.zoom,
+            y: (clientY - rect.top - vp.y) / vp.zoom
+        };
+    }
+
+    worldToStage(wx, wy) {
+        const vp = this.store.getCurrentViewport();
+        return {
+            x: wx * vp.zoom + vp.x,
+            y: wy * vp.zoom + vp.y
+        };
+    }
+
+    getImageUrl(node) {
+        if (node.imageSourceType === 'upload' && node.imageFileName && this.store.diagram) {
+            const base = `/api/diagrams/${this.store.diagram.id}/images/${encodeURIComponent(node.imageFileName)}`;
+            return this.store.shareToken ? `${base}?shareToken=${encodeURIComponent(this.store.shareToken)}` : base;
+        }
+        if (node.imageSourceType === 'url' && node.imageExternalUrl) {
+            return node.imageExternalUrl;
+        }
+        return null;
+    }
+
+    // Exact shared placement calculation for both Ghost Preview and actual Click Creation!
+    getPlacementBox(tool, worldX, worldY, ctrlKey) {
+        const d = this.store.diagram;
+        let w = 180, h = 76;
+        if (tool === 'container') { w = 220; h = 120; }
+        else if (tool === 'image') { w = 200; h = 150; }
+        const x = snapValue(worldX - w / 2, d?.gridSize || 20, Boolean(d?.gridSnapEnabled), ctrlKey);
+        const y = snapValue(worldY - h / 2, d?.gridSize || 20, Boolean(d?.gridSnapEnabled), ctrlKey);
+        return { x, y, w, h };
+    }
+
+    clearGhostPreview() {
+        if (this.ghostCursor) {
+            this.ghostCursor = null;
+            this.renderOverlayLayer();
+        }
+    }
+
+    bindEvents() {
+        this.svg.addEventListener('wheel', (e) => {
+            if (!this.store.diagram) return;
+            e.preventDefault();
+            const factor = e.deltaY < 0 ? 1.1 : 0.9;
+            this.zoomAtClientPoint(e.clientX, e.clientY, factor);
+        }, { passive: false });
+
+        this.svg.addEventListener('pointerdown', (e) => this.onPointerDown(e));
+        this.svg.addEventListener('dblclick', (e) => this.onDoubleClick(e));
+        this.svg.addEventListener('pointerleave', () => {
+            this.clearGhostPreview();
+            if (this.hoverPortHint) {
+                this.hoverPortHint = null;
+                this.renderOverlayLayer();
+            }
+        });
+        window.addEventListener('pointermove', (e) => this.onPointerMove(e));
+        window.addEventListener('pointerup', (e) => this.onPointerUp(e));
+
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'Control') {
+                this.ctrlHeld = true;
+                if (this.ghostCursor) {
+                    this.ghostCursor.ctrlKey = true;
+                    this.renderOverlayLayer();
+                }
+            }
+            if (e.code === 'Space' && !this.isTypingInInput(e.target)) {
+                this.spaceHeld = true;
+                this.updateCursorClass();
+            }
+        });
+        window.addEventListener('keyup', (e) => {
+            if (e.key === 'Control') {
+                this.ctrlHeld = false;
+                if (this.ghostCursor) {
+                    this.ghostCursor.ctrlKey = false;
+                    this.renderOverlayLayer();
+                }
+            }
+            if (e.code === 'Space') {
+                this.spaceHeld = false;
+                this.updateCursorClass();
+            }
+        });
+        window.addEventListener('resize', () => this.renderHtmlOverlay());
+    }
+
+    isTypingInInput(el) {
+        if (!el) return false;
+        const tag = el.tagName;
+        return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+    }
+
+    updateCursorClass() {
+        this.svg.classList.remove('tool-pan', 'is-panning', 'tool-node', 'tool-container', 'tool-image', 'tool-edge');
+        if (this.interaction?.type === 'pan') {
+            this.svg.classList.add('tool-pan', 'is-panning');
+            return;
+        }
+        if (this.spaceHeld || this.store.tool === 'pan' || !this.store.isEditMode()) {
+            if (this.spaceHeld || this.store.tool === 'pan') {
+                this.svg.classList.add('tool-pan');
+            }
+            return;
+        }
+        if (this.store.tool === 'node') this.svg.classList.add('tool-node');
+        else if (this.store.tool === 'container') this.svg.classList.add('tool-container');
+        else if (this.store.tool === 'image') this.svg.classList.add('tool-image');
+        else if (this.store.tool === 'edge' || this.pendingEdgeSource) this.svg.classList.add('tool-edge');
+    }
+
+    zoomAtClientPoint(clientX, clientY, factor) {
+        if (!this.store.diagram) return;
+        const rect = this.svg.getBoundingClientRect();
+        const vp = this.store.getCurrentViewport();
+        const sx = clientX - rect.left;
+        const sy = clientY - rect.top;
+        const oldZoom = vp.zoom || 1;
+        const newZoom = Math.max(0.15, Math.min(4.0, oldZoom * factor));
+        const wx = (sx - vp.x) / oldZoom;
+        const wy = (sy - vp.y) / oldZoom;
+        this.store.setCurrentViewport(sx - wx * newZoom, sy - wy * newZoom, newZoom);
+        this.updateViewportTransform();
+        this.renderHtmlOverlay();
+        this.callbacks.onZoomChanged?.(newZoom);
+    }
+
+    zoomByStep(factor) {
+        const rect = this.svg.getBoundingClientRect();
+        this.zoomAtClientPoint(rect.left + rect.width / 2, rect.top + rect.height / 2, factor);
+    }
+
+    resetZoom() {
+        if (!this.store.diagram) return;
+        const rect = this.svg.getBoundingClientRect();
+        const vp = this.store.getCurrentViewport();
+        const oldZoom = vp.zoom || 1;
+        const sx = rect.width / 2;
+        const sy = rect.height / 2;
+        const wx = (sx - vp.x) / oldZoom;
+        const wy = (sy - vp.y) / oldZoom;
+        this.store.setCurrentViewport(sx - wx, sy - wy, 1);
+        this.updateViewportTransform();
+        this.renderHtmlOverlay();
+        this.callbacks.onZoomChanged?.(1);
+    }
+
+    fitView() {
+        if (!this.store.diagram) return;
+        const rect = this.svg.getBoundingClientRect();
+        const scopeNodes = this.store.getScopeNodes();
+        const scopeEdges = this.store.getScopeEdges();
+        if (scopeNodes.length === 0) {
+            this.store.setCurrentViewport(rect.width / 2 - 200, rect.height / 2 - 150, 1);
+            this.updateViewportTransform();
+            this.renderHtmlOverlay();
+            this.callbacks.onZoomChanged?.(1);
+            return;
+        }
+
+        const box = computeNodesBoundingBox(scopeNodes, scopeEdges);
+        const pad = 64;
+        const contentW = Math.max(120, box.w + pad * 2);
+        const contentH = Math.max(120, box.h + pad * 2);
+        const zoom = Math.max(0.2, Math.min(1.5, Math.min(rect.width / contentW, rect.height / contentH)));
+        const cx = box.x + box.w / 2;
+        const cy = box.y + box.h / 2;
+
+        this.store.setCurrentViewport(rect.width / 2 - cx * zoom, rect.height / 2 - cy * zoom, zoom);
+        this.updateViewportTransform();
+        this.renderHtmlOverlay();
+        this.callbacks.onZoomChanged?.(zoom);
+    }
+
+    focusNode(nodeId) {
+        const d = this.store.diagram;
+        if (!d) return;
+        const node = d.nodes.find(n => n.id === nodeId);
+        if (!node) return;
+        const rect = this.svg.getBoundingClientRect();
+        const b = getEffectiveBox(node);
+        const cx = b.x + b.w / 2;
+        const cy = b.y + b.h / 2;
+        const vp = this.store.getCurrentViewport();
+        const zoom = Math.max(0.75, Math.min(1.3, vp.zoom || 1));
+        this.store.setCurrentViewport(rect.width / 2 - cx * zoom, rect.height / 2 - cy * zoom, zoom);
+        this.updateViewportTransform();
+        this.renderHtmlOverlay();
+        this.callbacks.onZoomChanged?.(zoom);
+    }
+
+    startEdgeFromNode(nodeId) {
+        if (!this.store.isEditMode()) return;
+        const node = this.store.getScopeNodes().find(n => n.id === nodeId);
+        if (!node) return;
+        this.pendingEdgeSource = nodeId;
+        this.clearGhostPreview();
+        this.store.setTool('edge');
+        this.renderOverlayLayer();
+        this.updateCursorClass();
+    }
+
+    cancelPendingTools() {
+        this.pendingEdgeSource = null;
+        this.interaction = null;
+        this.hoverPortHint = null;
+        this.ghostCursor = null;
+        this.store.setTool('select');
+        this.renderOverlayLayer();
+        this.updateCursorClass();
+    }
+
+    resolvePerimeterAnchor(node, worldX, worldY) {
+        const ports = getDefaultPorts(node);
+        const vp = this.store.getCurrentViewport();
+        const threshold = 16 / (vp.zoom || 1);
+        for (const p of ports) {
+            if (Math.hypot(p.x - worldX, p.y - worldY) <= threshold) {
+                return { mode: p.mode, normX: p.normX, normY: p.normY, x: p.x, y: p.y };
+            }
+        }
+        const proj = projectToShapeBoundary(node, worldX, worldY);
+        return { mode: 'custom', normX: proj.normX, normY: proj.normY, x: proj.x, y: proj.y };
+    }
+
+    findTopmostNodeAt(worldX, worldY) {
+        const scopeNodes = this.store.getScopeNodes();
+        const hits = scopeNodes.filter(n => {
+            const b = getEffectiveBox(n);
+            return worldX >= b.x && worldX <= b.x + b.w && worldY >= b.y && worldY <= b.y + b.h;
+        });
+        if (hits.length === 0) return null;
+        hits.sort((a, b) => (b.zIndex || 0) - (a.zIndex || 0));
+        return hits[0];
+    }
+
+    createNodeAt(tool, worldX, worldY, ctrlKey = false) {
+        const box = this.getPlacementBox(tool, worldX, worldY, ctrlKey);
+        const isContainer = tool === 'container';
+        const isImg = tool === 'image';
+
+        const newNode = {
+            id: createUuid(),
+            parentNodeId: this.store.currentScopeParentId || null,
+            nodeType: isContainer ? 'container' : (isImg ? 'image' : 'node'),
+            shape: 'rounded',
+            title: isContainer
+                ? t('node.defaultContainerTitle')
+                : (isImg ? t('node.defaultImageTitle') : t('node.defaultTitle')),
+            content: '',
+            imageSourceType: 'none',
+            imageFileName: null,
+            imageExternalUrl: null,
+            imageFit: 'contain',
+            posX: box.x,
+            posY: box.y,
+            width: box.w,
+            height: box.h,
+            zIndex: this.store.getNextZIndex(),
+            fillColor: this.getThemeVar('--node-default-fill') || '#1e293b',
+            textColor: this.getThemeVar('--node-default-text') || '#f1f5f9',
+            borderColor: this.getThemeVar('--node-default-border') || '#38bdf8',
+            borderWidth: 2,
+            borderStyle: 'solid', // v2: Container defaults to solid border like a normal node!
+            borderRadius: 8,
+            fontSize: 14,
+            isCollapsed: isContainer ? true : false, // Collapsed by default = looks like normal node with badge
+            collapsedWidth: null,
+            collapsedHeight: null,
+            innerViewX: 0,
+            innerViewY: 0,
+            innerViewZoom: 1.0,
+            showChildBadge: true
+        };
+
+        this.store.mutate(diag => { diag.nodes.push(newNode); });
+        this.store.selectNode(newNode.id);
+        this.ghostCursor = null;
+        this.store.setTool('select');
+        if (isImg) {
+            this.callbacks.openNodeModal?.(newNode.id, { focusImage: true });
+        }
+        return newNode;
+    }
+
+    onDoubleClick(e) {
+        const d = this.store.diagram;
+        if (!d) return;
+
+        // 1. Double-click waypoint handle -> delete waypoint (Edit mode)
+        const wpEl = e.target.closest('[data-waypoint-index]');
+        if (wpEl && this.store.isEditMode() && this.store.selectedEdgeId) {
+            e.stopPropagation();
+            const idx = Number(wpEl.getAttribute('data-waypoint-index'));
+            this.deleteEdgeWaypoint(this.store.selectedEdgeId, idx);
+            return;
+        }
+
+        // 2. Double-click container -> drill down into subflow (works in BOTH Edit & View / Share mode!)
+        const nodeEl = e.target.closest('[data-node-id]');
+        if (nodeEl) {
+            e.stopPropagation();
+            const nid = nodeEl.getAttribute('data-node-id');
+            const node = d.nodes.find(n => n.id === nid);
+            if (!node) return;
+            if (node.nodeType === 'container') {
+                this.enterScopeAndFitIfNeeded(node.id);
+                return;
+            }
+            if (this.store.isEditMode()) {
+                this.callbacks.openNodeModal?.(nid);
+            } else {
+                this.callbacks.openNodeViewer?.(nid);
+            }
+        }
+    }
+
+    enterScopeAndFitIfNeeded(containerId) {
+        const d = this.store.diagram;
+        const container = d?.nodes.find(n => n.id === containerId && n.nodeType === 'container');
+        if (!container) return;
+        this.clearGhostPreview();
+        this.store.enterContainerScope(containerId);
+        // Auto-fit on first entry when inner viewport is still default (0,0,1)
+        if ((container.innerViewX || 0) === 0 && (container.innerViewY || 0) === 0 && (container.innerViewZoom || 1) === 1) {
+            this.fitView();
+        }
+    }
+
+    onPointerDown(e) {
+        const d = this.store.diagram;
+        if (!d) return;
+
+        this.callbacks.onCanvasPointerDown?.();
+
+        const world = this.screenToWorld(e.clientX, e.clientY);
+        const vp = this.store.getCurrentViewport();
+
+        // Middle mouse, Spacebar, or Pan tool -> Pan
+        if (e.button === 1 || this.spaceHeld || this.store.tool === 'pan') {
+            e.preventDefault();
+            this.interaction = {
+                type: 'pan',
+                startClientX: e.clientX,
+                startClientY: e.clientY,
+                startVx: vp.x,
+                startVy: vp.y
+            };
+            this.updateCursorClass();
+            return;
+        }
+
+        if (e.button !== 0) return;
+
+        // Enter-scope icon click on container header (works in Edit & View mode)
+        const enterBtn = e.target.closest('[data-enter-scope-id]');
+        if (enterBtn) {
+            e.stopPropagation();
+            this.enterScopeAndFitIfNeeded(enterBtn.getAttribute('data-enter-scope-id'));
+            return;
+        }
+
+        // Collapse / Expand internal preview toggle click (works in Edit & View mode)
+        const collapseBtn = e.target.closest('[data-collapse-node-id]');
+        if (collapseBtn) {
+            e.stopPropagation();
+            this.toggleContainerCollapse(collapseBtn.getAttribute('data-collapse-node-id'));
+            return;
+        }
+
+        // View Mode interactions: click node -> readonly viewer; drag background -> pan
+        if (!this.store.isEditMode()) {
+            const nodeEl = e.target.closest('[data-node-id]');
+            if (nodeEl) {
+                const nid = nodeEl.getAttribute('data-node-id');
+                this.store.selectNode(nid);
+                this.callbacks.openNodeViewer?.(nid);
+                return;
+            }
+            this.store.clearSelection();
+            this.interaction = {
+                type: 'pan',
+                startClientX: e.clientX,
+                startClientY: e.clientY,
+                startVx: vp.x,
+                startVy: vp.y
+            };
+            this.updateCursorClass();
+            return;
+        }
+
+        // --- EDIT MODE ---
+        // 1. Existing Waypoint Handle drag
+        const wpEl = e.target.closest('[data-waypoint-index]');
+        if (wpEl && this.store.selectedEdgeId) {
+            e.stopPropagation();
+            const idx = Number(wpEl.getAttribute('data-waypoint-index'));
+            this.interaction = {
+                type: 'dragWaypoint',
+                edgeId: this.store.selectedEdgeId,
+                waypointIndex: idx,
+                beforeSnapshot: this.store.captureSnapshotForUndo(),
+                changed: false
+            };
+            return;
+        }
+
+        // 2. Ghost '+' Insert Waypoint Handle -> insert immediately & drag!
+        const insertWpEl = e.target.closest('[data-insert-waypoint-index]');
+        if (insertWpEl && this.store.selectedEdgeId) {
+            e.stopPropagation();
+            const insertIdx = Number(insertWpEl.getAttribute('data-insert-waypoint-index'));
+            const edge = d.edges.find(ed => ed.id === this.store.selectedEdgeId);
+            if (!edge) return;
+            const beforeSnap = this.store.captureSnapshotForUndo();
+            const wps = parseWaypoints(edge);
+            const sx = snapValue(world.x, d.gridSize, d.gridSnapEnabled, e.ctrlKey);
+            const sy = snapValue(world.y, d.gridSize, d.gridSnapEnabled, e.ctrlKey);
+            wps.splice(insertIdx, 0, { x: sx, y: sy });
+            edge.waypointsJson = serializeWaypoints(wps);
+            this.renderDiagramLayers();
+            this.renderOverlayLayer();
+            this.renderHtmlOverlay();
+            this.interaction = {
+                type: 'dragWaypoint',
+                edgeId: edge.id,
+                waypointIndex: insertIdx,
+                beforeSnapshot: beforeSnap,
+                changed: true
+            };
+            return;
+        }
+
+        // 3. Edge Label drag (reposition LabelPositionT along curve!)
+        const edgeLabelEl = e.target.closest('[data-edge-label-id]');
+        if (edgeLabelEl) {
+            const eid = edgeLabelEl.getAttribute('data-edge-label-id');
+            if (this.store.selectedEdgeId === eid) {
+                e.stopPropagation();
+                this.interaction = {
+                    type: 'dragEdgeLabel',
+                    edgeId: eid,
+                    beforeSnapshot: this.store.captureSnapshotForUndo(),
+                    changed: false
+                };
+                return;
+            }
+        }
+
+        // 4. Resize Handle click
+        const resizeEl = e.target.closest('[data-resize-handle]');
+        if (resizeEl && this.store.selectedNodeId) {
+            e.stopPropagation();
+            const handle = resizeEl.getAttribute('data-resize-handle');
+            const node = d.nodes.find(n => n.id === this.store.selectedNodeId);
+            if (!node) return;
+            this.interaction = {
+                type: 'resize',
+                nodeId: node.id,
+                handle,
+                startWorldX: world.x,
+                startWorldY: world.y,
+                origX: node.posX,
+                origY: node.posY,
+                origW: node.width,
+                origH: node.height,
+                beforeSnapshot: this.store.captureSnapshotForUndo(),
+                changed: false
+            };
+            return;
+        }
+
+        // 5. Edge Endpoint Drag Handle (re-attach perimeter OR re-target to another same-scope node!)
+        const edgeEndEl = e.target.closest('[data-edge-end]');
+        if (edgeEndEl && this.store.selectedEdgeId) {
+            e.stopPropagation();
+            const end = edgeEndEl.getAttribute('data-edge-end');
+            const edge = d.edges.find(ed => ed.id === this.store.selectedEdgeId);
+            if (!edge) return;
+            this.interaction = {
+                type: 'dragEdgeEnd',
+                edgeId: edge.id,
+                end,
+                beforeSnapshot: this.store.captureSnapshotForUndo(),
+                changed: false
+            };
+            return;
+        }
+
+        // 6. Port Handle click -> start drawing edge
+        const portEl = e.target.closest('[data-port-node-id]');
+        if (portEl) {
+            e.stopPropagation();
+            const srcId = portEl.getAttribute('data-port-node-id');
+            const mode = portEl.getAttribute('data-port-mode');
+            const srcNode = d.nodes.find(n => n.id === srcId);
+            if (!srcNode) return;
+            const ports = getDefaultPorts(srcNode);
+            const port = ports.find(p => p.mode === mode) || ports[1];
+            this.interaction = {
+                type: 'drawEdge',
+                sourceNodeId: srcId,
+                sourceAnchor: { mode: port.mode, normX: port.normX, normY: port.normY, x: port.x, y: port.y },
+                currX: world.x,
+                currY: world.y,
+                hoverTargetId: null,
+                hoverTargetAnchor: null,
+                forbidden: false
+            };
+            this.renderOverlayLayer();
+            return;
+        }
+
+        // 7. Add Node / Container / Image tool -> place at exact Ghost Preview box!
+        if (this.store.tool === 'node' || this.store.tool === 'container' || this.store.tool === 'image') {
+            this.createNodeAt(this.store.tool, world.x, world.y, e.ctrlKey);
+            return;
+        }
+
+        // 8. Edge Tool (or pendingEdgeSource)
+        if (this.store.tool === 'edge' || this.pendingEdgeSource) {
+            const hitNode = this.findTopmostNodeAt(world.x, world.y);
+            if (this.pendingEdgeSource && hitNode) {
+                const srcNode = d.nodes.find(n => n.id === this.pendingEdgeSource);
+                if (srcNode) {
+                    const targetAnchor = this.resolvePerimeterAnchor(hitNode, world.x, world.y);
+                    const srcAnchor = this.resolvePerimeterAnchor(srcNode, targetAnchor.x, targetAnchor.y);
+                    this.tryCreateEdge(srcNode, hitNode, srcAnchor, targetAnchor);
+                }
+                this.pendingEdgeSource = null;
+                this.store.setTool('select');
+                this.renderOverlayLayer();
+                return;
+            }
+            if (hitNode) {
+                const srcAnchor = this.resolvePerimeterAnchor(hitNode, world.x, world.y);
+                this.interaction = {
+                    type: 'drawEdge',
+                    sourceNodeId: hitNode.id,
+                    sourceAnchor: srcAnchor,
+                    currX: world.x,
+                    currY: world.y,
+                    hoverTargetId: null,
+                    hoverTargetAnchor: null,
+                    forbidden: false
+                };
+                this.renderOverlayLayer();
+            } else {
+                this.pendingEdgeSource = null;
+                this.store.setTool('select');
+                this.renderOverlayLayer();
+            }
+            return;
+        }
+
+        // 9. Select Tool: Edge click?
+        const edgeEl = e.target.closest('[data-edge-id]');
+        if (edgeEl) {
+            e.stopPropagation();
+            const edgeId = edgeEl.getAttribute('data-edge-id');
+            this.store.selectEdge(edgeId);
+            return;
+        }
+
+        // 10. Select Tool: Node click & drag (v2: independent local coordinates - moving a container NEVER shifts children!)
+        const nodeEl = e.target.closest('[data-node-id]');
+        if (nodeEl) {
+            e.stopPropagation();
+            const nid = nodeEl.getAttribute('data-node-id');
+            const node = d.nodes.find(n => n.id === nid);
+            if (!node) return;
+            this.store.selectNode(nid);
+
+            this.interaction = {
+                type: 'dragNode',
+                nodeId: nid,
+                startWorldX: world.x,
+                startWorldY: world.y,
+                origX: node.posX,
+                origY: node.posY,
+                beforeSnapshot: this.store.captureSnapshotForUndo(),
+                moved: false
+            };
+            return;
+        }
+
+        // 11. Empty canvas click -> clear selection & pan
+        this.store.clearSelection();
+        this.interaction = {
+            type: 'pan',
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            startVx: vp.x,
+            startVy: vp.y
+        };
+        this.updateCursorClass();
+    }
+
+    onPointerMove(e) {
+        const d = this.store.diagram;
+        if (!d) return;
+
+        if (!this.interaction) {
+            // Ghost Preview for node / container / image placement tools
+            if (this.store.isEditMode() && (this.store.tool === 'node' || this.store.tool === 'container' || this.store.tool === 'image')) {
+                const rect = this.svg.getBoundingClientRect();
+                const inside = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
+                if (inside && !this.callbacks.isContextMenuOpen?.()) {
+                    const world = this.screenToWorld(e.clientX, e.clientY);
+                    this.ghostCursor = { worldX: world.x, worldY: world.y, ctrlKey: e.ctrlKey };
+                } else {
+                    this.ghostCursor = null;
+                }
+                this.renderOverlayLayer();
+                return;
+            }
+
+            if (this.store.isEditMode() && (this.store.tool === 'edge' || this.pendingEdgeSource)) {
+                const world = this.screenToWorld(e.clientX, e.clientY);
+                const hit = this.findTopmostNodeAt(world.x, world.y);
+                this.hoverPortHint = hit ? { ...this.resolvePerimeterAnchor(hit, world.x, world.y), nodeId: hit.id } : null;
+                this.renderOverlayLayer();
+            }
+            return;
+        }
+
+        const inter = this.interaction;
+        if (inter.type === 'pan') {
+            const vp = this.store.getCurrentViewport();
+            this.store.setCurrentViewport(
+                inter.startVx + (e.clientX - inter.startClientX),
+                inter.startVy + (e.clientY - inter.startClientY),
+                vp.zoom
+            );
+            this.updateViewportTransform();
+            this.renderHtmlOverlay();
+            return;
+        }
+
+        const world = this.screenToWorld(e.clientX, e.clientY);
+
+        if (inter.type === 'dragNode') {
+            const rawDx = world.x - inter.startWorldX;
+            const rawDy = world.y - inter.startWorldY;
+            if (!inter.moved && Math.hypot(rawDx, rawDy) < 3) return;
+            inter.moved = true;
+
+            const node = d.nodes.find(n => n.id === inter.nodeId);
+            if (!node) return;
+            node.posX = snapValue(inter.origX + rawDx, d.gridSize, d.gridSnapEnabled, e.ctrlKey);
+            node.posY = snapValue(inter.origY + rawDy, d.gridSize, d.gridSnapEnabled, e.ctrlKey);
+
+            this.renderDiagramLayers();
+            this.renderOverlayLayer();
+            this.renderHtmlOverlay();
+            return;
+        }
+
+        if (inter.type === 'resize') {
+            const node = d.nodes.find(n => n.id === inter.nodeId);
+            if (!node) return;
+            const minW = 60;
+            const minH = 40;
+            const dx = world.x - inter.startWorldX;
+            const dy = world.y - inter.startWorldY;
+
+            let x = inter.origX;
+            let y = inter.origY;
+            let w = inter.origW;
+            let h = inter.origH;
+
+            const hdl = inter.handle;
+            if (hdl.includes('e')) {
+                const right = snapValue(inter.origX + inter.origW + dx, d.gridSize, d.gridSnapEnabled, e.ctrlKey);
+                w = Math.max(minW, right - x);
+            }
+            if (hdl.includes('s')) {
+                const bottom = snapValue(inter.origY + inter.origH + dy, d.gridSize, d.gridSnapEnabled, e.ctrlKey);
+                h = Math.max(minH, bottom - y);
+            }
+            if (hdl.includes('w')) {
+                const left = snapValue(inter.origX + dx, d.gridSize, d.gridSnapEnabled, e.ctrlKey);
+                const maxLeft = inter.origX + inter.origW - minW;
+                x = Math.min(left, maxLeft);
+                w = inter.origX + inter.origW - x;
+            }
+            if (hdl.includes('n')) {
+                const top = snapValue(inter.origY + dy, d.gridSize, d.gridSnapEnabled, e.ctrlKey);
+                const maxTop = inter.origY + inter.origH - minH;
+                y = Math.min(top, maxTop);
+                h = inter.origY + inter.origH - y;
+            }
+
+            node.posX = x;
+            node.posY = y;
+            node.width = w;
+            node.height = h;
+            inter.changed = true;
+
+            this.renderDiagramLayers();
+            this.renderOverlayLayer();
+            this.renderHtmlOverlay();
+            return;
+        }
+
+        if (inter.type === 'dragWaypoint') {
+            const edge = d.edges.find(ed => ed.id === inter.edgeId);
+            if (!edge) return;
+            const wps = parseWaypoints(edge);
+            if (inter.waypointIndex < 0 || inter.waypointIndex >= wps.length) return;
+            wps[inter.waypointIndex] = {
+                x: snapValue(world.x, d.gridSize, d.gridSnapEnabled, e.ctrlKey),
+                y: snapValue(world.y, d.gridSize, d.gridSnapEnabled, e.ctrlKey)
+            };
+            edge.waypointsJson = serializeWaypoints(wps);
+            inter.changed = true;
+            this.renderDiagramLayers();
+            this.renderOverlayLayer();
+            this.renderHtmlOverlay();
+            return;
+        }
+
+        if (inter.type === 'dragEdgeLabel') {
+            const edge = d.edges.find(ed => ed.id === inter.edgeId);
+            const geom = this.edgeGeomCache.get(inter.edgeId);
+            if (!edge || !geom?.samples) return;
+            edge.labelPositionT = projectPointToSamplesT(geom.samples, world.x, world.y);
+            inter.changed = true;
+            this.renderDiagramLayers();
+            this.renderOverlayLayer();
+            this.renderHtmlOverlay();
+            return;
+        }
+
+        if (inter.type === 'drawEdge') {
+            inter.currX = world.x;
+            inter.currY = world.y;
+            const hit = this.findTopmostNodeAt(world.x, world.y);
+            const srcNode = d.nodes.find(n => n.id === inter.sourceNodeId);
+            if (hit && srcNode) {
+                inter.hoverTargetId = hit.id;
+                inter.hoverTargetAnchor = this.resolvePerimeterAnchor(hit, world.x, world.y);
+                inter.forbidden = (srcNode.parentNodeId || null) !== (hit.parentNodeId || null);
+            } else {
+                inter.hoverTargetId = null;
+                inter.hoverTargetAnchor = null;
+                inter.forbidden = false;
+            }
+            this.renderOverlayLayer();
+            return;
+        }
+
+        if (inter.type === 'dragEdgeEnd') {
+            const edge = d.edges.find(ed => ed.id === inter.edgeId);
+            if (!edge) return;
+            const hitNode = this.findTopmostNodeAt(world.x, world.y);
+            const currentEndNodeId = inter.end === 'source' ? edge.sourceNodeId : edge.targetNodeId;
+            const otherEndNodeId = inter.end === 'source' ? edge.targetNodeId : edge.sourceNodeId;
+            const otherNode = d.nodes.find(n => n.id === otherEndNodeId);
+
+            // Allow re-targeting to another node in the same scope!
+            let targetNode = d.nodes.find(n => n.id === currentEndNodeId);
+            if (hitNode && otherNode && (hitNode.parentNodeId || null) === (otherNode.parentNodeId || null)) {
+                targetNode = hitNode;
+                if (inter.end === 'source') edge.sourceNodeId = hitNode.id;
+                else edge.targetNodeId = hitNode.id;
+            }
+
+            if (!targetNode) return;
+            const anchor = this.resolvePerimeterAnchor(targetNode, world.x, world.y);
+            if (inter.end === 'source') {
+                edge.sourceAnchorMode = anchor.mode;
+                edge.sourceAnchorX = anchor.normX;
+                edge.sourceAnchorY = anchor.normY;
+            } else {
+                edge.targetAnchorMode = anchor.mode;
+                edge.targetAnchorX = anchor.normX;
+                edge.targetAnchorY = anchor.normY;
+            }
+            inter.changed = true;
+            this.renderDiagramLayers();
+            this.renderOverlayLayer();
+            this.renderHtmlOverlay();
+        }
+    }
+
+    onPointerUp() {
+        if (!this.interaction) return;
+        const inter = this.interaction;
+        const d = this.store.diagram;
+        this.interaction = null;
+
+        if (inter.type === 'pan') {
+            this.updateCursorClass();
+            return;
+        }
+
+        if (inter.type === 'dragNode') {
+            if (inter.moved) {
+                this.store.commitDeferredUndo(inter.beforeSnapshot);
+            }
+            this.renderOverlayLayer();
+            return;
+        }
+
+        if (inter.type === 'resize' || inter.type === 'dragEdgeEnd' || inter.type === 'dragWaypoint' || inter.type === 'dragEdgeLabel') {
+            if (inter.changed) {
+                this.store.commitDeferredUndo(inter.beforeSnapshot);
+            }
+            this.renderOverlayLayer();
+            return;
+        }
+
+        if (inter.type === 'drawEdge') {
+            const srcNode = d.nodes.find(n => n.id === inter.sourceNodeId);
+            const tgtNode = inter.hoverTargetId ? d.nodes.find(n => n.id === inter.hoverTargetId) : null;
+            if (srcNode && tgtNode) {
+                this.tryCreateEdge(srcNode, tgtNode, inter.sourceAnchor, inter.hoverTargetAnchor);
+            }
+            this.pendingEdgeSource = null;
+            if (this.store.tool === 'edge') {
+                this.store.setTool('select');
+            }
+            this.renderOverlayLayer();
+        }
+    }
+
+    tryCreateEdge(srcNode, tgtNode, srcAnchor, tgtAnchor) {
+        if ((srcNode.parentNodeId || null) !== (tgtNode.parentNodeId || null)) {
+            showToast(t('edge.crossNestingDenied'), 'error');
+            return false;
+        }
+
+        const d = this.store.diagram;
+        const newEdge = {
+            id: createUuid(),
+            sourceNodeId: srcNode.id,
+            targetNodeId: tgtNode.id,
+            sourceAnchorMode: srcAnchor?.mode || 'auto',
+            sourceAnchorX: srcAnchor?.normX ?? null,
+            sourceAnchorY: srcAnchor?.normY ?? null,
+            targetAnchorMode: tgtAnchor?.mode || 'auto',
+            targetAnchorX: tgtAnchor?.normX ?? null,
+            targetAnchorY: tgtAnchor?.normY ?? null,
+            arrowType: d.defaultEdgeArrowType || 'forward',
+            curveType: d.defaultEdgeCurve || 'bezier',
+            lineStyle: d.defaultEdgeLineStyle || 'solid',
+            color: this.getThemeVar('--edge-default-color') || '#94a3b8',
+            strokeWidth: 2,
+            label: '',
+            waypointsJson: null,
+            labelPositionT: 0.5
+        };
+
+        this.store.mutate(diag => { diag.edges.push(newEdge); });
+        this.store.selectEdge(newEdge.id);
+        return true;
+    }
+
+    deleteEdgeWaypoint(edgeId, waypointIndex) {
+        this.store.mutate(diag => {
+            const edge = diag.edges.find(e => e.id === edgeId);
+            if (!edge) return;
+            const wps = parseWaypoints(edge);
+            if (waypointIndex >= 0 && waypointIndex < wps.length) {
+                wps.splice(waypointIndex, 1);
+                edge.waypointsJson = serializeWaypoints(wps);
+            }
+        });
+    }
+
+    insertEdgeWaypointAt(edgeId, insertIndex, worldX, worldY) {
+        const d = this.store.diagram;
+        if (!d) return;
+        const sx = snapValue(worldX, d.gridSize, d.gridSnapEnabled, this.ctrlHeld);
+        const sy = snapValue(worldY, d.gridSize, d.gridSnapEnabled, this.ctrlHeld);
+        this.store.mutate(diag => {
+            const edge = diag.edges.find(e => e.id === edgeId);
+            if (!edge) return;
+            const wps = parseWaypoints(edge);
+            wps.splice(Math.max(0, Math.min(wps.length, insertIndex)), 0, { x: sx, y: sy });
+            edge.waypointsJson = serializeWaypoints(wps);
+        });
+        this.store.selectEdge(edgeId);
+    }
+
+    resetEdgeWaypoints(edgeId) {
+        this.store.mutate(diag => {
+            const edge = diag.edges.find(e => e.id === edgeId);
+            if (!edge) return;
+            edge.waypointsJson = null;
+            edge.labelPositionT = 0.5;
+        });
+    }
+
+    toggleContainerCollapse(nodeId) {
+        const d = this.store.diagram;
+        if (!d) return;
+        const node = d.nodes.find(n => n.id === nodeId);
+        if (!node || node.nodeType !== 'container') return;
+
+        if (this.store.isEditMode()) {
+            this.store.mutate(diag => {
+                const target = diag.nodes.find(n => n.id === nodeId);
+                if (target) target.isCollapsed = !target.isCollapsed;
+            });
+        } else {
+            node.isCollapsed = !node.isCollapsed;
+            this.render();
+            this.callbacks.onViewCollapseToggle?.();
+        }
+    }
+
+    // =========================================================================
+    // FULL SVG RENDERING (Current Scope Only + Scaled Nested SVG Previews)
+    // =========================================================================
+    render() {
+        const d = this.store.diagram;
+        if (!d) return;
+
+        this.updateCursorClass();
+        this.updateBackgroundAndGrid();
+        this.updateViewportTransform();
+        this.renderDiagramLayers();
+        this.renderOverlayLayer();
+        this.renderHtmlOverlay();
+    }
+
+    updateBackgroundAndGrid() {
+        const d = this.store.diagram;
+        this.bgRect.setAttribute('fill', d.backgroundColor || 'transparent');
+
+        const gs = Math.max(8, d.gridSize || 20);
+        const dotPat = document.getElementById('grid-pattern-dots');
+        const linePat = document.getElementById('grid-pattern-lines');
+        dotPat.setAttribute('width', gs);
+        dotPat.setAttribute('height', gs);
+        linePat.setAttribute('width', gs);
+        linePat.setAttribute('height', gs);
+        linePat.querySelector('path').setAttribute('d', `M ${gs} 0 L 0 0 0 ${gs}`);
+
+        if (d.gridEnabled) {
+            this.gridRect.setAttribute('visibility', 'visible');
+            this.gridRect.setAttribute('fill', d.gridStyle === 'lines' ? 'url(#grid-pattern-lines)' : 'url(#grid-pattern-dots)');
+        } else {
+            this.gridRect.setAttribute('visibility', 'hidden');
+        }
+    }
+
+    updateViewportTransform() {
+        if (!this.store.diagram) return;
+        const vp = this.store.getCurrentViewport();
+        this.viewport.setAttribute('transform', `translate(${vp.x}, ${vp.y}) scale(${vp.zoom})`);
+    }
+
+    ensureArrowMarkers(allEdges) {
+        this.defs.querySelectorAll('[data-dynamic-def="1"]').forEach(el => el.remove());
+
+        const colors = new Set(allEdges.map(e => e.color || '#94a3b8'));
+        colors.add('#ef4444');
+        colors.add('#38bdf8');
+
+        for (const color of colors) {
+            const key = this.colorToKey(color);
+            const mEnd = svgEl('marker', {
+                id: `nm-arrow-end-${key}`,
+                viewBox: '0 0 10 10',
+                refX: '9',
+                refY: '5',
+                markerWidth: '7',
+                markerHeight: '7',
+                orient: 'auto',
+                'data-dynamic-def': '1'
+            });
+            mEnd.appendChild(svgEl('path', { d: 'M 0 1.2 L 9.2 5 L 0 8.8 z', fill: color }));
+            this.defs.appendChild(mEnd);
+
+            const mStart = svgEl('marker', {
+                id: `nm-arrow-start-${key}`,
+                viewBox: '0 0 10 10',
+                refX: '1',
+                refY: '5',
+                markerWidth: '7',
+                markerHeight: '7',
+                orient: 'auto',
+                'data-dynamic-def': '1'
+            });
+            mStart.appendChild(svgEl('path', { d: 'M 10 1.2 L 0.8 5 L 10 8.8 z', fill: color }));
+            this.defs.appendChild(mStart);
+        }
+    }
+
+    colorToKey(color) {
+        return String(color || 'default').replace(/[^a-zA-Z0-9]/g, '_');
+    }
+
+    renderDiagramLayers() {
+        const d = this.store.diagram;
+        if (!d) return;
+
+        this.layerContainers.replaceChildren();
+        this.layerEdges.replaceChildren();
+        this.layerNodes.replaceChildren();
+        this.edgeGeomCache.clear();
+
+        // Register markers for all diagram edges so nested scaled previews share markers seamlessly
+        this.ensureArrowMarkers(d.edges);
+
+        const scopeNodes = this.store.getScopeNodes()
+            .slice()
+            .sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
+        const nodeById = new Map(scopeNodes.map(n => [n.id, n]));
+        const scopeEdges = this.store.getScopeEdges();
+
+        // 1. Edges in active scope
+        const parallelMap = groupParallelEdges(scopeEdges);
+        for (const edge of scopeEdges) {
+            const src = nodeById.get(edge.sourceNodeId);
+            const tgt = nodeById.get(edge.targetNodeId);
+            if (!src || !tgt) continue;
+            const info = parallelMap.get(edge.id) || { index: 0, count: 1 };
+            const geom = computeEdgeGeometry(edge, src, tgt, info);
+            this.edgeGeomCache.set(edge.id, geom);
+            this.layerEdges.appendChild(this.buildEdgeSvgElement(edge, geom, false));
+        }
+
+        // 2. All nodes & containers in active scope (fixed outer bounds; zIndex order)
+        for (const n of scopeNodes) {
+            this.layerNodes.appendChild(this.buildNodeSvgElement(n, 0));
+        }
+    }
+
+    buildShapeElement(node, b, shapeAttrs) {
+        const shape = node.shape === 'container' ? 'rounded' : node.shape;
+        if (shape === 'ellipse') {
+            return svgEl('ellipse', { cx: b.x + b.w / 2, cy: b.y + b.h / 2, rx: b.w / 2, ry: b.h / 2, ...shapeAttrs });
+        }
+        if (shape === 'diamond') {
+            const pts = `${b.x + b.w / 2},${b.y} ${b.x + b.w},${b.y + b.h / 2} ${b.x + b.w / 2},${b.y + b.h} ${b.x},${b.y + b.h / 2}`;
+            return svgEl('polygon', { points: pts, ...shapeAttrs });
+        }
+        if (shape === 'pill') {
+            const r = Math.min(b.w, b.h) / 2;
+            return svgEl('rect', { x: b.x, y: b.y, width: b.w, height: b.h, rx: r, ry: r, ...shapeAttrs });
+        }
+        if (shape === 'rect') {
+            return svgEl('rect', { x: b.x, y: b.y, width: b.w, height: b.h, rx: 0, ry: 0, ...shapeAttrs });
+        }
+        const r = Math.min(node.borderRadius ?? 8, b.w / 2, b.h / 2);
+        return svgEl('rect', { x: b.x, y: b.y, width: b.w, height: b.h, rx: r, ry: r, ...shapeAttrs });
+    }
+
+    buildNodeSvgElement(node, depth = 0) {
+        const d = this.store.diagram;
+        const b = getEffectiveBox(node);
+        const isPreview = depth > 0;
+        const g = svgEl('g', isPreview ? {} : {
+            class: 'nm-node-group',
+            'data-node-id': node.id
+        });
+
+        const fill = (!node.fillColor || node.fillColor === 'transparent' || node.fillColor === 'none')
+            ? 'none'
+            : node.fillColor;
+        const stroke = node.borderStyle === 'none' ? 'none' : (node.borderColor || '#38bdf8');
+        const strokeWidth = node.borderStyle === 'none' ? 0 : (node.borderWidth ?? 2);
+        const dash = getStrokeDashArray(node.borderStyle, strokeWidth);
+
+        const shapeAttrs = {
+            fill,
+            stroke,
+            'stroke-width': strokeWidth,
+            'stroke-dasharray': dash
+        };
+
+        // ---------------------------------------------------------------------
+        // CONTAINER NODE (v2 Refactor):
+        // - Collapsed: IDENTICAL appearance to a normal node + refined corner child badge
+        // - Expanded: SAME fixed outer Width/Height + Scaled nested <svg viewBox> inside!
+        // ---------------------------------------------------------------------
+        if (node.nodeType === 'container') {
+            const directKids = getDirectChildren(d.nodes, node.id);
+            const totalDesc = getDescendantIds(d.nodes, node.id).size;
+
+            // Expanded Preview Mode (only if depth < MAX_PREVIEW_DEPTH and !isCollapsed)
+            if (!node.isCollapsed && depth < MAX_PREVIEW_DEPTH) {
+                const r = Math.min(node.borderRadius ?? 8, b.w / 2, b.h / 2);
+                g.appendChild(svgEl('rect', { x: b.x, y: b.y, width: b.w, height: b.h, rx: r, ry: r, ...shapeAttrs }));
+
+                const headerH = Math.min(30, b.h * 0.38);
+                // Subtle header divider
+                g.appendChild(svgEl('line', {
+                    x1: b.x, y1: b.y + headerH, x2: b.x + b.w, y2: b.y + headerH,
+                    stroke: stroke === 'none' ? 'rgba(148,163,184,0.35)' : stroke,
+                    'stroke-width': 1,
+                    opacity: 0.45
+                }));
+
+                // Header controls (only interactive at depth 0)
+                let titleLeft = b.x + 10;
+                if (!isPreview) {
+                    const toggleG = svgEl('g', { 'data-collapse-node-id': node.id, style: 'cursor:pointer' });
+                    toggleG.appendChild(svgEl('rect', {
+                        x: b.x + 6, y: b.y + (headerH - 18) / 2, width: 18, height: 18, rx: 4,
+                        fill: 'rgba(148,163,184,0.18)'
+                    }));
+                    toggleG.appendChild(svgEl('path', {
+                        d: `M ${b.x + 11} ${b.y + headerH / 2 - 2} L ${b.x + 15} ${b.y + headerH / 2 + 2} L ${b.x + 19} ${b.y + headerH / 2 - 2}`,
+                        fill: 'none', stroke: node.textColor || '#f1f5f9', 'stroke-width': 1.6, 'stroke-linecap': 'round'
+                    }));
+                    g.appendChild(toggleG);
+                    titleLeft = b.x + 30;
+
+                    // Enter subflow drill-down icon button on top-right
+                    const enterG = svgEl('g', { 'data-enter-scope-id': node.id, style: 'cursor:pointer' });
+                    const ex = b.x + b.w - 24;
+                    const ey = b.y + (headerH - 18) / 2;
+                    enterG.appendChild(svgEl('rect', {
+                        x: ex, y: ey, width: 18, height: 18, rx: 4,
+                        fill: 'rgba(56,189,248,0.2)'
+                    }));
+                    enterG.appendChild(svgEl('path', {
+                        d: `M ${ex + 6} ${ey + 12} L ${ex + 12} ${ey + 6} M ${ex + 8} ${ey + 6} H ${ex + 12} V ${ey + 10}`,
+                        fill: 'none', stroke: node.textColor || '#f1f5f9', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'
+                    }));
+                    g.appendChild(enterG);
+                }
+
+                // Header title (clipped neatly)
+                const titleEl = svgEl('text', {
+                    x: titleLeft,
+                    y: b.y + headerH / 2 + 4.5,
+                    fill: node.textColor || '#f1f5f9',
+                    'font-size': Math.min(node.fontSize || 14, 14),
+                    'font-weight': '600',
+                    'pointer-events': 'none'
+                });
+                const maxChars = Math.max(4, Math.floor((b.w - (isPreview ? 20 : 62)) / 8.5));
+                const rawTitle = node.title || t('node.defaultContainerTitle');
+                titleEl.textContent = rawTitle.length > maxChars ? rawTitle.slice(0, maxChars - 1) + '…' : rawTitle;
+                g.appendChild(titleEl);
+
+                // Inner Scaled SVG Viewport (vector proportional fit!)
+                const innerX = b.x + 6;
+                const innerY = b.y + headerH + 4;
+                const innerW = Math.max(20, b.w - 12);
+                const innerH = Math.max(16, b.h - headerH - 10);
+
+                // Subtle recessed preview background
+                g.appendChild(svgEl('rect', {
+                    x: innerX, y: innerY, width: innerW, height: innerH, rx: Math.max(2, r - 3),
+                    fill: 'rgba(15,23,42,0.22)',
+                    'pointer-events': 'none'
+                }));
+
+                if (directKids.length === 0) {
+                    const emptyTxt = svgEl('text', {
+                        x: innerX + innerW / 2,
+                        y: innerY + innerH / 2 + 4,
+                        'text-anchor': 'middle',
+                        fill: this.getThemeVar('--text-muted') || '#64748b',
+                        'font-size': 11,
+                        'pointer-events': 'none'
+                    });
+                    emptyTxt.textContent = t('container.emptyHint');
+                    g.appendChild(emptyTxt);
+                } else {
+                    const childIds = new Set(directKids.map(c => c.id));
+                    const childEdges = d.edges.filter(e => childIds.has(e.sourceNodeId) && childIds.has(e.targetNodeId));
+                    const bbox = computeNodesBoundingBox(directKids, childEdges);
+
+                    const nestedSvg = svgEl('svg', {
+                        x: innerX,
+                        y: innerY,
+                        width: innerW,
+                        height: innerH,
+                        viewBox: `${bbox.x} ${bbox.y} ${bbox.w} ${bbox.h}`,
+                        preserveAspectRatio: 'xMidYMid meet',
+                        'pointer-events': 'none'
+                    });
+
+                    const childById = new Map(directKids.map(c => [c.id, c]));
+                    const childPar = groupParallelEdges(childEdges);
+                    for (const ce of childEdges) {
+                        const cs = childById.get(ce.sourceNodeId);
+                        const ct = childById.get(ce.targetNodeId);
+                        if (!cs || !ct) continue;
+                        const cGeom = computeEdgeGeometry(ce, cs, ct, childPar.get(ce.id));
+                        nestedSvg.appendChild(this.buildEdgeSvgElement(ce, cGeom, true));
+                    }
+
+                    const sortedKids = directKids.slice().sort((a, c) => (a.zIndex || 0) - (c.zIndex || 0));
+                    for (const kid of sortedKids) {
+                        nestedSvg.appendChild(this.buildNodeSvgElement(kid, depth + 1));
+                    }
+
+                    g.appendChild(nestedSvg);
+                }
+
+                return g;
+            }
+
+            // Collapsed Container (or depth >= MAX_PREVIEW_DEPTH): Normal Node Appearance + Refined Corner Badge
+            g.appendChild(this.buildShapeElement(node, b, shapeAttrs));
+            this.appendNodeText(g, node, b, b.y, b.h);
+
+            if (node.showChildBadge !== false) {
+                const badgeTextStr = `▣ ${totalDesc}`;
+                const badgeW = Math.max(36, measureTextWidth(badgeTextStr, 10.5) + 12);
+                const badgeH = 18;
+                const bx = b.x + b.w - badgeW - 6;
+                const by = b.y + b.h - badgeH - 6;
+                const badgeG = svgEl('g', isPreview ? { 'pointer-events': 'none' } : {
+                    'data-collapse-node-id': node.id,
+                    style: 'cursor:pointer'
+                });
+                badgeG.appendChild(svgEl('rect', {
+                    x: bx, y: by, width: badgeW, height: badgeH, rx: 9,
+                    fill: 'rgba(56,189,248,0.2)',
+                    stroke: 'rgba(56,189,248,0.55)',
+                    'stroke-width': 1
+                }));
+                const bt = svgEl('text', {
+                    x: bx + badgeW / 2,
+                    y: by + 12.5,
+                    'text-anchor': 'middle',
+                    fill: node.textColor || '#f1f5f9',
+                    'font-size': 10.5,
+                    'font-weight': '600',
+                    'pointer-events': 'none'
+                });
+                bt.textContent = badgeTextStr;
+                badgeG.appendChild(bt);
+                g.appendChild(badgeG);
+            }
+
+            return g;
+        }
+
+        // Regular Node & Image Node
+        g.appendChild(this.buildShapeElement(node, b, shapeAttrs));
+
+        const imgUrl = this.getImageUrl(node);
+        const hasTitle = Boolean(node.title && node.title.trim().length > 0);
+        let textAreaTop = b.y;
+        let textAreaHeight = b.h;
+
+        if (imgUrl) {
+            const clipId = `nm-clip-${depth}-${node.id.replace(/[^a-zA-Z0-9]/g, '')}`;
+            const cp = svgEl('clipPath', { id: clipId, 'data-dynamic-def': '1' });
+            const pad = Math.max(2, strokeWidth);
+            const imgH = hasTitle ? Math.max(24, b.h * 0.68 - pad) : Math.max(24, b.h - pad * 2);
+            const imgW = Math.max(24, b.w - pad * 2);
+            const r = node.shape === 'rect' ? 0 : Math.max(0, (node.borderRadius ?? 8) - 2);
+            cp.appendChild(svgEl('rect', { x: b.x + pad, y: b.y + pad, width: imgW, height: imgH, rx: r, ry: r }));
+            this.defs.appendChild(cp);
+
+            g.appendChild(svgEl('image', {
+                href: imgUrl,
+                x: b.x + pad,
+                y: b.y + pad,
+                width: imgW,
+                height: imgH,
+                preserveAspectRatio: node.imageFit === 'cover' ? 'xMidYMid slice' : 'xMidYMid meet',
+                'clip-path': `url(#${clipId})`,
+                'pointer-events': 'none'
+            }));
+
+            textAreaTop = b.y + pad + imgH;
+            textAreaHeight = Math.max(20, b.y + b.h - textAreaTop);
+        }
+
+        if (hasTitle) {
+            this.appendNodeText(g, node, b, textAreaTop, textAreaHeight);
+        }
+
+        if (!isPreview && node.content && node.content.trim().length > 0) {
+            g.appendChild(svgEl('circle', {
+                cx: b.x + b.w - 10,
+                cy: b.y + 10,
+                r: 3.2,
+                fill: 'var(--accent)',
+                opacity: 0.85,
+                'pointer-events': 'none'
+            }));
+        }
+
+        return g;
+    }
+
+    appendNodeText(g, node, b, areaTop, areaHeight) {
+        if (!node.title || !node.title.trim()) return;
+        const fontSize = node.fontSize || 14;
+        const lineHeight = fontSize * 1.32;
+        const horizPad = node.shape === 'diamond' ? b.w * 0.28 : (node.shape === 'ellipse' ? b.w * 0.16 : 14);
+        const maxTextW = Math.max(32, b.w - horizPad * 2);
+        const maxLines = Math.max(1, Math.floor((areaHeight - 8) / lineHeight));
+        const lines = wrapTextLines(node.title, maxTextW, fontSize, maxLines);
+
+        const totalTextH = lines.length * lineHeight;
+        const startY = areaTop + (areaHeight - totalTextH) / 2 + fontSize * 0.85;
+
+        const textEl = svgEl('text', {
+            x: b.x + b.w / 2,
+            y: startY,
+            'text-anchor': 'middle',
+            fill: node.textColor || '#f1f5f9',
+            'font-size': fontSize,
+            'font-weight': '500',
+            'pointer-events': 'none'
+        });
+
+        lines.forEach((line, idx) => {
+            const tspan = svgEl('tspan', {
+                x: b.x + b.w / 2,
+                dy: idx === 0 ? 0 : lineHeight
+            });
+            tspan.textContent = line;
+            textEl.appendChild(tspan);
+        });
+        g.appendChild(textEl);
+    }
+
+    buildEdgeSvgElement(edge, geom, isPreview = false) {
+        const g = svgEl('g', isPreview ? {} : { 'data-edge-id': edge.id });
+
+        const color = edge.color || '#94a3b8';
+        const sw = edge.strokeWidth || 2;
+        const dash = getStrokeDashArray(edge.lineStyle, sw);
+        const key = this.colorToKey(color);
+        const isSelected = !isPreview && this.store.selectedEdgeId === edge.id;
+
+        if (!isPreview) {
+            g.appendChild(svgEl('path', {
+                d: geom.d,
+                fill: 'none',
+                stroke: 'transparent',
+                'stroke-width': Math.max(14, sw + 10),
+                class: 'nm-edge-hit'
+            }));
+        }
+
+        if (isSelected) {
+            g.appendChild(svgEl('path', {
+                d: geom.d,
+                fill: 'none',
+                stroke: 'var(--accent)',
+                'stroke-width': sw + 5,
+                opacity: 0.35,
+                'pointer-events': 'none'
+            }));
+        }
+
+        const pathAttrs = {
+            d: geom.d,
+            fill: 'none',
+            stroke: color,
+            'stroke-width': sw,
+            'stroke-dasharray': dash,
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'round',
+            'pointer-events': 'none'
+        };
+
+        if (edge.arrowType === 'forward' || edge.arrowType === 'both') {
+            pathAttrs['marker-end'] = `url(#nm-arrow-end-${key})`;
+        }
+        if (edge.arrowType === 'backward' || edge.arrowType === 'both') {
+            pathAttrs['marker-start'] = `url(#nm-arrow-start-${key})`;
+        }
+
+        g.appendChild(svgEl('path', pathAttrs));
+
+        // Edge Label Badge (draggable along curve when edge is selected in Edit Mode!)
+        if (edge.label && edge.label.trim().length > 0) {
+            const fontSize = 12;
+            const textW = measureTextWidth(edge.label, fontSize);
+            const boxW = textW + 16;
+            const boxH = 22;
+            const labelG = svgEl('g', isPreview ? { 'pointer-events': 'none' } : {
+                'data-edge-label-id': edge.id,
+                style: isSelected && this.store.isEditMode() ? 'cursor:grab' : 'cursor:pointer'
+            });
+            labelG.appendChild(svgEl('rect', {
+                x: geom.labelX - boxW / 2,
+                y: geom.labelY - boxH / 2,
+                width: boxW,
+                height: boxH,
+                rx: 5,
+                fill: this.getThemeVar('--edge-label-bg') || 'rgba(15,23,42,0.9)',
+                stroke: isSelected ? 'var(--accent)' : color,
+                'stroke-width': isSelected ? 1.5 : 0.9
+            }));
+            const lbl = svgEl('text', {
+                x: geom.labelX,
+                y: geom.labelY + 4,
+                'text-anchor': 'middle',
+                fill: this.getThemeVar('--text-primary') || '#f1f5f9',
+                'font-size': fontSize,
+                'font-weight': '500',
+                'pointer-events': 'none'
+            });
+            lbl.textContent = edge.label;
+            labelG.appendChild(lbl);
+            g.appendChild(labelG);
+        }
+
+        return g;
+    }
+
+    renderOverlayLayer() {
+        this.layerOverlay.replaceChildren();
+        const d = this.store.diagram;
+        if (!d || !this.store.isEditMode()) return;
+
+        const vp = this.store.getCurrentViewport();
+        const zoom = vp.zoom || 1;
+
+        // 0. Ghost Preview (Change 1) for node / container / image placement tools
+        if (this.ghostCursor && !this.interaction && (this.store.tool === 'node' || this.store.tool === 'container' || this.store.tool === 'image')) {
+            const box = this.getPlacementBox(this.store.tool, this.ghostCursor.worldX, this.ghostCursor.worldY, this.ghostCursor.ctrlKey);
+            const ghostG = svgEl('g', { 'pointer-events': 'none' });
+            ghostG.appendChild(svgEl('rect', {
+                x: box.x, y: box.y, width: box.w, height: box.h, rx: 8, ry: 8,
+                fill: 'rgba(56, 189, 248, 0.14)',
+                stroke: 'var(--accent)',
+                'stroke-width': 2 / zoom,
+                'stroke-dasharray': `${6 / zoom} ${4 / zoom}`
+            }));
+
+            const coordLabel = `${Math.round(box.x)}, ${Math.round(box.y)} · ${box.w}×${box.h}`;
+            const fs = 11 / zoom;
+            const badgeW = (coordLabel.length * 6.5 + 14) / zoom;
+            const badgeH = 19 / zoom;
+            const bx = box.x + box.w - badgeW;
+            const by = box.y + box.h + 6 / zoom;
+            ghostG.appendChild(svgEl('rect', {
+                x: bx, y: by, width: badgeW, height: badgeH, rx: 4 / zoom,
+                fill: this.getThemeVar('--bg-surface') || '#0f172a',
+                stroke: 'var(--accent)',
+                'stroke-width': 1 / zoom,
+                opacity: 0.92
+            }));
+            const ct = svgEl('text', {
+                x: bx + badgeW / 2,
+                y: by + 13 / zoom,
+                'text-anchor': 'middle',
+                fill: this.getThemeVar('--text-primary') || '#f1f5f9',
+                'font-size': fs,
+                'font-weight': '600'
+            });
+            ct.textContent = coordLabel;
+            ghostG.appendChild(ct);
+
+            this.layerOverlay.appendChild(ghostG);
+        }
+
+        // 1. Selected Node highlight box + 8 Resize Handles + 4 Default Ports
+        if (this.store.selectedNodeId) {
+            const node = this.store.getScopeNodes().find(n => n.id === this.store.selectedNodeId);
+            if (node) {
+                const b = getEffectiveBox(node);
+                this.layerOverlay.appendChild(svgEl('rect', {
+                    x: b.x - 3, y: b.y - 3, width: b.w + 6, height: b.h + 6,
+                    rx: 6, fill: 'none', stroke: 'var(--accent)', 'stroke-width': 1.8 / zoom,
+                    'stroke-dasharray': `${5 / zoom} ${3 / zoom}`, 'pointer-events': 'none'
+                }));
+
+                const hs = 8 / zoom;
+                const handles = [
+                    { id: 'nw', x: b.x, y: b.y, cur: 'nwse-resize' },
+                    { id: 'n', x: b.x + b.w / 2, y: b.y, cur: 'ns-resize' },
+                    { id: 'ne', x: b.x + b.w, y: b.y, cur: 'nesw-resize' },
+                    { id: 'e', x: b.x + b.w, y: b.y + b.h / 2, cur: 'ew-resize' },
+                    { id: 'se', x: b.x + b.w, y: b.y + b.h, cur: 'nwse-resize' },
+                    { id: 's', x: b.x + b.w / 2, y: b.y + b.h, cur: 'ns-resize' },
+                    { id: 'sw', x: b.x, y: b.y + b.h, cur: 'nesw-resize' },
+                    { id: 'w', x: b.x, y: b.y + b.h / 2, cur: 'ew-resize' }
+                ];
+                for (const h of handles) {
+                    this.layerOverlay.appendChild(svgEl('rect', {
+                        x: h.x - hs / 2, y: h.y - hs / 2, width: hs, height: hs, rx: 1.5 / zoom,
+                        class: 'nm-resize-handle',
+                        'stroke-width': 2 / zoom,
+                        'data-resize-handle': h.id,
+                        style: `cursor:${h.cur}`
+                    }));
+                }
+
+                const portR = 5.5 / zoom;
+                const portOffset = 14 / zoom;
+                const ports = getDefaultPorts(node);
+                const offsets = {
+                    top: { dx: 0, dy: -portOffset },
+                    right: { dx: portOffset, dy: 0 },
+                    bottom: { dx: 0, dy: portOffset },
+                    left: { dx: -portOffset, dy: 0 }
+                };
+                for (const p of ports) {
+                    const off = offsets[p.mode];
+                    this.layerOverlay.appendChild(svgEl('circle', {
+                        cx: p.x + off.dx,
+                        cy: p.y + off.dy,
+                        r: portR,
+                        class: 'nm-port-handle',
+                        'stroke-width': 2 / zoom,
+                        'data-port-node-id': node.id,
+                        'data-port-mode': p.mode
+                    }));
+                }
+            }
+        }
+
+        // 2. Selected Edge: Endpoint Handles + Existing Waypoint Handles + Ghost '+' Insert Handles!
+        if (this.store.selectedEdgeId) {
+            const edge = d.edges.find(e => e.id === this.store.selectedEdgeId);
+            const geom = this.edgeGeomCache.get(this.store.selectedEdgeId);
+            if (edge && geom) {
+                const r = 6 / zoom;
+
+                // Ghost '+' insert handles at segment midpoints
+                for (const mid of geom.segmentMidpoints || []) {
+                    const plusG = svgEl('g', {
+                        'data-insert-waypoint-index': mid.insertIndex,
+                        style: 'cursor:copy',
+                        opacity: 0.82
+                    });
+                    plusG.appendChild(svgEl('circle', {
+                        cx: mid.x, cy: mid.y, r: 7.5 / zoom,
+                        fill: this.getThemeVar('--bg-surface') || '#0f172a',
+                        stroke: '#38bdf8',
+                        'stroke-width': 1.5 / zoom,
+                        'stroke-dasharray': `${2 / zoom} ${2 / zoom}`
+                    }));
+                    const arm = 3.2 / zoom;
+                    plusG.appendChild(svgEl('path', {
+                        d: `M ${mid.x - arm} ${mid.y} H ${mid.x + arm} M ${mid.x} ${mid.y - arm} V ${mid.y + arm}`,
+                        stroke: '#38bdf8',
+                        'stroke-width': 1.6 / zoom,
+                        'stroke-linecap': 'round',
+                        'pointer-events': 'none'
+                    }));
+                    this.layerOverlay.appendChild(plusG);
+                }
+
+                // Existing draggable waypoint handles
+                (geom.waypoints || []).forEach((wp, idx) => {
+                    this.layerOverlay.appendChild(svgEl('circle', {
+                        cx: wp.x, cy: wp.y, r: 6.5 / zoom,
+                        fill: '#f59e0b',
+                        stroke: '#ffffff',
+                        'stroke-width': 2 / zoom,
+                        style: 'cursor:move',
+                        'data-waypoint-index': idx,
+                        'data-waypoint-edge-id': edge.id
+                    }));
+                });
+
+                // Source & Target endpoint handles
+                this.layerOverlay.appendChild(svgEl('circle', {
+                    cx: geom.startPoint.x, cy: geom.startPoint.y, r,
+                    fill: '#38bdf8', stroke: '#ffffff', 'stroke-width': 2 / zoom,
+                    style: 'cursor:grab', 'data-edge-end': 'source'
+                }));
+                this.layerOverlay.appendChild(svgEl('circle', {
+                    cx: geom.endPoint.x, cy: geom.endPoint.y, r,
+                    fill: '#818cf8', stroke: '#ffffff', 'stroke-width': 2 / zoom,
+                    style: 'cursor:grab', 'data-edge-end': 'target'
+                }));
+            }
+        }
+
+        // 3. Active Edge Drawing Preview
+        if (this.interaction?.type === 'drawEdge') {
+            const inter = this.interaction;
+            const endX = inter.hoverTargetAnchor ? inter.hoverTargetAnchor.x : inter.currX;
+            const endY = inter.hoverTargetAnchor ? inter.hoverTargetAnchor.y : inter.currY;
+            const color = inter.forbidden ? '#ef4444' : '#38bdf8';
+            const key = this.colorToKey(color);
+
+            this.layerOverlay.appendChild(svgEl('line', {
+                x1: inter.sourceAnchor.x, y1: inter.sourceAnchor.y,
+                x2: endX, y2: endY,
+                stroke: color,
+                'stroke-width': 2.4 / zoom,
+                'stroke-dasharray': inter.forbidden ? `${6 / zoom} ${4 / zoom}` : `${4 / zoom} ${3 / zoom}`,
+                'marker-end': `url(#nm-arrow-end-${key})`,
+                'pointer-events': 'none'
+            }));
+
+            if (inter.hoverTargetAnchor) {
+                this.layerOverlay.appendChild(svgEl('circle', {
+                    cx: endX, cy: endY, r: 6 / zoom,
+                    fill: color, stroke: '#fff', 'stroke-width': 2 / zoom, 'pointer-events': 'none'
+                }));
+            }
+        }
+
+        // 4. Perimeter hover indicator in Edge mode
+        if (!this.interaction && this.hoverPortHint && (this.store.tool === 'edge' || this.pendingEdgeSource)) {
+            this.layerOverlay.appendChild(svgEl('circle', {
+                cx: this.hoverPortHint.x,
+                cy: this.hoverPortHint.y,
+                r: 5.5 / zoom,
+                fill: '#38bdf8',
+                stroke: '#fff',
+                'stroke-width': 1.8 / zoom,
+                'pointer-events': 'none'
+            }));
+        }
+    }
+
+    renderHtmlOverlay() {
+        this.htmlOverlay.replaceChildren();
+        const d = this.store.diagram;
+        if (!d || !this.store.isEditMode()) return;
+
+        // Selected Node Floating Action Ring
+        if (this.store.selectedNodeId) {
+            const node = this.store.getScopeNodes().find(n => n.id === this.store.selectedNodeId);
+            if (!node) return;
+            const b = getEffectiveBox(node);
+            const topCenter = this.worldToStage(b.x + b.w / 2, b.y);
+            const bottomCenter = this.worldToStage(b.x + b.w / 2, b.y + b.h);
+
+            const topBar = document.createElement('div');
+            topBar.className = 'nm-action-ring';
+            topBar.style.left = `${topCenter.x}px`;
+            topBar.style.top = `${Math.max(46, topCenter.y - 18)}px`;
+
+            const addBtn = (bar, label, onClick, isDanger = false) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = isDanger ? 'nm-ring-btn nm-ring-btn-danger' : 'nm-ring-btn';
+                btn.textContent = label;
+                btn.addEventListener('click', (ev) => { ev.stopPropagation(); onClick(); });
+                bar.appendChild(btn);
+            };
+
+            if (node.nodeType === 'container') {
+                addBtn(topBar, t('ring.enterScope'), () => this.enterScopeAndFitIfNeeded(node.id));
+                addBtn(topBar, node.isCollapsed ? t('ring.expandPreview') : t('ring.collapsePreview'), () => this.toggleContainerCollapse(node.id));
+                addBtn(topBar, t('ring.addChild'), () => this.addChildToContainer(node.id));
+            }
+            addBtn(topBar, t('ring.edit'), () => this.callbacks.openNodeModal?.(node.id));
+            addBtn(topBar, t('ring.connect'), () => this.startEdgeFromNode(node.id));
+            if (node.parentNodeId) {
+                addBtn(topBar, t('ring.moveUpScope'), () => this.moveNodeToParentScope(node.id));
+            }
+            this.htmlOverlay.appendChild(topBar);
+
+            const bottomBar = document.createElement('div');
+            bottomBar.className = 'nm-action-ring nm-action-ring-bottom';
+            bottomBar.style.left = `${bottomCenter.x}px`;
+            bottomBar.style.top = `${bottomCenter.y + 18}px`;
+
+            addBtn(bottomBar, t('ring.duplicate'), () => this.callbacks.duplicateNodeTree?.(node.id));
+            addBtn(bottomBar, t('ring.bringFront'), () => {
+                this.store.mutate(diag => {
+                    const target = diag.nodes.find(n => n.id === node.id);
+                    if (target) target.zIndex = this.store.getNextZIndex();
+                });
+            });
+            addBtn(bottomBar, t('ring.sendBack'), () => {
+                this.store.mutate(diag => {
+                    const target = diag.nodes.find(n => n.id === node.id);
+                    if (target) target.zIndex = this.store.getMinZIndex();
+                });
+            });
+            addBtn(bottomBar, t('ring.delete'), () => this.requestDeleteNode(node.id), true);
+            this.htmlOverlay.appendChild(bottomBar);
+            return;
+        }
+
+        // Selected Edge Floating Action Bar
+        if (this.store.selectedEdgeId) {
+            const edge = d.edges.find(e => e.id === this.store.selectedEdgeId);
+            const geom = this.edgeGeomCache.get(this.store.selectedEdgeId);
+            if (!edge || !geom) return;
+
+            const pos = this.worldToStage(geom.labelX, geom.labelY);
+            const bar = document.createElement('div');
+            bar.className = 'nm-action-ring';
+            bar.style.left = `${pos.x}px`;
+            bar.style.top = `${Math.max(46, pos.y - 24)}px`;
+
+            const editBtn = document.createElement('button');
+            editBtn.type = 'button';
+            editBtn.className = 'nm-ring-btn';
+            editBtn.textContent = t('ring.edit');
+            editBtn.addEventListener('click', (ev) => { ev.stopPropagation(); this.callbacks.openEdgeModal?.(edge.id); });
+
+            const resetBtn = document.createElement('button');
+            resetBtn.type = 'button';
+            resetBtn.className = 'nm-ring-btn';
+            resetBtn.textContent = t('edge.resetPath');
+            resetBtn.addEventListener('click', (ev) => { ev.stopPropagation(); this.resetEdgeWaypoints(edge.id); });
+
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'nm-ring-btn nm-ring-btn-danger';
+            delBtn.textContent = t('ring.delete');
+            delBtn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                this.store.mutate(diag => {
+                    diag.edges = diag.edges.filter(ed => ed.id !== edge.id);
+                });
+                this.store.clearSelection();
+            });
+
+            bar.append(editBtn, resetBtn, delBtn);
+            this.htmlOverlay.appendChild(bar);
+        }
+    }
+
+    // Add child directly inside container's local coordinate space (centered nicely)
+    addChildToContainer(containerId) {
+        const d = this.store.diagram;
+        const parent = d?.nodes.find(n => n.id === containerId && n.nodeType === 'container');
+        if (!parent) return;
+
+        const existingChildren = getDirectChildren(d.nodes, containerId);
+        const col = existingChildren.length % 3;
+        const row = Math.floor(existingChildren.length / 3);
+        const newNode = {
+            id: createUuid(),
+            parentNodeId: containerId,
+            nodeType: 'node',
+            shape: 'rounded',
+            title: t('node.defaultTitle'),
+            content: '',
+            imageSourceType: 'none',
+            imageFileName: null,
+            imageExternalUrl: null,
+            imageFit: 'contain',
+            posX: 40 + col * 220,
+            posY: 40 + row * 120,
+            width: 180,
+            height: 76,
+            zIndex: this.store.getNextZIndex(containerId),
+            fillColor: this.getThemeVar('--node-default-fill') || '#1e293b',
+            textColor: this.getThemeVar('--node-default-text') || '#f1f5f9',
+            borderColor: this.getThemeVar('--node-default-border') || '#38bdf8',
+            borderWidth: 2,
+            borderStyle: 'solid',
+            borderRadius: 8,
+            fontSize: 14,
+            isCollapsed: false,
+            collapsedWidth: null,
+            collapsedHeight: null,
+            innerViewX: 0,
+            innerViewY: 0,
+            innerViewZoom: 1.0,
+            showChildBadge: true
+        };
+
+        this.store.mutate(diag => { diag.nodes.push(newNode); });
+        showToast(t('container.childAdded'), 'success');
+    }
+
+    moveNodeToTargetScope(nodeId, targetParentId) {
+        const d = this.store.diagram;
+        if (!d) return;
+        const node = d.nodes.find(n => n.id === nodeId);
+        if (!node) return;
+        const cleanTarget = targetParentId || null;
+        if ((node.parentNodeId || null) === cleanTarget) return;
+
+        // Place near target scope center / offset from existing siblings
+        const targetSiblings = getDirectChildren(d.nodes, cleanTarget);
+        let newX = 120, newY = 100;
+        if (targetSiblings.length > 0) {
+            const box = computeNodesBoundingBox(targetSiblings);
+            newX = Math.round(box.x + box.w + 30);
+            newY = Math.round(box.y + 30);
+        }
+
+        this.store.mutate(diag => {
+            const target = diag.nodes.find(n => n.id === nodeId);
+            if (!target) return;
+            target.parentNodeId = cleanTarget;
+            target.posX = newX;
+            target.posY = newY;
+            target.zIndex = this.store.getNextZIndex(cleanTarget);
+
+            const before = diag.edges.length;
+            diag.edges = diag.edges.filter(ed => {
+                const s = diag.nodes.find(n => n.id === ed.sourceNodeId);
+                const tg = diag.nodes.find(n => n.id === ed.targetNodeId);
+                return s && tg && (s.parentNodeId || null) === (tg.parentNodeId || null);
+            });
+            if (diag.edges.length < before) {
+                showToast(t('edge.crossNestingDenied'), 'warning');
+            }
+        });
+        showToast(t('node.movedToScope'), 'success');
+    }
+
+    moveNodeToParentScope(nodeId) {
+        const d = this.store.diagram;
+        const node = d?.nodes.find(n => n.id === nodeId);
+        if (!node || !node.parentNodeId) return;
+        const parent = d.nodes.find(n => n.id === node.parentNodeId);
+        this.moveNodeToTargetScope(nodeId, parent ? (parent.parentNodeId || null) : null);
+    }
+
+    requestDeleteNode(nodeId) {
+        const d = this.store.diagram;
+        const node = d?.nodes.find(n => n.id === nodeId);
+        if (!node) return;
+
+        const descendants = node.nodeType === 'container' ? getDescendantIds(d.nodes, nodeId) : new Set();
+        const executeDelete = () => {
+            const toRemove = new Set([nodeId, ...descendants]);
+            this.store.mutate(diag => {
+                diag.edges = diag.edges.filter(e => !toRemove.has(e.sourceNodeId) && !toRemove.has(e.targetNodeId));
+                diag.nodes = diag.nodes.filter(n => !toRemove.has(n.id));
+            });
+            this.store.clearSelection();
+        };
+
+        if (descendants.size > 0 && this.callbacks.confirmDeleteContainer) {
+            this.callbacks.confirmDeleteContainer(descendants.size, executeDelete);
+        } else {
+            executeDelete();
+        }
+    }
+}

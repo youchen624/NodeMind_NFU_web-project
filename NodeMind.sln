@@ -1,0 +1,24 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.10.35027.167
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NodeMind", "NodeMind\NodeMind.csproj", "{8F9A6C42-3B51-4D87-A9E4-12C6B8D73E10}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{8F9A6C42-3B51-4D87-A9E4-12C6B8D73E10}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{8F9A6C42-3B51-4D87-A9E4-12C6B8D73E10}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{8F9A6C42-3B51-4D87-A9E4-12C6B8D73E10}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{8F9A6C42-3B51-4D87-A9E4-12C6B8D73E10}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {E41D72F0-6B94-4A1E-B7C5-3D28E19A4F02}
+	EndGlobalSection
+EndGlobal

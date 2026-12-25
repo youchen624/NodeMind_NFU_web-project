@@ -1,0 +1,56 @@
+@{
+    ViewData["Title"] = "登入 - 圖網 NodeMind";
+}
+
+<div class="nm-auth-page" data-auth-mode="login">
+    <div class="nm-auth-topbar">
+        <div class="nm-logo">
+            <svg class="nm-logo-icon" viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
+                <line x1="7" y1="8" x2="21" y2="7" stroke="currentColor" stroke-width="2" opacity="0.65" />
+                <line x1="7" y1="8" x2="14" y2="21" stroke="currentColor" stroke-width="2" opacity="0.65" />
+                <line x1="21" y1="7" x2="14" y2="21" stroke="currentColor" stroke-width="2" opacity="0.65" />
+                <circle cx="7" cy="8" r="3.6" fill="var(--accent)" />
+                <circle cx="21" cy="7" r="3.2" fill="var(--accent-secondary)" />
+                <circle cx="14" cy="21" r="3.8" fill="var(--accent)" />
+            </svg>
+            <span class="nm-logo-text" data-i18n="app.brand">圖網 NodeMind</span>
+        </div>
+        <div class="nm-auth-toggles">
+            <button type="button" class="nm-icon-btn" id="btn-auth-theme" data-i18n-title="nav.toggleTheme">
+                <svg viewBox="0 0 20 20" width="16" height="16"><path d="M10 3a7 7 0 107 7 5.5 5.5 0 01-7-7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="nm-btn nm-btn-lang" id="btn-auth-lang">繁中</button>
+        </div>
+    </div>
+
+    <div class="nm-auth-card">
+        <h1 data-i18n="auth.loginTitle">登入圖網 NodeMind</h1>
+        <p class="nm-auth-subtitle" data-i18n="auth.loginSubtitle">SVG 規劃與心智圖安全工作區</p>
+
+        <div id="auth-error-box" class="nm-alert nm-alert-danger" hidden></div>
+        <div id="auth-takeover-box" style="margin-bottom:14px;" hidden>
+            <button type="button" class="nm-btn nm-btn-danger nm-btn-block" id="btn-force-takeover" data-i18n="auth.forceTakeoverBtn">強制登出舊裝置並登入</button>
+        </div>
+
+        <form id="login-form" class="nm-form" novalidate>
+            <div class="nm-field">
+                <label for="login-identifier" data-i18n="auth.identifier">帳號或電子郵件</label>
+                <input id="login-identifier" name="identifier" type="text" class="nm-input" required autocomplete="username" />
+            </div>
+            <div class="nm-field">
+                <label for="login-password" data-i18n="auth.password">密碼</label>
+                <input id="login-password" name="password" type="password" class="nm-input" required autocomplete="current-password" />
+            </div>
+            <button type="submit" class="nm-btn nm-btn-primary nm-btn-block" id="btn-login-submit" data-i18n="auth.loginBtn">登入</button>
+        </form>
+
+        <div class="nm-auth-footer">
+            <span data-i18n="auth.noAccount">還沒有帳號？</span>
+            <a href="/register" data-i18n="auth.goRegister">立即註冊</a>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script type="module" src="~/js/auth.js" asp-append-version="true"></script>
+}

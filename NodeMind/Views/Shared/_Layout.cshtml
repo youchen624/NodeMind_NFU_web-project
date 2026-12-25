@@ -1,0 +1,50 @@
+@inject Microsoft.AspNetCore.Antiforgery.IAntiforgery Antiforgery
+@inject Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider FileVersionProvider
+@{
+    var tokens = Antiforgery.GetAndStoreTokens(Context);
+    var pageTitle = ViewData["Title"] as string ?? "圖網 NodeMind";
+    var isAuthenticated = User.Identity?.IsAuthenticated == true;
+    var jsModules = new[]
+    {
+        "api.js", "app.js", "auth.js", "canvas.js", "contextmenu.js",
+        "diagrams.js", "exporter.js", "geometry.js", "i18n.js",
+        "modals.js", "outline.js", "profile.js", "session-heartbeat.js", "state.js"
+    };
+    var importMapEntries = new Dictionary<string, string>();
+    foreach (var mod in jsModules)
+    {
+        var rawPath = $"/js/{mod}";
+        importMapEntries[rawPath] = FileVersionProvider.AddFileVersionToPath(Context.Request.PathBase, rawPath);
+    }
+    var importMapJson = System.Text.Json.JsonSerializer.Serialize(new { imports = importMapEntries });
+}
+<!DOCTYPE html>
+<html lang="zh-Hant" data-theme="dark">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="csrf-token" content="@tokens.RequestToken" />
+    <title>@pageTitle</title>
+    <link rel="stylesheet" href="~/css/theme.css" asp-append-version="true" />
+    <script type="importmap">@Html.Raw(importMapJson)</script>
+    <script>
+        (function () {
+            try {
+                var savedTheme = localStorage.getItem('nodemind_theme') || 'dark';
+                document.documentElement.setAttribute('data-theme', savedTheme === 'light' ? 'light' : 'dark');
+                var savedLang = localStorage.getItem('nodemind_lang') || 'zh-TW';
+                document.documentElement.lang = savedLang === 'en-US' ? 'en' : 'zh-Hant';
+            } catch (e) {}
+        })();
+    </script>
+</head>
+<body data-authenticated="@(isAuthenticated ? "true" : "false")">
+    @RenderBody()
+    <div id="toast-container" class="nm-toast-container" aria-live="polite"></div>
+    @if (isAuthenticated)
+    {
+        <script type="module" src="~/js/session-heartbeat.js" asp-append-version="true"></script>
+    }
+    @RenderSection("Scripts", required: false)
+</body>
+</html>

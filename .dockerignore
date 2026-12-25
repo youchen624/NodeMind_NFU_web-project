@@ -1,0 +1,12 @@
+.git/
+.vs/
+**/bin/
+**/obj/
+NodeMind/App_Data/
+.env
+.env.*
+!.env.example
+*.user
+*.suo
+*.log
+plan.md
