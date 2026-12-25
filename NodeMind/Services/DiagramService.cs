@@ -173,7 +173,8 @@ public class DiagramService
                 TextColor = n.TextColor,
                 BorderRadius = n.BorderRadius,
                 FontSize = n.FontSize,
-                IsCollapsed = n.IsCollapsed
+                IsCollapsed = n.IsCollapsed,
+                IsChecked = n.IsChecked
             })
             .ToListAsync();
 
@@ -525,6 +526,7 @@ public class DiagramService
                     InnerViewY = srcNode.InnerViewY,
                     InnerViewZoom = srcNode.InnerViewZoom,
                     ShowChildBadge = srcNode.ShowChildBadge,
+                    IsChecked = srcNode.IsChecked,
                     CreatedAt = now,
                     UpdatedAt = now
                 };
@@ -644,7 +646,8 @@ public class DiagramService
                 InnerViewX = n.InnerViewX,
                 InnerViewY = n.InnerViewY,
                 InnerViewZoom = n.InnerViewZoom,
-                ShowChildBadge = n.ShowChildBadge
+                ShowChildBadge = n.ShowChildBadge,
+                IsChecked = n.IsChecked
             });
         }
 
@@ -963,6 +966,7 @@ public class DiagramService
         entity.InnerViewY = SanitizeDouble(dto.InnerViewY, 0);
         entity.InnerViewZoom = Math.Clamp(SanitizeDouble(dto.InnerViewZoom, 1.0), 0.1, 5.0);
         entity.ShowChildBadge = dto.ShowChildBadge;
+        entity.IsChecked = dto.IsChecked;
         entity.UpdatedAt = now;
     }
 
@@ -1026,7 +1030,8 @@ public class DiagramService
                     InnerViewX = n.InnerViewX,
                     InnerViewY = n.InnerViewY,
                     InnerViewZoom = n.InnerViewZoom,
-                    ShowChildBadge = n.ShowChildBadge
+                    ShowChildBadge = n.ShowChildBadge,
+                    IsChecked = n.IsChecked
                 }).ToList(),
             Edges = d.Edges
                 .OrderBy(e => e.CreatedAt)

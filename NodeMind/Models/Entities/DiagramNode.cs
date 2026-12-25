@@ -37,6 +37,7 @@ public class DiagramNode
     public double InnerViewY { get; set; } = 0;
     public double InnerViewZoom { get; set; } = 1.0;
     public bool ShowChildBadge { get; set; } = true;
+    public bool IsChecked { get; set; } = false;
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;

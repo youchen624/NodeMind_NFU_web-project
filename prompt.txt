@@ -963,3 +963,167 @@ Uncaught (in promise) TypeError: Cannot read properties of undefined (reading 'a
 
 
 
+```
+1. 手機畫面的 亮暗色/中英 比例異常 沒有對齊
+2. "編輯節點屬性" 的畫面 在使用滑鼠選取時 不觸發快速關閉 已經有輸入文字 則會強制詢問是不儲存變更 避免不小心點到外部直接失去尚未儲存之已編輯內容
+3. "編輯/檢視" 按鈕 我希望改成 看起來像是拉霸換整條文字 (未點擊時也能看到露出的另外一個選項 點擊後會向上/下滾到目前選取的狀態)
+4. "/diagrams" 的 列表模式 也將按鈕分成兩段 避免過長需要左右滾動及CSS排版異常
+5. 下載PNG功能 需要保證最內層文字能夠被看見
+6. "nm-demo-topbar' 的文本改成"電商結帳系統規劃 (範例演示)" 其中"nm-demo-mini-chrome" 沒有功能也沒有演示作用 可以移除
+7. 提示收起後備左側工具列遮擋 再也點不到(除非縮放畫面) 這不是我們希望的使用者體驗
+8. 允許每個節點(群組節點本身也包含 內部每一個也包含) 右下角有勾選按鈕 能夠切換已勾起/未勾選 類似TODO-list功能
+9. 下載按鈕可以寬一點點 讓使用者體驗更舒暢
+```
+""""""""""
+# 增量修正與功能擴充指令：圖網 NodeMind（第 6 版 — 9 項優化）
+
+請在**現有** `NodeMind` 專案上（ASP.NET Core 8 MVC + EF Core SQL Server + 原生 ES Modules SVG 畫布），完整實作以下 **9 項修正與新功能**。
+
+> **執行原則：**
+> 1. **先讀檔再動手：** 動工前請先檢視相關檔案的實際程式碼（`Models/Entities/DiagramNode.cs`、`Models/Dtos/DiagramDtos.cs`、`Services/DiagramService.cs`、`Views/Home/Landing.cshtml`、`Views/Home/Index.cshtml`、`Views/Home/Diagrams.cshtml`、`Views/Home/Share.cshtml`、`wwwroot/css/theme.css`、`wwwroot/js/app.js`、`wwwroot/js/canvas.js`、`wwwroot/js/modals.js`、`wwwroot/js/exporter.js`、`wwwroot/js/hints.js`、`wwwroot/js/landing.js`、`wwwroot/js/diagrams.js`、`wwwroot/js/outline.js`、`wwwroot/js/contextmenu.js`、`wwwroot/js/state.js`、`wwwroot/js/i18n.js`），輸出精簡的「根因定位與修改計畫」後再依序施工。
+> 2. **保留既有架構與安全機制：** 不可破壞 Google OAuth 唯一綁定、策略 B 單裝置登入與心跳、防 XSS/CSRF、SVG 禁傳、Magic Bytes 驗證、群組容器獨立本地座標系與鑽取、直角折線邊段拖曳、便利貼排 SVG/PNG、手動儲存（含離開提醒、Undo/Redo、Revision 樂觀鎖）與 `hints.js` 防禦隔離。
+> 3. **資料庫增量 Migration：** 僅針對第 8 項新增一個獨立增量 Migration（例如 `AddNodeChecklistState`），**切勿修改或覆寫**既有 `InitialCreate`、`AddRoutingNestedViewportAndProfile` 與 `AddGoogleAuthBinding`。
+> 4. **雙語系與雙主題：** 所有新增/修改文字皆須收錄於 `i18n.js`（`zh-TW` / `en-US`）並完整相容深/亮色 CSS Variables。
+
+---
+
+## 一、9 項改動規格明細
+
+### 1. 修復手機畫面「亮暗色 / 中英」按鈕比例異常與未對齊
+- 檢查 `theme.css`（特別是 `@media (max-width: 768px)` 區段）及 `_Layout.cshtml`、`Index.cshtml`、`Share.cshtml`、`Diagrams.cshtml`、`Landing.cshtml`、`Profile.cshtml` 中手機版垂直堆疊的亮暗色與語系切換容器。
+- 常見主因是桌面版圓角方形 `.nm-lang-square`（固定寬高與 `aspect-ratio: 1 / 1`）未在手機垂直堆疊中覆寫，導致它與亮暗色按鈕寬高不一致、偏斜或撐破高度。
+- **統一修正規格：**
+  - 外層堆疊容器使用 `display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;`。
+  - 在手機模式下覆寫兩顆按鈕為**完全相同的寬高尺寸與視覺基準**（例如兩顆皆為 `width: 34px; height: 22px; aspect-ratio: auto; padding: 0; box-sizing: border-box; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; line-height: 1;` — 實際數值請配合手機 `nav` 總高度調整，確保總高度剛好不超出導覽列）。
+  - 確認太陽/月亮 SVG 圖示尺寸與 `中` / `EN` 字級視覺重心居中對齊；桌機版（`> 768px`）維持既有圓角方形 `.nm-lang-square` 外觀不受影響。
+
+---
+
+### 2. 「編輯節點屬性」Modal：滑鼠拖曳選取不誤關 + 未儲存變更強制詢問
+- 檢查 `modals.js`（及所有使用背景遮罩 backdrop 點擊關閉的編輯 Modal）。
+- **防止拖曳選取文字誤觸關閉：**
+  - 目前若使用者在 `<input>` 或 `<textarea>` 內按住滑鼠反白選取文字、放開時游標剛好超出彈窗落在遮罩上，會觸發遮罩 `click` 事件而瞬間關閉並遺失內容。
+  - 改採雙重事件確認：於遮罩監聽 `pointerdown` / `mousedown` 記錄 `let startedOnBackdrop = (e.target === backdrop);`，在 `click`（或關閉判斷）中**僅當 `startedOnBackdrop && e.target === backdrop` 時**才視為點擊外部，並在結束後立即重置 `startedOnBackdrop = false`。
+- **已輸入／有變更時強制詢問是否儲存：**
+  - 開啟「編輯節點屬性」Modal（同步套用至連線編輯 Modal 與圖表設定 Modal）時，記錄一份初始欄位狀態快照（包含 `title`、`content`、`shape`、色彩、邊框、`fontSize`、`x/y/w/h`、圖片設定、`isChecked` 等所有可編輯欄位）。
+  - 當使用者透過 **點擊外部遮罩、右上角 `×`、取消按鈕、或按 `Esc`** 嘗試關閉時（中文輸入法組字期間 `e.isComposing` 忽略 `Esc`），重新比對目前表單值與初始快照：
+    - **無變更：** 直接關閉。
+    - **有任何輸入／變更：** **不可直接關閉**，立即彈出明確的確認對話框（位於編輯 Modal 上層），提供三個選項：
+      1. **儲存變更（並關閉）**（執行既有驗證並套用修改至畫布 state、寫入 Undo/Redo、標記 `isDirty = true`）
+      2. **捨棄變更**（不套用，直接關閉編輯 Modal）
+      3. **繼續編輯**（只關閉確認對話框，完整保留使用者已輸入的內容與游標操作）
+  - 確認若按 `Esc` 關閉確認框時，只等同「繼續編輯」，不會一次把編輯 Modal 也連帶關掉。
+
+---
+
+### 3. 「編輯 / 檢視」按鈕改為「拉霸滾動整條文字」視覺效果
+- 將頂部 `nav`（以及手機下拉選單內）的 `#btn-mode-toggle` 改造成**垂直拉霸滾輪（Vertical Reel / Slot）**樣式：
+  - **外框：** 單一 `<button>` 容器，固定高度（與其他 `nav` 按鈕對齊，如 `36px–40px`）、固定最小寬度（同時容納 `編輯`/`檢視` 與 `Edit`/`View` 不會切換時跳動寬度）、`overflow: hidden; position: relative;`。
+  - **露出未選選項：** 內部放置一條垂直文字軌道（`.nm-mode-reel`），在**未點擊的靜止狀態下，中央清楚顯示目前選中的文字（粗體、較大字級、高對比色），上方或下方邊緣清楚「露出」另一個模式文字的一部分（較小、較淡透明度），上下邊緣加上柔和的漸層遮罩（`mask-image` 或主題背景漸層）**，讓使用者一眼看出是一條可上下滾動切換的文字帶。
+  - **切換動畫：** 點擊整顆按鈕後，透過 `transform: translateY(...)` 與平滑緩動曲線（約 `260ms–320ms cubic-bezier(0.22, 1, 0.36, 1)`）將文字軌道向上或向下滾動到新選取狀態（尊重 `prefers-reduced-motion: reduce` 改為無動畫瞬切）。
+  - 保留 `Viewer` 權限與 `/share` 頁面鎖定唯讀的既有邏輯（不可切換至編輯狀態），並正確維護 `aria-pressed` / `aria-label` / `title`。
+
+---
+
+### 4. `/diagrams` 圖表管理頁「列表模式」操作按鈕分為兩段
+- 檢查 `Views/Home/Diagrams.cshtml`、`wwwroot/js/diagrams.js` 與 `wwwroot/css/theme.css` 中的表格/列表檢視樣式。
+- 將原本擠成一長列導致需要左右滾動與 CSS 破版的操作欄，比照卡片模式改為**上下兩排整齊堆疊**：
+  - **第一排：** `[重新命名]` `[分享]` `[下載 | ▾]`（維持統一雙鍵外觀、預設 PNG）
+  - **第二排：** `[⚠ 刪除]`（危險紅警告樣式） `[建立副本]`（Duplicate）
+- 明確調整操作欄寬度（配合第 9 項略微加寬的下載按鈕）與表格整體欄寬配置（`table-layout: fixed` 或合理百分比分配），確保在 `1280px` / `1440px` 桌機寬度下**不需左右水平滾動**，說明欄維持單行省略（`text-overflow: ellipsis` + `title`）；同時檢查較窄視窗下可自然換行或平滑自適應不破版。
+
+---
+
+### 5. 下載 PNG 功能：確保「最內層文字」清楚可見
+- 請深入檢查 `exporter.js`（及 `canvas.js`、`geometry.js` 中所有被匯出共用的渲染邏輯），逐一排查並修正以下造成內層文字消失、被裁切或糊掉的常見根因：
+  1. **匯出禁止螢幕像素 LOD 省略文字：** 建立匯出用 SVG 時，絕不可套用畫布的 `screenW < 40` / `screenH < 120` 省略門檻或低深度上限；對所有**已展開**（`IsCollapsed == false`）的群組容器，完整遞迴渲染**全部嵌套層級**（保留循環偵測與安全上限如 `depth <= 16`），確保最內層節點標題、容器自訂標題與連線標籤皆真實輸出至 SVG `<text>`。
+  2. **全域唯一 `<clipPath>` / `<defs>` ID：** 檢查各層嵌套 `<svg>` 的 `<clipPath>`、`<marker>`、`id` 是否可能撞名互相覆蓋導致內層文字被裁切消失；匯出時統一加上遞迴流水號前綴（例如 `nm-exp-${seq}-...`）。
+  3. **徹底解析 CSS Variables 與字體：** 獨立 SVG 經 `Blob` / `Data URI` 畫入 `<canvas>` 時不會繼承外部 CSS 樣式表，不可殘留任何 `var(--...)` 色彩或字型變數；所有 `fill`、`stroke`、`font-family`、`font-size`、`opacity` 皆須轉換為具體色碼與標準系統字型字串（深/亮模式背景與文字色一致）。
+  4. **內嵌 `<svg viewBox>` 邊界留白：** 確認每個容器內嵌 `viewBox` 的包圍盒計算有納入實際文字行高、大字級（`10px–72px`）、連線標籤與勾選框的邊距，避免文字貼邊被裁切。
+  5. **依最深層實際字級自適應提升輸出倍率：** 計算所有層級文字經過巢狀 `<svg viewBox>` 縮放後，在根畫布上對應的**最小等效字級像素（`minEffectiveFontPx`）**；在瀏覽器安全上限內（例如單邊 `<= 8192px`、總像素 `<= 32,000,000`–`48,000,000`），動態提高 Canvas 繪製倍率（`2x` / `3x` / `4x`），盡量確保最內層文字放大後仍清晰可讀；若因層數極深而觸及瀏覽器 Canvas 上限導致最小文字仍然偏小，下載完成後以友善 i18n 提示告知使用者「圖層較深，已以裝置最高解析度匯出；可進入內層容器或改下載向量 SVG 以獲得無限清晰度」。
+
+---
+
+### 6. 首頁演示區調整：更新 `.nm-demo-topbar` 文字與移除 `.nm-demo-mini-chrome`
+- 在全專案搜尋 `nm-demo-topbar` 與 `nm-demo-mini-chrome`（涵蓋 `Landing.cshtml`、`landing.js`、`theme.css`、`i18n.js`）：
+  - **`.nm-demo-topbar` 文本：** 中文版改為 **`"電商結帳系統規劃 (範例演示)"`**（英文版同步於 `i18n.js` 改為 `"E-Commerce Checkout Planning (Demo)"`）。
+  - **移除 `.nm-demo-mini-chrome`：** 此區塊無功能亦無演示作用，請完整移除其 HTML 結構、清理 `landing.js` 內任何對該元素的 DOM 參照（確保無 null 報錯）與 `theme.css` 中不再使用的樣式。
+  - 確認移除後演示區外框高度、頂部標題列對齊、SVG 舞台座標與游標動畫落點依然精準協調（桌機與手機皆無多餘空白或擠壓）。
+
+---
+
+### 7. 修復收起後的提示 `i` 按鈕被左側工具列遮擋問題
+- 檢查 `hints.js`、`Index.cshtml`、`Share.cshtml` 與 `theme.css` 中提示條收起後的角落 `i` 按鈕定位與 `z-index`。
+- **根因修復：** 目前收起後的 `i` 按鈕落在左側工具列下方/後方被擋住，除非縮放視窗才點得到。
+- **穩定防遮擋定位方案：**
+  - 將收起後的 `i` 按鈕固定於**絕對不會被工具列或畫布物件擋住的安全角落** — 建議放在畫布視窗**底部左側安全偏移處（`bottom: 16px`；若左側工具列在較矮視窗可能延伸到底部，請透過 CSS 偏移或 `ResizeObserver` 動態避開左側工具列右緣與底部縮放區）**，或者固定於**左下/右下與縮放控制條明確並列錯開**（不可與右下角縮放條、左上角桌面工具列、手機左上角圓形工具鈕、右側大綱抽屜重疊）。
+  - 設定明確且安全的 `z-index`（高於畫布 SVG 與工具列背景邊緣、低於 Modal / Context Menu / 下拉遮罩選單），且不受畫布縮放/平移變換影響。
+  - 確認展開狀態下的提示條本身同樣不被左側工具列擋住「收起」按鈕，且 `localStorage` 收合記憶與 `hints.js` 防禦性 `try/catch` 隔離完整維持。
+
+---
+
+### 8. 新增全節點右下角 TODO 勾選功能（含群組容器本身與內部每個子節點）
+請建立完整的資料庫、狀態管理與互動支援，讓使用者能在任何節點（一般節點、圖片節點、群組容器本身、容器內部每一個子節點，以及便利貼）右下角切換「已勾選 / 未勾選」狀態：
+
+1. **資料庫與後端 API（新增增量 Migration：`AddNodeChecklistState`）：**
+   - `DiagramNode.cs` 新增欄位：`public bool IsChecked { get; set; } = false;`（SQL Server `bit NOT NULL DEFAULT 0`，既有舊節點自動為未勾選）。
+   - 同步更新 `DiagramDtos.cs`、`DiagramService.cs`（`GET` 讀取、`PUT /api/diagrams/{id}/snapshot` 存檔、建立副本 Deep Copy、JSON 匯入/匯出、`thumbnail` 若要呈現勾選狀態亦一併帶出）。
+2. **前端狀態與操作（`state.js` / `canvas.js` / `modals.js` / `contextmenu.js` / `outline.js` / `exporter.js`）：**
+   - 新建節點預設 `isChecked: false`；建立副本 / 拷貝貼上時保留 `isChecked` 狀態。
+   - **右下角勾選按鈕（Canvas 渲染與防碰撞）：**
+     - 所有節點類型（含群組容器本身與內部每一個子節點）的**右下角**顯示精緻的圓角勾選框按鈕：
+       - **未勾選：** 低調半透明空心框，不搶主要文字視覺。
+       - **已勾選：** 清晰翠綠/強調色填滿框 + 白色打勾 `✓`，節點可附上極輕微的完成狀態視覺（例如低調完成邊框色或淡化，**文字仍須清楚可讀**）。
+     - **嚴格防重疊：**
+       - **群組容器：** 檢查原本位於右下角的「子節點數量角標（如 `□ 8`）」，將角標向左平移與勾選按鈕留出間距（或移至右上/左下角），確保兩者**絕不重疊**。
+       - **選取狀態縮放把手：** 將勾選按鈕內縮於右下角內側，或明確與 SE（右下角）Resize Handle 錯開熱區；點擊勾選按鈕必須呼叫 `e.stopPropagation()` / `e.preventDefault()`，**絕不觸發拖曳節點、調整大小或拉線**。
+       - **觸控友善：** 在視覺小勾選框（約 `16–18px`）外提供稍大透明點擊熱區（約 `24px–26px`）。
+     - **權限與 Undo/Redo：** 編輯模式下點擊立即切換、寫入一次 Undo/Redo 歷史、標記 `isDirty = true`（維持不自動儲存）；檢視模式與 `/share/{shareToken}` 公開頁顯示唯讀狀態（不可修改亦不觸發未儲存警告）。
+     - **容器內部連動：** 進入專注/鑽取子層後，內部每個子節點皆可獨立勾選；回到父層後，容器內嵌 SVG 預覽即時顯示子節點的勾選徽章狀態（縮圖狀態下僅顯示，鑽取進入後可直接點擊切換）。
+   - **同步入口：**
+     - `modals.js`（編輯節點屬性 Modal）：新增「已完成（勾選）」切換欄（並納入第 2 點的變更比對快照！）。
+     - `contextmenu.js`（節點/容器右鍵選單）：新增「標記為已完成 / 標記為未完成」。
+     - `outline.js`（節點大綱樹）：每列名稱旁顯示對應的小勾選狀態圖示（編輯模式可直接點擊切換或同步狀態）。
+     - `exporter.js`：SVG 與 PNG 匯出同步繪製一般節點、圖片節點、群組容器（含內嵌子節點）的勾選徽章（便利貼仍維持不輸出至 SVG / PNG）。
+
+---
+
+### 9. 略微加寬下載按鈕，提升操作舒適度
+- 檢查編輯器頂部 `nav`、`/share`、`/diagrams`（卡片模式與列表模式）中的 `.nm-split-wrap` / `.nm-split-face` 樣式：
+  - 維持「外觀一體、底層兩顆獨立 `<button>`」的結構。
+  - **略微加寬：** 主按鈕增加水平內距與最小寬度（如 `padding: 0 14px–16px; min-width: 72px–84px;`），右側倒三角 `▾` 按鈕適度加寬（如 `width: 30px–32px; min-width: 30px;`），避免按鈕過窄擠字或不易點擊。
+  - 同步確認：桌面版頂部 `nav`（`1280px`、`1440px`）維持單列不換行不爆版；`/diagrams` 卡片第一排與列表兩排操作欄都不溢出；手機版 `360px` / `390px` / `430px` 排版依然整齊。
+
+---
+
+## 二、驗證與自檢清單
+
+完成後請實際執行編譯、跨檔檢查與實測，並逐項回報結果：
+- [ ] `wwwroot/js/*.js` 跨檔 `import`/`export` 靜態檢查 0 錯誤；`i18n.js` 雙語 Key 同步無缺失；`dotnet build NodeMind.sln --no-restore` 0 錯誤、0 警告。
+- [ ] 增量 Migration `AddNodeChecklistState` 成功套用至 LocalDB（`DiagramNodes.IsChecked` 為 `bit NOT NULL DEFAULT 0`，既有舊節點正常讀寫）。
+- [ ] 手機寬度（`360px`、`390px`、`430px`）下，亮暗色按鈕與 `中/EN` 按鈕比例完全一致、居中對齊、無溢出。
+- [ ] 編輯節點屬性 Modal 內用滑鼠反白選取並拖出遮罩放開時**不會關閉**；已有輸入或修改後點 `×` / 取消 / 遮罩 / `Esc` 皆會**跳出「儲存 / 捨棄 / 繼續編輯」確認**，按繼續編輯保留內容。
+- [ ] 「編輯 / 檢視」拉霸滾輪按鈕靜止時可見露出另一選項，點擊平滑上下滾動切換且寬度不跳動，`Viewer` / `/share` 維持唯讀。
+- [ ] `/diagrams` 列表模式操作按鈕確實分為兩排，在 `1280px` / `1440px` 下無需左右滾動且無 CSS 破版。
+- [ ] 實測至少 **4 層嵌套**展開容器匯出 PNG：檢查輸出 SVG 無 `var(` 未解析色碼、無重複 `<clipPath>` ID、無 LOD 省略內層文字，且最終 PNG **最內層節點文字清晰可見**。
+- [ ] 首頁演示窗 `.nm-demo-topbar` 顯示 `"電商結帳系統規劃 (範例演示)"`（英文版同步）、`.nm-demo-mini-chrome` 已徹底移除且演示動畫與游標位置正常。
+- [ ] 收起提示欄後的 `i` 按鈕於 `1280×720`、`1440×900` 與手機 `360px` / `390px` / `430px` 下皆**完全不被左側工具列或其他控制項遮擋**，可順利點擊重新展開，且重整頁面維持收合記憶。
+- [ ] 一般節點、群組容器本身、容器內部各層子節點、圖片節點、便利貼右下角皆具備勾選按鈕；與群組子數量角標及 SE 縮放把手不重疊；點擊切換支援 Undo/Redo、手動存檔、右鍵、Modal、大綱同步與 SVG/PNG/JSON 輸出（便利貼不匯出 SVG/PNG）；檢視模式唯讀。
+- [ ] 加寬後的下載複合按鈕在編輯器、`/diagrams`、`/share` 上點擊舒適且各寬度不換行爆版。
+- [ ] **執行期防禦確認：** 無新增任何 `Uncaught TypeError` / `Unhandled Promise Rejection`（包含 `/editor`、`hints.js`、`/diagrams`、`/`、`/share`）。
+""""""""""
+
+
+
+
+
+
+
+
+
+
+
+```
+1. 做安全檢查 檢查是否有漏洞
+2. 撰寫使用條款與隱私權政策 與Google原則對齊(本專案有使用Google API) 嚴格禁止任何本專案不包含的保證內容、嚴格禁止任何本專案不包含的認證
+3. 檢查條款與隱私權政策、在首頁最下方及註冊與登入下方顯示可點擊new blank前往 單獨頁面使用簡單格式查閱上述文件

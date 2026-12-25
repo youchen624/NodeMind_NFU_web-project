@@ -229,7 +229,8 @@ export class ContextMenuManager {
 
         items.push(
             { icon: '✎', label: isContainer ? t('ctx.containerSettings') : t('ctx.editProps'), action: () => this.actions.openNodeModal(nodeId) },
-            { icon: '📝', label: t('ctx.editContent'), action: () => this.actions.openNodeModal(nodeId, { focusContent: true }) }
+            { icon: '📝', label: t('ctx.editContent'), action: () => this.actions.openNodeModal(nodeId, { focusContent: true }) },
+            { icon: node.isChecked ? '☑' : '☐', label: node.isChecked ? t('ctx.markUnchecked') : t('ctx.markChecked'), action: () => this.canvas.toggleNodeChecked(nodeId) }
         );
         if (!isSticky) {
             items.push({ icon: '⤤', label: t('ctx.connectFromHere'), action: () => this.canvas.startEdgeFromNode(nodeId) });

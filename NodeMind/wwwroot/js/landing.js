@@ -189,11 +189,6 @@ function resetStageVisuals() {
 
     document.getElementById('demo-outline-pop')?.classList.remove('is-open');
     document.getElementById('demo-dl-pop')?.classList.remove('is-open');
-    document.getElementById('demo-chrome-outline')?.classList.remove('is-active');
-    document.getElementById('demo-chrome-theme')?.classList.remove('is-active');
-    document.getElementById('demo-chrome-dl')?.classList.remove('is-active');
-    const themeChrome = document.getElementById('demo-chrome-theme');
-    if (themeChrome) themeChrome.textContent = document.documentElement.getAttribute('data-theme') === 'light' ? '☀' : '☾';
 
     setVisible('demo-ghost', false);
     setVisible('demo-ports', false);
@@ -353,29 +348,22 @@ function enterAct(idx) {
         const stage = document.getElementById('demo-stage');
         const sticky = document.getElementById('demo-sticky');
 
-        document.getElementById('demo-chrome-outline')?.classList.add('is-active');
         outlinePop?.classList.add('is-open');
         if (httpsGlow) httpsGlow.setAttribute('opacity', '0.5');
         moveCursor(780, 124, 520, false);
 
         scheduleInAct(1350, () => {
             outlinePop?.classList.remove('is-open');
-            document.getElementById('demo-chrome-outline')?.classList.remove('is-active');
             if (httpsGlow) httpsGlow.setAttribute('opacity', '0');
 
             // Flip demo stage theme briefly for dark <-> light preview
             const globalTheme = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
             const previewTheme = globalTheme === 'dark' ? 'light' : 'dark';
             stage?.setAttribute('data-demo-theme', previewTheme);
-            const tc = document.getElementById('demo-chrome-theme');
-            tc?.classList.add('is-active');
-            if (tc) tc.textContent = previewTheme === 'light' ? '☀' : '☾';
         });
 
         scheduleInAct(2550, () => {
             stage?.removeAttribute('data-demo-theme');
-            document.getElementById('demo-chrome-theme')?.classList.remove('is-active');
-            document.getElementById('demo-chrome-dl')?.classList.add('is-active');
             dlPop?.classList.add('is-open');
             sticky?.classList.add('is-excluded-preview');
             setVisible('demo-export-notice', true);

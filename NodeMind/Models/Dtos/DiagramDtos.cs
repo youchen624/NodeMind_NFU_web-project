@@ -43,6 +43,7 @@ public class ThumbnailNodeDto
     public double BorderRadius { get; set; } = 8;
     public int FontSize { get; set; } = 14;
     public bool IsCollapsed { get; set; }
+    public bool IsChecked { get; set; }
 }
 
 public class ThumbnailEdgeDto
@@ -156,6 +157,7 @@ public class DiagramNodeDto
     public double InnerViewY { get; set; } = 0;
     public double InnerViewZoom { get; set; } = 1.0;
     public bool ShowChildBadge { get; set; } = true;
+    public bool IsChecked { get; set; } = false;
 }
 
 public class DiagramEdgeDto
@@ -265,6 +267,7 @@ public class ImportNodeDto
     public double InnerViewY { get; set; } = 0;
     public double InnerViewZoom { get; set; } = 1.0;
     public bool ShowChildBadge { get; set; } = true;
+    public bool IsChecked { get; set; } = false;
 }
 
 public class ImportEdgeDto

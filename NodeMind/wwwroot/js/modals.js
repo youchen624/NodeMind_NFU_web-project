@@ -20,26 +20,127 @@ function el(tag, attrs = {}, children = []) {
 export class ModalManager {
     constructor() {
         this.root = document.getElementById('modal-root');
+        this._startedOnBackdrop = false;
+        this._guard = null; // { isDirty: () => boolean, onSave: () => boolean|void }
+        this._confirmLayer = null;
+
         this.onEsc = (e) => {
+            if (e.isComposing || e.keyCode === 229) return;
             if (e.key === 'Escape' && this.root && !this.root.hidden) {
-                this.close();
+                e.preventDefault();
+                e.stopPropagation();
+                if (this._confirmLayer) {
+                    // Esc on confirmation dialog only closes the confirmation (same as "Continue Editing")
+                    this.dismissConfirmLayer();
+                    return;
+                }
+                this.requestClose();
             }
         };
         window.addEventListener('keydown', this.onEsc);
+
+        const markBackdropDown = (e) => {
+            this._startedOnBackdrop = (e.target === this.root);
+        };
+        this.root?.addEventListener('pointerdown', markBackdropDown);
+        this.root?.addEventListener('mousedown', (e) => {
+            if (!this._startedOnBackdrop && e.target === this.root) {
+                this._startedOnBackdrop = true;
+            }
+        });
         this.root?.addEventListener('click', (e) => {
-            if (e.target === this.root) this.close();
+            const started = this._startedOnBackdrop;
+            this._startedOnBackdrop = false;
+            if (started && e.target === this.root) {
+                this.requestClose();
+            }
         });
     }
 
-    open(titleText, bodyNodes, footerNodes, { large = false } = {}) {
+    dismissConfirmLayer() {
+        if (this._confirmLayer) {
+            this._confirmLayer.remove();
+            this._confirmLayer = null;
+        }
+    }
+
+    requestClose() {
+        if (this._confirmLayer) return;
+        if (this._guard && typeof this._guard.isDirty === 'function' && this._guard.isDirty()) {
+            this.showUnsavedModalConfirm();
+            return;
+        }
+        this.close();
+    }
+
+    showUnsavedModalConfirm() {
+        if (!this.root || this._confirmLayer) return;
+
+        let startedOnSub = false;
+        const subBackdrop = el('div', { className: 'nm-modal-subbackdrop', role: 'alertdialog', 'aria-modal': 'true' });
+        subBackdrop.addEventListener('pointerdown', (e) => { startedOnSub = (e.target === subBackdrop); });
+        subBackdrop.addEventListener('click', (e) => {
+            const ok = startedOnSub;
+            startedOnSub = false;
+            if (ok && e.target === subBackdrop) this.dismissConfirmLayer();
+        });
+
+        const msg = el('p', { textContent: t('modal.unsavedPrompt'), style: 'margin:0; line-height:1.6;' });
+        const continueBtn = el('button', {
+            type: 'button',
+            className: 'nm-btn',
+            textContent: t('modal.continueEditing'),
+            onClick: () => this.dismissConfirmLayer()
+        });
+        const discardBtn = el('button', {
+            type: 'button',
+            className: 'nm-btn nm-btn-danger',
+            textContent: t('modal.discardChanges'),
+            onClick: () => {
+                this.dismissConfirmLayer();
+                this.close();
+            }
+        });
+        const saveBtn = el('button', {
+            type: 'button',
+            className: 'nm-btn nm-btn-primary',
+            textContent: t('modal.saveChanges'),
+            onClick: () => {
+                this.dismissConfirmLayer();
+                this._guard?.onSave?.();
+            }
+        });
+
+        const closeX = el('button', {
+            type: 'button',
+            className: 'nm-icon-btn',
+            title: t('modal.continueEditing'),
+            onClick: () => this.dismissConfirmLayer()
+        }, ['✕']);
+
+        const box = el('div', { className: 'nm-modal nm-modal-confirm-top' }, [
+            el('div', { className: 'nm-modal-header' }, [el('h3', { textContent: t('modal.unsavedTitle') }), closeX]),
+            el('div', { className: 'nm-modal-body' }, [msg]),
+            el('div', { className: 'nm-modal-footer' }, [continueBtn, discardBtn, saveBtn])
+        ]);
+
+        subBackdrop.appendChild(box);
+        this._confirmLayer = subBackdrop;
+        this.root.appendChild(subBackdrop);
+    }
+
+    open(titleText, bodyNodes, footerNodes, { large = false, guard = null } = {}) {
         if (!this.root) return;
+        this.dismissConfirmLayer();
+        this._guard = guard;
+        this._startedOnBackdrop = false;
         this.root.replaceChildren();
 
         const closeBtn = el('button', {
             type: 'button',
             className: 'nm-icon-btn',
             title: t('common.close'),
-            onClick: () => this.close()
+            onClick: () => this.requestClose()
         }, ['✕']);
 
         const header = el('div', { className: 'nm-modal-header' }, [
@@ -57,6 +158,9 @@ export class ModalManager {
 
     close() {
         if (!this.root) return;
+        this.dismissConfirmLayer();
+        this._guard = null;
+        this._startedOnBackdrop = false;
         this.root.hidden = true;
         this.root.replaceChildren();
     }
@@ -263,6 +367,7 @@ export class ModalManager {
         ].map(([val, key]) => el('option', { value: val, selected: node.borderStyle === val, textContent: t(key) })));
 
         const showBadgeCheck = el('input', { type: 'checkbox', checked: node.showChildBadge !== false });
+        const isCheckedInput = el('input', { type: 'checkbox', checked: Boolean(node.isChecked) });
 
         // Image Section
         let uploadedFileName = node.imageFileName || null;
@@ -384,6 +489,8 @@ export class ModalManager {
             ])
         );
 
+        body.push(el('label', { className: 'nm-checkbox-label' }, [isCheckedInput, t('node.isCheckedLabel')]));
+
         if (node.nodeType === 'container') {
             body.push(el('label', { className: 'nm-checkbox-label' }, [showBadgeCheck, t('container.showBadge')]));
         } else if (!isSticky) {
@@ -398,45 +505,80 @@ export class ModalManager {
             ]));
         }
 
-        const cancelBtn = el('button', { type: 'button', className: 'nm-btn', textContent: t('common.cancel'), onClick: () => this.close() });
+        const captureNodeFormSnapshot = () => JSON.stringify({
+            title: titleInput.value,
+            content: contentInput.value,
+            posX: posXInput.value,
+            posY: posYInput.value,
+            width: widthInput.value,
+            height: heightInput.value,
+            shape: isSticky ? 'rect' : shapeSelect.value,
+            fillText: fillText.value,
+            noFill: noFillCheck.checked,
+            textColor: textColorPicker.value,
+            fontSize: fontSizeInput.value,
+            borderColor: borderColorPicker.value,
+            borderWidth: borderWidthInput.value,
+            borderStyle: borderStyleSelect.value,
+            borderRadius: borderRadiusInput.value,
+            imageSourceType: (node.nodeType === 'container' || isSticky) ? 'none' : imgSourceSelect.value,
+            imageFileName: uploadedFileName,
+            imageExternalUrl: urlInput.value.trim(),
+            imageFit: imgFitSelect.value,
+            showChildBadge: node.nodeType === 'container' ? showBadgeCheck.checked : true,
+            isChecked: isCheckedInput.checked
+        });
+        const initialSnapshot = captureNodeFormSnapshot();
+
+        const performSave = () => {
+            const imgSource = (node.nodeType === 'container' || isSticky) ? 'none' : imgSourceSelect.value;
+            const extUrl = urlInput.value.trim();
+            if (imgSource === 'url' && extUrl && !/^https?:\/\//i.test(extUrl)) {
+                showToast(t('err.IMAGE_INVALID_URL'), 'error');
+                return false;
+            }
+            const updated = {
+                title: titleInput.value,
+                content: contentInput.value,
+                posX: Number(posXInput.value) || 0,
+                posY: Number(posYInput.value) || 0,
+                width: Math.max(40, Number(widthInput.value) || 180),
+                height: Math.max(30, Number(heightInput.value) || 80),
+                shape: isSticky ? 'rect' : shapeSelect.value,
+                fillColor: noFillCheck.checked ? 'transparent' : (fillText.value.trim() || fillPicker.value),
+                textColor: textColorPicker.value,
+                fontSize: Math.max(10, Math.min(72, Number(fontSizeInput.value) || 14)),
+                borderColor: borderColorPicker.value,
+                borderWidth: Math.max(0, Math.min(20, Number(borderWidthInput.value) || 0)),
+                borderStyle: borderStyleSelect.value,
+                borderRadius: Math.max(0, Math.min(200, Number(borderRadiusInput.value) || 0)),
+                imageSourceType: imgSource,
+                imageFileName: imgSource === 'upload' ? uploadedFileName : null,
+                imageExternalUrl: imgSource === 'url' ? extUrl : null,
+                imageFit: imgFitSelect.value,
+                showChildBadge: node.nodeType === 'container' ? showBadgeCheck.checked : true,
+                isChecked: isCheckedInput.checked
+            };
+            this.close();
+            onSave?.(updated);
+            return true;
+        };
+
+        const cancelBtn = el('button', { type: 'button', className: 'nm-btn', textContent: t('common.cancel'), onClick: () => this.requestClose() });
         const saveBtn = el('button', {
             type: 'button',
             className: 'nm-btn nm-btn-primary',
             textContent: t('common.save'),
-            onClick: () => {
-                const imgSource = (node.nodeType === 'container' || isSticky) ? 'none' : imgSourceSelect.value;
-                const extUrl = urlInput.value.trim();
-                if (imgSource === 'url' && extUrl && !/^https?:\/\//i.test(extUrl)) {
-                    showToast(t('err.IMAGE_INVALID_URL'), 'error');
-                    return;
-                }
-                const updated = {
-                    title: titleInput.value,
-                    content: contentInput.value,
-                    posX: Number(posXInput.value) || 0,
-                    posY: Number(posYInput.value) || 0,
-                    width: Math.max(40, Number(widthInput.value) || 180),
-                    height: Math.max(30, Number(heightInput.value) || 80),
-                    shape: isSticky ? 'rect' : shapeSelect.value,
-                    fillColor: noFillCheck.checked ? 'transparent' : (fillText.value.trim() || fillPicker.value),
-                    textColor: textColorPicker.value,
-                    fontSize: Math.max(10, Math.min(72, Number(fontSizeInput.value) || 14)),
-                    borderColor: borderColorPicker.value,
-                    borderWidth: Math.max(0, Math.min(20, Number(borderWidthInput.value) || 0)),
-                    borderStyle: borderStyleSelect.value,
-                    borderRadius: Math.max(0, Math.min(200, Number(borderRadiusInput.value) || 0)),
-                    imageSourceType: imgSource,
-                    imageFileName: imgSource === 'upload' ? uploadedFileName : null,
-                    imageExternalUrl: imgSource === 'url' ? extUrl : null,
-                    imageFit: imgFitSelect.value,
-                    showChildBadge: node.nodeType === 'container' ? showBadgeCheck.checked : true
-                };
-                this.close();
-                onSave?.(updated);
-            }
+            onClick: performSave
         });
 
-        this.open(isSticky ? t('sticky.modalTitle') : t('node.modalTitle'), body, [cancelBtn, saveBtn], { large: true });
+        this.open(isSticky ? t('sticky.modalTitle') : t('node.modalTitle'), body, [cancelBtn, saveBtn], {
+            large: true,
+            guard: {
+                isDirty: () => captureNodeFormSnapshot() !== initialSnapshot,
+                onSave: performSave
+            }
+        });
         if (focusContent) {
             setTimeout(() => contentInput.focus(), 30);
         }
@@ -497,6 +639,33 @@ export class ModalManager {
             ])
         ];
 
+        const captureEdgeSnapshot = () => JSON.stringify({
+            label: labelInput.value,
+            arrowType: arrowSelect.value,
+            curveType: curveSelect.value,
+            lineStyle: lineStyleSelect.value,
+            color: colorPicker.value,
+            strokeWidth: widthInput.value,
+            sourceAnchorMode: srcAnchorSelect.value,
+            targetAnchorMode: tgtAnchorSelect.value
+        });
+        const initialEdgeSnap = captureEdgeSnapshot();
+
+        const performEdgeSave = () => {
+            this.close();
+            onSave?.({
+                label: labelInput.value.trim(),
+                arrowType: arrowSelect.value,
+                curveType: curveSelect.value,
+                lineStyle: lineStyleSelect.value,
+                color: colorPicker.value,
+                strokeWidth: Math.max(1, Math.min(16, Number(widthInput.value) || 2)),
+                sourceAnchorMode: srcAnchorSelect.value,
+                targetAnchorMode: tgtAnchorSelect.value
+            });
+            return true;
+        };
+
         const resetBtn = el('button', {
             type: 'button',
             className: 'nm-btn',
@@ -507,27 +676,20 @@ export class ModalManager {
                 this.close();
             }
         });
-        const cancelBtn = el('button', { type: 'button', className: 'nm-btn', textContent: t('common.cancel'), onClick: () => this.close() });
+        const cancelBtn = el('button', { type: 'button', className: 'nm-btn', textContent: t('common.cancel'), onClick: () => this.requestClose() });
         const saveBtn = el('button', {
             type: 'button',
             className: 'nm-btn nm-btn-primary',
             textContent: t('common.save'),
-            onClick: () => {
-                this.close();
-                onSave?.({
-                    label: labelInput.value.trim(),
-                    arrowType: arrowSelect.value,
-                    curveType: curveSelect.value,
-                    lineStyle: lineStyleSelect.value,
-                    color: colorPicker.value,
-                    strokeWidth: Math.max(1, Math.min(16, Number(widthInput.value) || 2)),
-                    sourceAnchorMode: srcAnchorSelect.value,
-                    targetAnchorMode: tgtAnchorSelect.value
-                });
-            }
+            onClick: performEdgeSave
         });
 
-        this.open(t('edge.modalTitle'), body, [resetBtn, cancelBtn, saveBtn]);
+        this.open(t('edge.modalTitle'), body, [resetBtn, cancelBtn, saveBtn], {
+            guard: {
+                isDirty: () => captureEdgeSnapshot() !== initialEdgeSnap,
+                onSave: performEdgeSave
+            }
+        });
     }
 
     openDiagramSettings(diagram, { onSave }) {
@@ -595,31 +757,54 @@ export class ModalManager {
             ])
         ];
 
-        const cancelBtn = el('button', { type: 'button', className: 'nm-btn', textContent: t('common.cancel'), onClick: () => this.close() });
+        const captureSettingsSnap = () => JSON.stringify({
+            title: titleInput.value,
+            description: descInput.value,
+            bgAuto: bgAutoCheck.checked,
+            bgColor: bgPicker.value,
+            gridEnabled: gridEnabledCheck.checked,
+            gridSnapEnabled: gridSnapCheck.checked,
+            gridSize: gridSizeInput.value,
+            gridStyle: gridStyleSelect.value,
+            defaultEdgeCurve: edgeCurveSelect.value,
+            defaultEdgeLineStyle: edgeLineSelect.value,
+            defaultEdgeArrowType: edgeArrowSelect.value
+        });
+        const initialSettingsSnap = captureSettingsSnap();
+
+        const performSettingsSave = () => {
+            const title = titleInput.value.trim();
+            if (!title) return false;
+            this.close();
+            onSave?.({
+                title,
+                description: descInput.value.trim() || null,
+                backgroundColor: bgAutoCheck.checked ? null : bgPicker.value,
+                gridEnabled: gridEnabledCheck.checked,
+                gridSnapEnabled: gridSnapCheck.checked,
+                gridSize: Math.max(8, Math.min(100, Number(gridSizeInput.value) || 20)),
+                gridStyle: gridStyleSelect.value,
+                defaultEdgeCurve: edgeCurveSelect.value,
+                defaultEdgeLineStyle: edgeLineSelect.value,
+                defaultEdgeArrowType: edgeArrowSelect.value
+            });
+            return true;
+        };
+
+        const cancelBtn = el('button', { type: 'button', className: 'nm-btn', textContent: t('common.cancel'), onClick: () => this.requestClose() });
         const saveBtn = el('button', {
             type: 'button',
             className: 'nm-btn nm-btn-primary',
             textContent: t('common.confirm'),
-            onClick: () => {
-                const title = titleInput.value.trim();
-                if (!title) return;
-                this.close();
-                onSave?.({
-                    title,
-                    description: descInput.value.trim() || null,
-                    backgroundColor: bgAutoCheck.checked ? null : bgPicker.value,
-                    gridEnabled: gridEnabledCheck.checked,
-                    gridSnapEnabled: gridSnapCheck.checked,
-                    gridSize: Math.max(8, Math.min(100, Number(gridSizeInput.value) || 20)),
-                    gridStyle: gridStyleSelect.value,
-                    defaultEdgeCurve: edgeCurveSelect.value,
-                    defaultEdgeLineStyle: edgeLineSelect.value,
-                    defaultEdgeArrowType: edgeArrowSelect.value
-                });
-            }
+            onClick: performSettingsSave
         });
 
-        this.open(t('diagram.settingsTitle'), body, [cancelBtn, saveBtn]);
+        this.open(t('diagram.settingsTitle'), body, [cancelBtn, saveBtn], {
+            guard: {
+                isDirty: () => captureSettingsSnap() !== initialSettingsSnap,
+                onSave: performSettingsSave
+            }
+        });
     }
 
     async openSharePermissions(diagramId, { onUpdated }) {

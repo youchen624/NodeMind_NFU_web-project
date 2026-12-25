@@ -107,6 +107,40 @@ export class CollapsibleHintController {
         host?.appendChild(this.infoBtn);
         this.refreshLabels();
         this.applyState();
+        this.bindPositionGuard();
+    }
+
+    bindPositionGuard() {
+        this.syncSafePosition();
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+            window.addEventListener('resize', () => this.syncSafePosition());
+        }
+        try {
+            const toolbar = document.getElementById('floating-toolbar');
+            if (toolbar && typeof ResizeObserver === 'function') {
+                this._ro = new ResizeObserver(() => this.syncSafePosition());
+                this._ro.observe(toolbar);
+            }
+        } catch {}
+    }
+
+    // Dynamically keeps the collapsed 'i' button & expanded hint pill clear of #floating-toolbar
+    syncSafePosition() {
+        if (!this.pillEl && !this.infoBtn) return;
+        let safeLeft = 14;
+        const isDesktop = typeof window === 'undefined' || window.innerWidth > 768;
+        const toolbar = document.getElementById('floating-toolbar');
+        if (isDesktop && toolbar && !toolbar.hidden) {
+            const rect = typeof toolbar.getBoundingClientRect === 'function' ? toolbar.getBoundingClientRect() : null;
+            const tbWidth = (rect && rect.width > 0) ? rect.width : (toolbar.offsetWidth || 46);
+            if (tbWidth > 0) {
+                const tbLeft = toolbar.offsetLeft || 14;
+                safeLeft = Math.round(tbLeft + tbWidth + 14);
+            }
+        }
+        const px = `${safeLeft}px`;
+        if (this.infoBtn?.style) this.infoBtn.style.left = px;
+        if (this.pillEl?.style) this.pillEl.style.left = px;
     }
 
     refreshLabels() {

@@ -12,9 +12,10 @@ import {
     computeNodesBoundingBox
 } from './geometry.js';
 
-const MAX_EXPORT_PREVIEW_DEPTH = 8;
+const MAX_EXPORT_PREVIEW_DEPTH = 16;
 const MAX_PNG_DIMENSION = 8192;
-const MAX_PNG_PIXELS = 32_000_000;
+const MAX_PNG_PIXELS = 48_000_000;
+const EXPORT_FONT_FAMILY = 'Inter, "Noto Sans TC", "Microsoft JhengHei", system-ui, -apple-system, sans-serif';
 
 function xmlEscape(str) {
     return String(str ?? '')
@@ -27,6 +28,17 @@ function xmlEscape(str) {
 
 function colorKey(color) {
     return String(color || 'default').replace(/[^a-zA-Z0-9]/g, '_');
+}
+
+function resolveCssValue(val, css, fallback) {
+    const raw = String(val ?? '').trim();
+    if (!raw) return fallback;
+    const m = /^var\(\s*(--[a-zA-Z0-9-_]+)(?:\s*,\s*([^)]+))?\s*\)$/.exec(raw);
+    if (m) {
+        const resolved = css ? css.getPropertyValue(m[1]).trim() : '';
+        return resolved || (m[2] ? m[2].trim() : fallback);
+    }
+    return raw;
 }
 
 function triggerDownload(blob, filename) {
@@ -58,7 +70,7 @@ export function exportDiagramJson(storeOrDiagram) {
 
     const theme = document.documentElement.getAttribute('data-theme') || 'dark';
     const payload = {
-        schemaVersion: '2.0',
+        schemaVersion: '2.1',
         exportedAt: new Date().toISOString(),
         theme,
         language: getLang(),
@@ -104,9 +116,10 @@ function isDefaultContainerPlaceholderTitle(title) {
 /**
  * Core shared standalone SVG builder used by BOTH SVG export AND PNG rasterization!
  * - Automatically excludes all sticky-note marker objects (`nodeType === 'sticky'`).
- * - Respects full fontSize (10px-72px) and dynamic container header height.
- * - For PNG mode (`stripUnsafeExternalImages = true`), replaces non-CORS external image URLs
- *   with a clean vector placeholder so canvas.toBlob() NEVER fails with SecurityError!
+ * - NEVER skips deep nested text via screen-pixel LOD (renders up to MAX_EXPORT_PREVIEW_DEPTH = 16).
+ * - Guarantees globally unique <clipPath> and <marker> IDs (`nm-exp-{seq}-...`) so nested SVGs never collide.
+ * - Resolves every CSS `var(--...)` into concrete hex/rgba colors so Blob->Canvas rasterization never loses styling.
+ * - Tracks `minEffectiveFontPx` across all nested <svg viewBox> scales so PNG export can boost scale automatically.
  */
 export async function buildStandaloneSvgPayload(storeOrDiagram, { stripUnsafeExternalImages = false } = {}) {
     const isStore = Boolean(storeOrDiagram?.diagram);
@@ -116,11 +129,13 @@ export async function buildStandaloneSvgPayload(storeOrDiagram, { stripUnsafeExt
     const shareToken = isStore ? storeOrDiagram.shareToken : null;
     const scopeParentId = isStore ? (storeOrDiagram.currentScopeParentId || null) : null;
 
-    const css = getComputedStyle(document.documentElement);
-    const bgFill = d.backgroundColor || css.getPropertyValue('--bg-canvas').trim() || '#0b1120';
-    const textPrimary = css.getPropertyValue('--text-primary').trim() || '#f1f5f9';
-    const textMuted = css.getPropertyValue('--text-muted').trim() || '#94a3b8';
-    const edgeLabelBg = css.getPropertyValue('--edge-label-bg').trim() || 'rgba(15,23,42,0.92)';
+    const css = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement) : null;
+    const bgFill = resolveCssValue(d.backgroundColor, css, resolveCssValue('var(--bg-canvas)', css, '#0b1120'));
+    const textPrimary = resolveCssValue('var(--text-primary)', css, '#f1f5f9');
+    const textMuted = resolveCssValue('var(--text-muted)', css, '#94a3b8');
+    const edgeLabelBg = resolveCssValue('var(--edge-label-bg)', css, 'rgba(15,23,42,0.92)');
+    const defaultEdgeColor = resolveCssValue('var(--edge-default-color)', css, '#94a3b8');
+    const defaultBorderColor = resolveCssValue('var(--node-default-border)', css, '#38bdf8');
 
     // Exclude sticky-note markers from SVG & PNG exports (Requirement 8)
     const exportableNodes = (d.nodes || []).filter(n => n.nodeType !== 'sticky');
@@ -177,8 +192,8 @@ export async function buildStandaloneSvgPayload(storeOrDiagram, { stripUnsafeExt
         if (!src || !tgt) continue;
         const info = scopePar.get(edge.id) || { index: 0, count: 1 };
         const geom = computeEdgeGeometry(edge, src, tgt, info);
-        expandBox(geom.labelX - 60, geom.labelY - 30);
-        expandBox(geom.labelX + 60, geom.labelY + 30);
+        expandBox(geom.labelX - 70, geom.labelY - 30);
+        expandBox(geom.labelX + 70, geom.labelY + 30);
         if (edge.sourceNodeId === edge.targetNodeId) {
             const b = getEffectiveBox(src);
             const r = 60 + info.index * 28;
@@ -187,25 +202,44 @@ export async function buildStandaloneSvgPayload(storeOrDiagram, { stripUnsafeExt
         }
     }
 
-    const pad = 40;
+    const pad = 44;
     const vbX = Math.floor(minX - pad);
     const vbY = Math.floor(minY - pad);
     const vbW = Math.max(200, Math.ceil((maxX - minX) + pad * 2));
     const vbH = Math.max(150, Math.ceil((maxY - minY) + pad * 2));
 
+    let uidSeq = 0;
+    const nextUid = (prefix) => `nm-exp-${++uidSeq}-${prefix}`;
+
+    let minEffectiveFontPx = Infinity;
+    let maxRenderedDepth = 0;
+    const recordFontSize = (fs, scale) => {
+        const eff = fs * scale;
+        if (eff > 0 && eff < minEffectiveFontPx) {
+            minEffectiveFontPx = eff;
+        }
+    };
+
     const defsParts = [];
-    const arrowColors = new Set((d.edges || []).map(e => e.color || '#94a3b8'));
-    for (const color of arrowColors) {
-        const k = colorKey(color);
-        defsParts.push(
-            `<marker id="arrow-end-${k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">` +
-            `<path d="M 0 1.2 L 9.2 5 L 0 8.8 z" fill="${xmlEscape(color)}" /></marker>`
-        );
-        defsParts.push(
-            `<marker id="arrow-start-${k}" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto">` +
-            `<path d="M 10 1.2 L 0.8 5 L 10 8.8 z" fill="${xmlEscape(color)}" /></marker>`
-        );
-    }
+    const markerMap = new Map();
+    const ensureMarkerKey = (rawColor) => {
+        const concrete = resolveCssValue(rawColor, css, defaultEdgeColor);
+        const k = colorKey(concrete);
+        if (!markerMap.has(k)) {
+            const endId = nextUid(`arrow-end-${k}`);
+            const startId = nextUid(`arrow-start-${k}`);
+            defsParts.push(
+                `<marker id="${endId}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">` +
+                `<path d="M 0 1.2 L 9.2 5 L 0 8.8 z" fill="${xmlEscape(concrete)}" /></marker>`
+            );
+            defsParts.push(
+                `<marker id="${startId}" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto">` +
+                `<path d="M 10 1.2 L 0.8 5 L 10 8.8 z" fill="${xmlEscape(concrete)}" /></marker>`
+            );
+            markerMap.set(k, { endId, startId, concrete });
+        }
+        return markerMap.get(k);
+    };
 
     const renderShapeSvg = (node, b, fill, stroke, sw, dashAttr) => {
         const shape = node.shape === 'container' ? 'rounded' : node.shape;
@@ -227,10 +261,23 @@ export async function buildStandaloneSvgPayload(storeOrDiagram, { stripUnsafeExt
         return `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="${r}" ry="${r}" fill="${xmlEscape(fill)}" stroke="${xmlEscape(stroke)}" stroke-width="${sw}"${dashAttr} />`;
     };
 
-    const renderTextSvg = (node, b, areaTop, areaH, textColor) => {
+    const renderCheckBadgeSvg = (node, b) => {
+        if (!node.isChecked || b.w < 34 || b.h < 28) return '';
+        const size = 16;
+        const inset = node.shape === 'diamond' ? Math.min(18, b.w * 0.16) : (node.shape === 'ellipse' ? 12 : 7);
+        const cx = b.x + b.w - size - inset;
+        const cy = b.y + b.h - size - inset;
+        return `<g>` +
+            `<rect x="${cx}" y="${cy}" width="${size}" height="${size}" rx="4.5" fill="#10b981" stroke="#059669" stroke-width="1.2" />` +
+            `<path d="M ${cx + 3.5} ${cy + 8.3} L ${cx + 6.7} ${cy + 11.4} L ${cx + 12.6} ${cy + 4.9}" fill="none" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />` +
+            `</g>`;
+    };
+
+    const renderTextSvg = (node, b, areaTop, areaH, textColor, currentScale) => {
         if (!node.title || !node.title.trim()) return '';
         const fs = Math.max(10, Math.min(72, Number(node.fontSize) || 14));
-        const lh = fs * 1.3;
+        recordFontSize(fs, currentScale);
+        const lh = fs * 1.28;
         const hPad = node.shape === 'diamond' ? b.w * 0.28 : (node.shape === 'ellipse' ? b.w * 0.16 : 12);
         const lines = wrapTextLines(node.title, Math.max(28, b.w - hPad * 2), fs, Math.max(1, Math.floor((areaH - 6) / lh)));
         const totalH = lines.length * lh;
@@ -238,48 +285,51 @@ export async function buildStandaloneSvgPayload(storeOrDiagram, { stripUnsafeExt
         const tspans = lines.map((ln, idx) =>
             `<tspan x="${b.x + b.w / 2}" dy="${idx === 0 ? 0 : lh}">${xmlEscape(ln)}</tspan>`
         ).join('');
-        return `<text x="${b.x + b.w / 2}" y="${startY}" text-anchor="middle" fill="${xmlEscape(textColor)}" font-size="${fs}" font-weight="500" font-family="Inter, Noto Sans TC, sans-serif">${tspans}</text>`;
+        return `<text x="${b.x + b.w / 2}" y="${startY}" text-anchor="middle" fill="${xmlEscape(textColor)}" font-size="${fs}" font-weight="500" font-family="${xmlEscape(EXPORT_FONT_FAMILY)}">${tspans}</text>`;
     };
 
-    const renderEdgeSvg = (edge, geom) => {
-        const color = edge.color || '#94a3b8';
+    const renderEdgeSvg = (edge, geom, currentScale) => {
+        const mk = ensureMarkerKey(edge.color || defaultEdgeColor);
         const sw = edge.strokeWidth || 2;
         const dash = getStrokeDashArray(edge.lineStyle, sw);
-        const k = colorKey(color);
         const attrs = [
             `d="${geom.d}"`,
             `fill="none"`,
-            `stroke="${xmlEscape(color)}"`,
+            `stroke="${xmlEscape(mk.concrete)}"`,
             `stroke-width="${sw}"`,
             `stroke-linecap="round"`,
             `stroke-linejoin="round"`
         ];
         if (dash) attrs.push(`stroke-dasharray="${dash}"`);
-        if (edge.arrowType === 'forward' || edge.arrowType === 'both') attrs.push(`marker-end="url(#arrow-end-${k})"`);
-        if (edge.arrowType === 'backward' || edge.arrowType === 'both') attrs.push(`marker-start="url(#arrow-start-${k})"`);
+        if (edge.arrowType === 'forward' || edge.arrowType === 'both') attrs.push(`marker-end="url(#${mk.endId})"`);
+        if (edge.arrowType === 'backward' || edge.arrowType === 'both') attrs.push(`marker-start="url(#${mk.startId})"`);
 
         let labelSvg = '';
         if (edge.label && edge.label.trim()) {
-            const textW = measureTextWidth(edge.label, 12);
+            const fs = 12;
+            recordFontSize(fs, currentScale);
+            const textW = measureTextWidth(edge.label, fs);
             const boxW = textW + 16;
             const boxH = 22;
             labelSvg =
-                `<rect x="${geom.labelX - boxW / 2}" y="${geom.labelY - boxH / 2}" width="${boxW}" height="${boxH}" rx="5" fill="${xmlEscape(edgeLabelBg)}" stroke="${xmlEscape(color)}" stroke-width="0.9" />` +
-                `<text x="${geom.labelX}" y="${geom.labelY + 4}" text-anchor="middle" fill="${xmlEscape(textPrimary)}" font-size="12" font-weight="500" font-family="Inter, Noto Sans TC, sans-serif">${xmlEscape(edge.label)}</text>`;
+                `<rect x="${geom.labelX - boxW / 2}" y="${geom.labelY - boxH / 2}" width="${boxW}" height="${boxH}" rx="5" fill="${xmlEscape(edgeLabelBg)}" stroke="${xmlEscape(mk.concrete)}" stroke-width="0.9" />` +
+                `<text x="${geom.labelX}" y="${geom.labelY + 4}" text-anchor="middle" fill="${xmlEscape(textPrimary)}" font-size="${fs}" font-weight="500" font-family="${xmlEscape(EXPORT_FONT_FAMILY)}">${xmlEscape(edge.label)}</text>`;
         }
         return `<g><path ${attrs.join(' ')} />${labelSvg}</g>`;
     };
 
-    const renderNodeSvg = (node, depth = 0, visited = new Set()) => {
+    const renderNodeSvg = (node, depth = 0, visited = new Set(), currentScale = 1) => {
+        if (depth > maxRenderedDepth) maxRenderedDepth = depth;
         const b = getEffectiveBox(node);
-        const fill = (!node.fillColor || node.fillColor === 'transparent' || node.fillColor === 'none') ? 'none' : node.fillColor;
-        const stroke = node.borderStyle === 'none' ? 'none' : (node.borderColor || '#38bdf8');
+        const rawFill = resolveCssValue(node.fillColor, css, '#1e293b');
+        const fill = (!rawFill || rawFill === 'transparent' || rawFill === 'none') ? 'none' : rawFill;
+        const stroke = node.borderStyle === 'none' ? 'none' : resolveCssValue(node.borderColor, css, defaultBorderColor);
         const sw = node.borderStyle === 'none' ? 0 : (node.borderWidth ?? 2);
         const dash = getStrokeDashArray(node.borderStyle, sw);
         const dashAttr = dash ? ` stroke-dasharray="${dash}"` : '';
-        const textColor = node.textColor || textPrimary;
+        const textColor = resolveCssValue(node.textColor, css, textPrimary);
 
-        // Container Node: Expanded -> Nested standard <svg viewBox>; hide redundant default "群組容器" text!
+        // Container Node: Expanded -> Nested standard <svg viewBox>; ALWAYS renders inner text (no LOD drop!)
         if (node.nodeType === 'container') {
             const directKids = getDirectChildren(exportableNodes, node.id);
             const totalDesc = getDescendantIds(exportableNodes, node.id).size;
@@ -290,7 +340,7 @@ export async function buildStandaloneSvgPayload(storeOrDiagram, { stripUnsafeExt
                 const r = Math.min(node.borderRadius ?? 8, b.w / 2, b.h / 2);
                 const hasCustomTitle = !isDefaultContainerPlaceholderTitle(node.title);
                 const headerFs = Math.max(10, Math.min(72, Number(node.fontSize) || 14));
-                const headerH = hasCustomTitle ? Math.min(b.h * 0.48, Math.max(30, headerFs * 1.45 + 10)) : 8;
+                const headerH = hasCustomTitle ? Math.min(b.h * 0.48, Math.max(30, headerFs * 1.38 + 10)) : 6;
                 const innerX = b.x + 6;
                 const innerY = b.y + headerH + (hasCustomTitle ? 4 : 0);
                 const innerW = Math.max(20, b.w - 12);
@@ -300,7 +350,17 @@ export async function buildStandaloneSvgPayload(storeOrDiagram, { stripUnsafeExt
                 if (directKids.length > 0) {
                     const childIds = new Set(directKids.map(c => c.id));
                     const childEdges = (d.edges || []).filter(e => childIds.has(e.sourceNodeId) && childIds.has(e.targetNodeId));
-                    const bbox = computeNodesBoundingBox(directKids, childEdges);
+                    const rawBbox = computeNodesBoundingBox(directKids, childEdges);
+                    // Add generous padding so large titles, check badges, and edge labels never clip at inner viewBox edge
+                    const padIn = 14;
+                    const bbox = {
+                        x: rawBbox.x - padIn,
+                        y: rawBbox.y - padIn,
+                        w: Math.max(60, rawBbox.w + padIn * 2),
+                        h: Math.max(40, rawBbox.h + padIn * 2)
+                    };
+                    const vbScale = Math.min(innerW / bbox.w, innerH / bbox.h);
+                    const nextScale = currentScale * vbScale;
                     const childById = new Map(directKids.map(c => [c.id, c]));
                     const childPar = groupParallelEdges(childEdges);
 
@@ -308,28 +368,34 @@ export async function buildStandaloneSvgPayload(storeOrDiagram, { stripUnsafeExt
                         const cs = childById.get(ce.sourceNodeId);
                         const ct = childById.get(ce.targetNodeId);
                         if (!cs || !ct) return '';
-                        return renderEdgeSvg(ce, computeEdgeGeometry(ce, cs, ct, childPar.get(ce.id)));
+                        return renderEdgeSvg(ce, computeEdgeGeometry(ce, cs, ct, childPar.get(ce.id)), nextScale);
                     }).join('');
 
                     const cNodesSvg = directKids
                         .slice()
                         .sort((a, c) => (a.zIndex || 0) - (c.zIndex || 0))
-                        .map(k => renderNodeSvg(k, depth + 1, nextVisited))
+                        .map(k => renderNodeSvg(k, depth + 1, nextVisited, nextScale))
                         .join('');
 
                     innerSvgStr = `<svg x="${innerX}" y="${innerY}" width="${innerW}" height="${innerH}" viewBox="${bbox.x} ${bbox.y} ${bbox.w} ${bbox.h}" preserveAspectRatio="xMidYMid meet">${cEdgesSvg}${cNodesSvg}</svg>`;
                 }
 
-                const headerSvg = hasCustomTitle
-                    ? `<line x1="${b.x}" y1="${b.y + headerH}" x2="${b.x + b.w}" y2="${b.y + headerH}" stroke="${xmlEscape(stroke === 'none' ? '#64748b' : stroke)}" stroke-width="1" opacity="0.45" />` +
-                      `<text x="${b.x + 12}" y="${b.y + headerH / 2 + headerFs * 0.35}" fill="${xmlEscape(textColor)}" font-size="${headerFs}" font-weight="600" font-family="Inter, Noto Sans TC, sans-serif">${xmlEscape(node.title)}</text>`
-                    : '';
+                let headerSvg = '';
+                if (hasCustomTitle) {
+                    recordFontSize(headerFs, currentScale);
+                    const hdrClipId = nextUid('hdr');
+                    defsParts.push(`<clipPath id="${hdrClipId}"><rect x="${b.x + 8}" y="${b.y}" width="${Math.max(20, b.w - 16)}" height="${headerH}" /></clipPath>`);
+                    headerSvg =
+                        `<line x1="${b.x}" y1="${b.y + headerH}" x2="${b.x + b.w}" y2="${b.y + headerH}" stroke="${xmlEscape(stroke === 'none' ? '#64748b' : stroke)}" stroke-width="1" opacity="0.45" />` +
+                        `<text x="${b.x + 12}" y="${b.y + headerH / 2 + headerFs * 0.35}" fill="${xmlEscape(textColor)}" font-size="${headerFs}" font-weight="600" font-family="${xmlEscape(EXPORT_FONT_FAMILY)}" clip-path="url(#${hdrClipId})">${xmlEscape(node.title)}</text>`;
+                }
 
                 return `<g>` +
                     `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="${r}" ry="${r}" fill="${xmlEscape(fill)}" stroke="${xmlEscape(stroke)}" stroke-width="${sw}"${dashAttr} />` +
                     headerSvg +
                     `<rect x="${innerX}" y="${innerY}" width="${innerW}" height="${innerH}" rx="${Math.max(2, r - 3)}" fill="rgba(15,23,42,0.22)" />` +
                     innerSvgStr +
+                    renderCheckBadgeSvg(node, b) +
                     `</g>`;
             }
 
@@ -338,14 +404,14 @@ export async function buildStandaloneSvgPayload(storeOrDiagram, { stripUnsafeExt
                 const badgeText = `▣ ${totalDesc}`;
                 const badgeW = Math.max(36, measureTextWidth(badgeText, 10.5) + 12);
                 const badgeH = 18;
-                const bx = b.x + b.w - badgeW - 6;
+                const bx = node.isChecked ? Math.max(b.x + 6, b.x + b.w - badgeW - 30) : (b.x + b.w - badgeW - 6);
                 const by = b.y + b.h - badgeH - 6;
                 badgeSvg =
                     `<rect x="${bx}" y="${by}" width="${badgeW}" height="${badgeH}" rx="9" fill="rgba(56,189,248,0.2)" stroke="rgba(56,189,248,0.55)" stroke-width="1" />` +
-                    `<text x="${bx + badgeW / 2}" y="${by + 12.5}" text-anchor="middle" fill="${xmlEscape(textColor)}" font-size="10.5" font-weight="600" font-family="Inter, Noto Sans TC, sans-serif">${xmlEscape(badgeText)}</text>`;
+                    `<text x="${bx + badgeW / 2}" y="${by + 12.5}" text-anchor="middle" fill="${xmlEscape(textColor)}" font-size="10.5" font-weight="600" font-family="${xmlEscape(EXPORT_FONT_FAMILY)}">${xmlEscape(badgeText)}</text>`;
             }
 
-            return `<g>${renderShapeSvg(node, b, fill, stroke, sw, dashAttr)}${renderTextSvg(node, b, b.y, b.h, textColor)}${badgeSvg}</g>`;
+            return `<g>${renderShapeSvg(node, b, fill, stroke, sw, dashAttr)}${renderTextSvg(node, b, b.y, b.h, textColor, currentScale)}${badgeSvg}${renderCheckBadgeSvg(node, b)}</g>`;
         }
 
         // Normal & Image nodes
@@ -360,20 +426,20 @@ export async function buildStandaloneSvgPayload(storeOrDiagram, { stripUnsafeExt
             const imgW = Math.max(24, b.w - imgPad * 2);
             const r = node.shape === 'rect' ? 0 : Math.max(0, (node.borderRadius ?? 8) - 2);
             if (imgHref) {
-                const clipId = `clip-${depth}-${node.id.replace(/[^a-zA-Z0-9]/g, '')}`;
+                const clipId = nextUid('img');
                 defsParts.push(`<clipPath id="${clipId}"><rect x="${b.x + imgPad}" y="${b.y + imgPad}" width="${imgW}" height="${imgH}" rx="${r}" ry="${r}" /></clipPath>`);
                 const ratio = node.imageFit === 'cover' ? 'xMidYMid slice' : 'xMidYMid meet';
                 parts.push(`<image href="${xmlEscape(imgHref)}" x="${b.x + imgPad}" y="${b.y + imgPad}" width="${imgW}" height="${imgH}" preserveAspectRatio="${ratio}" clip-path="url(#${clipId})" />`);
             } else {
-                // Safe vector placeholder for non-CORS external images during PNG export
                 parts.push(`<rect x="${b.x + imgPad}" y="${b.y + imgPad}" width="${imgW}" height="${imgH}" rx="${r}" ry="${r}" fill="rgba(148,163,184,0.12)" stroke="rgba(148,163,184,0.4)" stroke-dasharray="4 3" />`);
-                parts.push(`<text x="${b.x + imgPad + imgW / 2}" y="${b.y + imgPad + imgH / 2 + 4}" text-anchor="middle" fill="${xmlEscape(textMuted)}" font-size="11" font-family="Inter, Noto Sans TC, sans-serif">IMG</text>`);
+                parts.push(`<text x="${b.x + imgPad + imgW / 2}" y="${b.y + imgPad + imgH / 2 + 4}" text-anchor="middle" fill="${xmlEscape(textMuted)}" font-size="11" font-family="${xmlEscape(EXPORT_FONT_FAMILY)}">IMG</text>`);
             }
             textTop = b.y + imgPad + imgH;
             textH = Math.max(20, b.y + b.h - textTop);
         }
 
-        parts.push(renderTextSvg(node, b, textTop, textH, textColor));
+        parts.push(renderTextSvg(node, b, textTop, textH, textColor, currentScale));
+        parts.push(renderCheckBadgeSvg(node, b));
         return `<g>${parts.join('')}</g>`;
     };
 
@@ -381,13 +447,13 @@ export async function buildStandaloneSvgPayload(storeOrDiagram, { stripUnsafeExt
         const src = scopeById.get(edge.sourceNodeId);
         const tgt = scopeById.get(edge.targetNodeId);
         if (!src || !tgt) return '';
-        return renderEdgeSvg(edge, computeEdgeGeometry(edge, src, tgt, scopePar.get(edge.id)));
+        return renderEdgeSvg(edge, computeEdgeGeometry(edge, src, tgt, scopePar.get(edge.id)), 1);
     }).join('\n  ');
 
     const nodeSvgs = scopeNodes
         .slice()
         .sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0))
-        .map(n => renderNodeSvg(n, 0, new Set()))
+        .map(n => renderNodeSvg(n, 0, new Set(), 1))
         .join('\n  ');
 
     const svgSource = `<?xml version="1.0" encoding="UTF-8"?>\n` +
@@ -398,7 +464,16 @@ export async function buildStandaloneSvgPayload(storeOrDiagram, { stripUnsafeExt
         `  ${nodeSvgs}\n` +
         `</svg>`;
 
-    return { svgSource, vbW, vbH, bgFill, title: d.title, corsFallbackCount };
+    return {
+        svgSource,
+        vbW,
+        vbH,
+        bgFill,
+        title: d.title,
+        corsFallbackCount,
+        minEffectiveFontPx: Number.isFinite(minEffectiveFontPx) ? minEffectiveFontPx : null,
+        maxRenderedDepth
+    };
 }
 
 export async function exportDiagramSvg(storeOrDiagram) {
@@ -420,6 +495,38 @@ export async function exportDiagramSvg(storeOrDiagram) {
     }
 }
 
+export function computeAdaptivePngScale(vbW, vbH, minEffectiveFontPx, baseScale = 2) {
+    let desiredScale = Math.max(2, Number(baseScale) || 2);
+    if (Number.isFinite(minEffectiveFontPx) && minEffectiveFontPx > 0) {
+        // Aim for at least 11px rendered glyph height for deepest nested labels, up to 4x
+        const boost = Math.ceil(11 / minEffectiveFontPx);
+        desiredScale = Math.max(desiredScale, Math.min(4, boost));
+    }
+
+    let effectiveScale = desiredScale;
+    let outW = Math.round(vbW * effectiveScale);
+    let outH = Math.round(vbH * effectiveScale);
+    let scaledDown = false;
+
+    if (outW > MAX_PNG_DIMENSION || outH > MAX_PNG_DIMENSION) {
+        const ratio = Math.min(MAX_PNG_DIMENSION / outW, MAX_PNG_DIMENSION / outH);
+        effectiveScale *= ratio;
+        outW = Math.max(1, Math.round(vbW * effectiveScale));
+        outH = Math.max(1, Math.round(vbH * effectiveScale));
+        scaledDown = true;
+    }
+    if (outW * outH > MAX_PNG_PIXELS) {
+        const ratio = Math.sqrt(MAX_PNG_PIXELS / (outW * outH));
+        effectiveScale *= ratio;
+        outW = Math.max(1, Math.round(vbW * effectiveScale));
+        outH = Math.max(1, Math.round(vbH * effectiveScale));
+        scaledDown = true;
+    }
+
+    const deepestTextStillSmall = Number.isFinite(minEffectiveFontPx) && (minEffectiveFontPx * effectiveScale < 7.5);
+    return { effectiveScale, outW, outH, scaledDown, deepestTextStillSmall };
+}
+
 export async function exportDiagramToPng(storeOrDiagram, { scale = 2 } = {}) {
     const isStore = Boolean(storeOrDiagram?.diagram);
     if (isStore && storeOrDiagram.isDirty) {
@@ -429,25 +536,9 @@ export async function exportDiagramToPng(storeOrDiagram, { scale = 2 } = {}) {
     const res = await buildStandaloneSvgPayload(storeOrDiagram, { stripUnsafeExternalImages: true });
     if (!res) return;
 
-    let effectiveScale = Math.max(1, Number(scale) || 2);
-    let outW = Math.round(res.vbW * effectiveScale);
-    let outH = Math.round(res.vbH * effectiveScale);
-    let scaledDown = false;
-
-    if (outW > MAX_PNG_DIMENSION || outH > MAX_PNG_DIMENSION) {
-        const ratio = Math.min(MAX_PNG_DIMENSION / outW, MAX_PNG_DIMENSION / outH);
-        effectiveScale *= ratio;
-        outW = Math.max(1, Math.round(res.vbW * effectiveScale));
-        outH = Math.max(1, Math.round(res.vbH * effectiveScale));
-        scaledDown = true;
-    }
-    if (outW * outH > MAX_PNG_PIXELS) {
-        const ratio = Math.sqrt(MAX_PNG_PIXELS / (outW * outH));
-        effectiveScale *= ratio;
-        outW = Math.max(1, Math.round(res.vbW * effectiveScale));
-        outH = Math.max(1, Math.round(res.vbH * effectiveScale));
-        scaledDown = true;
-    }
+    const { outW, outH, scaledDown, deepestTextStillSmall } = computeAdaptivePngScale(
+        res.vbW, res.vbH, res.minEffectiveFontPx, scale
+    );
 
     const svgBlob = new Blob([res.svgSource], { type: 'image/svg+xml;charset=utf-8' });
     const svgUrl = URL.createObjectURL(svgBlob);
@@ -464,6 +555,8 @@ export async function exportDiagramToPng(storeOrDiagram, { scale = 2 } = {}) {
         canvas.width = outW;
         canvas.height = outH;
         const ctx = canvas.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.fillStyle = res.bgFill || '#0b1120';
         ctx.fillRect(0, 0, outW, outH);
         ctx.drawImage(img, 0, 0, outW, outH);
@@ -478,8 +571,10 @@ export async function exportDiagramToPng(storeOrDiagram, { scale = 2 } = {}) {
         triggerDownload(pngBlob, safeFileName(res.title, 'png'));
         if (res.corsFallbackCount > 0) {
             showToast(t('export.pngCorsWarn'), 'warning', 5200);
+        } else if (deepestTextStillSmall) {
+            showToast(t('export.pngDeepHint'), 'info', 5600);
         } else if (scaledDown) {
-            showToast(t('export.pngScaledWarn'), 'warning', 4500);
+            showToast(t('export.pngScaledWarn'), 'info', 4600);
         } else {
             showToast(t('export.pngDone'), 'success');
         }

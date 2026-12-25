@@ -329,6 +329,11 @@ namespace NodeMind.Migrations
                         .HasColumnType("float")
                         .HasDefaultValue(1.0);
 
+                    b.Property<bool>("IsChecked")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("IsCollapsed")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")

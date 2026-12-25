@@ -177,6 +177,29 @@ function buildMiniThumbnailSvg(thumb, diagramKey = 't') {
             txt.textContent = rawTitle;
             svg.appendChild(txt);
         }
+
+        // Show crisp emerald check indicator on checked root nodes in thumbnails
+        if (n.isChecked && n.width >= 30 && n.height >= 24) {
+            const cSize = Math.min(16, Math.max(10, Math.min(n.width, n.height) * 0.24));
+            const cx = n.posX + n.width - cSize - 6;
+            const cy = n.posY + n.height - cSize - 6;
+            const box = document.createElementNS(SVG_NS, 'rect');
+            box.setAttribute('x', String(cx));
+            box.setAttribute('y', String(cy));
+            box.setAttribute('width', String(cSize));
+            box.setAttribute('height', String(cSize));
+            box.setAttribute('rx', '3.5');
+            box.setAttribute('fill', '#10b981');
+            svg.appendChild(box);
+            const tick = document.createElementNS(SVG_NS, 'path');
+            tick.setAttribute('d', `M ${cx + cSize * 0.22} ${cy + cSize * 0.52} L ${cx + cSize * 0.42} ${cy + cSize * 0.72} L ${cx + cSize * 0.78} ${cy + cSize * 0.3}`);
+            tick.setAttribute('fill', 'none');
+            tick.setAttribute('stroke', '#ffffff');
+            tick.setAttribute('stroke-width', '2');
+            tick.setAttribute('stroke-linecap', 'round');
+            tick.setAttribute('stroke-linejoin', 'round');
+            svg.appendChild(tick);
+        }
     });
 
     return svg;
@@ -439,24 +462,32 @@ function buildCardActionRows(item) {
     return rows;
 }
 
+// v6 Item 4: List/Table actions split into 2 clean stacked rows matching card hierarchy (no horizontal scroll!)
 function buildTableActions(item) {
-    const wrap = document.createElement('div');
-    wrap.className = 'nm-mgr-actions nm-table-actions';
+    const rows = document.createElement('div');
+    rows.className = 'nm-table-actions-rows';
 
+    const row1 = document.createElement('div');
+    row1.className = 'nm-table-actions-row';
     if (item.role === 'owner' || item.role === 'editor') {
-        wrap.appendChild(makeActionBtn(t('diagrams.renameShort'), () => openRenameModal(item)));
+        row1.appendChild(makeActionBtn(t('diagrams.renameShort'), () => openRenameModal(item)));
     }
     if (item.role === 'owner') {
-        wrap.appendChild(makeActionBtn(t('diagrams.shareShort'), () => {
+        row1.appendChild(makeActionBtn(t('diagrams.shareShort'), () => {
             modals.openSharePermissions(item.id, { onUpdated: () => reloadList() });
         }));
     }
-    wrap.appendChild(buildSplitDownloadControl(item));
-    wrap.appendChild(makeActionBtn(t('ring.duplicate'), () => runDuplicateDiagram(item)));
+    row1.appendChild(buildSplitDownloadControl(item));
+
+    const row2 = document.createElement('div');
+    row2.className = 'nm-table-actions-row';
     if (item.role === 'owner') {
-        wrap.appendChild(makeActionBtn(`⚠ ${t('common.delete')}`, () => openDeleteDiagramConfirm(item), 'nm-btn-danger-outline'));
+        row2.appendChild(makeActionBtn(`⚠ ${t('common.delete')}`, () => openDeleteDiagramConfirm(item), 'nm-btn-danger-outline'));
     }
-    return wrap;
+    row2.appendChild(makeActionBtn(t('ring.duplicate'), () => runDuplicateDiagram(item)));
+
+    rows.append(row1, row2);
+    return rows;
 }
 
 function roleLabel(role) {
@@ -488,7 +519,7 @@ function renderList() {
         table.className = 'nm-table nm-table-fixed';
 
         const colgroup = document.createElement('colgroup');
-        ['34%', '15%', '12%', '14%', '25%'].forEach(w => {
+        ['32%', '14%', '11%', '14%', '29%'].forEach(w => {
             const c = document.createElement('col');
             c.style.width = w;
             colgroup.appendChild(c);

@@ -586,7 +586,8 @@ export class CanvasEngine {
             innerViewX: 0,
             innerViewY: 0,
             innerViewZoom: 1.0,
-            showChildBadge: true
+            showChildBadge: true,
+            isChecked: false
         };
 
         if (isSticky && !this.store.showStickyNotes) {
@@ -746,6 +747,17 @@ export class CanvasEngine {
         }
 
         if (e.button !== 0) return;
+
+        // Bottom-right TODO checkbox click (never triggers drag, resize, edge draw, or viewer modal)
+        const checkBtn = e.target.closest('[data-toggle-check-id]');
+        if (checkBtn) {
+            e.stopPropagation();
+            e.preventDefault();
+            if (this.store.isEditMode()) {
+                this.toggleNodeChecked(checkBtn.getAttribute('data-toggle-check-id'));
+            }
+            return;
+        }
 
         // Enter-scope icon click on container header (works in Edit & View mode)
         const enterBtn = e.target.closest('[data-enter-scope-id]');
@@ -1483,6 +1495,16 @@ export class CanvasEngine {
         });
     }
 
+    toggleNodeChecked(nodeId) {
+        if (!this.store.isEditMode() || !this.store.diagram) return;
+        const exists = this.store.diagram.nodes.some(n => n.id === nodeId);
+        if (!exists) return;
+        this.store.mutate(diag => {
+            const target = diag.nodes.find(n => n.id === nodeId);
+            if (target) target.isChecked = !target.isChecked;
+        });
+    }
+
     toggleContainerCollapse(nodeId) {
         const d = this.store.diagram;
         if (!d) return;
@@ -1714,6 +1736,7 @@ export class CanvasEngine {
                     this.appendNodeText(g, node, b, b.y + 4, Math.max(20, b.h - 8));
                 }
             }
+            this.appendNodeCheckBadge(g, node, b, isPreview);
             return g;
         }
 
@@ -1882,6 +1905,7 @@ export class CanvasEngine {
                     g.appendChild(enterG);
                 }
 
+                this.appendNodeCheckBadge(g, node, b, isPreview);
                 return g;
             }
 
@@ -1895,7 +1919,8 @@ export class CanvasEngine {
                 const badgeTextStr = `▣ ${totalDesc}`;
                 const badgeW = Math.max(36, measureTextWidth(badgeTextStr, 10.5) + 12);
                 const badgeH = 18;
-                const bx = b.x + b.w - badgeW - 6;
+                // Shifted left of the bottom-right TODO checkbox so they never overlap!
+                const bx = Math.max(b.x + 6, b.x + b.w - badgeW - 30);
                 const by = b.y + b.h - badgeH - 6;
                 const badgeG = svgEl('g', isPreview ? { 'pointer-events': 'none' } : {
                     'data-collapse-node-id': node.id,
@@ -1921,14 +1946,18 @@ export class CanvasEngine {
                 g.appendChild(badgeG);
             }
 
+            this.appendNodeCheckBadge(g, node, b, isPreview);
             return g;
         }
 
         // Regular Node & Image Node
         g.appendChild(this.buildShapeElement(node, b, shapeAttrs));
 
-        // Simplified LOD (40..119px container preview or tiny child): keep crisp vector outline only
+        // Simplified LOD (40..119px container preview or tiny child): keep crisp vector outline + checked state
         if (effectiveDetail === 'simple') {
+            if (node.isChecked) {
+                this.appendNodeCheckBadge(g, node, b, true);
+            }
             return g;
         }
 
@@ -1977,7 +2006,80 @@ export class CanvasEngine {
             }));
         }
 
+        this.appendNodeCheckBadge(g, node, b, isPreview);
         return g;
+    }
+
+    appendNodeCheckBadge(g, node, b, isPreview = false) {
+        if (b.w < 34 || b.h < 28) return;
+        const checked = Boolean(node.isChecked);
+        // In nested thumbnails or View mode, only display checked badges loudly; keep unchecked very subtle
+        if (isPreview && !checked) return;
+
+        const size = 16;
+        // Inset 7px from bottom-right corner so it stays cleanly clear of the SE resize handle at (b.x+b.w, b.y+b.h)
+        const inset = node.shape === 'diamond' ? Math.min(18, b.w * 0.16) : (node.shape === 'ellipse' ? 12 : 7);
+        const cx = b.x + b.w - size - inset;
+        const cy = b.y + b.h - size - inset;
+
+        const isEdit = this.store.isEditMode();
+        const checkG = svgEl('g', isPreview ? { 'pointer-events': 'none' } : {
+            class: 'nm-node-check-btn' + (checked ? ' is-checked' : ''),
+            'data-toggle-check-id': node.id,
+            style: isEdit ? 'cursor:pointer' : 'cursor:default'
+        });
+
+        if (!isPreview) {
+            const ttl = svgEl('title');
+            ttl.textContent = checked ? t('ctx.markUnchecked') : t('ctx.markChecked');
+            checkG.appendChild(ttl);
+            // Touch-friendly 24x24 transparent hit area centered on the 16x16 box
+            checkG.appendChild(svgEl('rect', {
+                x: cx - 4,
+                y: cy - 4,
+                width: size + 8,
+                height: size + 8,
+                rx: 6,
+                fill: 'transparent'
+            }));
+        }
+
+        if (checked) {
+            checkG.appendChild(svgEl('rect', {
+                x: cx,
+                y: cy,
+                width: size,
+                height: size,
+                rx: 4.5,
+                fill: '#10b981',
+                stroke: '#059669',
+                'stroke-width': 1.2
+            }));
+            checkG.appendChild(svgEl('path', {
+                d: `M ${cx + 3.5} ${cy + 8.3} L ${cx + 6.7} ${cy + 11.4} L ${cx + 12.6} ${cy + 4.9}`,
+                fill: 'none',
+                stroke: '#ffffff',
+                'stroke-width': 2.1,
+                'stroke-linecap': 'round',
+                'stroke-linejoin': 'round',
+                'pointer-events': 'none'
+            }));
+        } else {
+            const isLightSticky = node.nodeType === 'sticky';
+            checkG.appendChild(svgEl('rect', {
+                x: cx,
+                y: cy,
+                width: size,
+                height: size,
+                rx: 4.5,
+                fill: isLightSticky ? 'rgba(66,32,6,0.08)' : 'rgba(15,23,42,0.22)',
+                stroke: isLightSticky ? 'rgba(113,63,18,0.55)' : 'rgba(148,163,184,0.68)',
+                'stroke-width': 1.3,
+                opacity: isEdit ? 0.78 : 0.35
+            }));
+        }
+
+        g.appendChild(checkG);
     }
 
     appendNodeText(g, node, b, areaTop, areaHeight) {
@@ -2705,7 +2807,8 @@ export class CanvasEngine {
             innerViewX: 0,
             innerViewY: 0,
             innerViewZoom: 1.0,
-            showChildBadge: true
+            showChildBadge: true,
+            isChecked: false
         };
 
         this.store.mutate(diag => { diag.nodes.push(newNode); });

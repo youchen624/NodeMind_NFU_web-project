@@ -82,11 +82,13 @@
         <!-- Right: Unified Work Cluster ([Single Edit/View Toggle | Save | Unified Split Download ▾]), Theme+Square Lang, Account -->
         <div class="nm-nav-right">
             <div class="nm-work-cluster" id="work-actions-cluster">
-                <!-- Req 4: Single-Button Edit/View Toggle with Active Large / Inactive Small Hierarchy -->
+                <!-- Vertical Slot-Machine Reel Edit / View Toggle (v6 Item 3) -->
                 <div class="nm-work-seg" id="mode-switch-wrap">
-                    <button type="button" class="nm-mode-single-btn" id="btn-mode-toggle" data-i18n-title="nav.toggleMode" title="切換編輯 / 檢視模式">
-                        <span class="nm-mode-opt is-active" id="mode-label-edit" data-i18n="nav.editMode">編輯</span>
-                        <span class="nm-mode-opt" id="mode-label-view" data-i18n="nav.viewMode">檢視</span>
+                    <button type="button" class="nm-mode-reel-btn" id="btn-mode-toggle" data-mode="edit" data-i18n-title="nav.toggleMode" title="切換編輯 / 檢視模式" aria-pressed="false">
+                        <span class="nm-mode-reel-track">
+                            <span class="nm-mode-reel-item is-active" id="mode-label-edit" data-i18n="nav.editMode">編輯</span>
+                            <span class="nm-mode-reel-item" id="mode-label-view" data-i18n="nav.viewMode">檢視</span>
+                        </span>
                     </button>
                 </div>
 
@@ -155,9 +157,11 @@
 
             <div class="nm-mobile-section" id="mobile-mode-section">
                 <div class="nm-mobile-section-title" data-i18n="mobile.modeSection">編輯 / 檢視模式</div>
-                <button type="button" class="nm-mode-single-btn nm-mode-single-btn-wide" id="btn-mobile-mode-toggle">
-                    <span class="nm-mode-opt is-active" id="mobile-mode-label-edit" data-i18n="nav.editMode">編輯</span>
-                    <span class="nm-mode-opt" id="mobile-mode-label-view" data-i18n="nav.viewMode">檢視</span>
+                <button type="button" class="nm-mode-reel-btn nm-mode-reel-btn-wide" id="btn-mobile-mode-toggle" data-mode="edit" aria-pressed="false">
+                    <span class="nm-mode-reel-track">
+                        <span class="nm-mode-reel-item is-active" id="mobile-mode-label-edit" data-i18n="nav.editMode">編輯</span>
+                        <span class="nm-mode-reel-item" id="mobile-mode-label-view" data-i18n="nav.viewMode">檢視</span>
+                    </span>
                 </button>
             </div>
 

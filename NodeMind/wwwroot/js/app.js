@@ -425,13 +425,25 @@ function updateUiState() {
     const mobileModeSec = document.getElementById('mobile-mode-section');
     if (mobileModeSec) mobileModeSec.hidden = !canEdit;
 
+    const modeStr = isEdit ? 'edit' : 'view';
+    const desktopModeBtn = document.getElementById('btn-mode-toggle');
+    const mobileModeBtn = document.getElementById('btn-mobile-mode-toggle');
+    if (desktopModeBtn) {
+        desktopModeBtn.dataset.mode = modeStr;
+        desktopModeBtn.setAttribute('aria-pressed', String(!isEdit));
+        desktopModeBtn.setAttribute('aria-label', `${t('nav.toggleMode')} (${isEdit ? t('nav.editMode') : t('nav.viewMode')})`);
+    }
+    if (mobileModeBtn) {
+        mobileModeBtn.dataset.mode = modeStr;
+        mobileModeBtn.setAttribute('aria-pressed', String(!isEdit));
+        mobileModeBtn.setAttribute('aria-label', `${t('nav.toggleMode')} (${isEdit ? t('nav.editMode') : t('nav.viewMode')})`);
+    }
     document.getElementById('mode-label-edit')?.classList.toggle('is-active', isEdit);
     document.getElementById('mode-label-view')?.classList.toggle('is-active', !isEdit);
     document.getElementById('mobile-mode-label-edit')?.classList.toggle('is-active', isEdit);
     document.getElementById('mobile-mode-label-view')?.classList.toggle('is-active', !isEdit);
-    document.getElementById('btn-mode-toggle')?.setAttribute('aria-pressed', String(!isEdit));
-    document.getElementById('btn-mobile-mode-toggle')?.setAttribute('aria-pressed', String(!isEdit));
     document.getElementById('btn-sticky-toggle')?.classList.toggle('active', Boolean(store.showStickyNotes));
+    hintController?.syncSafePosition?.();
 
     const toolbar = document.getElementById('floating-toolbar');
     if (toolbar) toolbar.hidden = !isEdit;

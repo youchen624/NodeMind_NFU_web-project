@@ -99,6 +99,7 @@ public class NodeMindDbContext : DbContext
             entity.Property(n => n.InnerViewY).HasDefaultValue(0.0);
             entity.Property(n => n.InnerViewZoom).HasDefaultValue(1.0);
             entity.Property(n => n.ShowChildBadge).HasDefaultValue(true);
+            entity.Property(n => n.IsChecked).HasDefaultValue(false);
 
             entity.HasIndex(n => n.DiagramId);
             entity.HasIndex(n => n.ParentNodeId);

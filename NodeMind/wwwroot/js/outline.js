@@ -163,6 +163,22 @@ export class OutlinePanel {
                 }
                 row.appendChild(chev);
 
+                const checkBtn = document.createElement('button');
+                checkBtn.type = 'button';
+                checkBtn.className = 'nm-outline-check-btn' + (node.isChecked ? ' is-checked' : '');
+                checkBtn.textContent = node.isChecked ? '✓' : '';
+                checkBtn.title = node.isChecked ? t('ctx.markUnchecked') : t('ctx.markChecked');
+                checkBtn.setAttribute('aria-pressed', String(Boolean(node.isChecked)));
+                if (this.store.isEditMode()) {
+                    checkBtn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        this.canvas.toggleNodeChecked(node.id);
+                    });
+                } else {
+                    checkBtn.disabled = true;
+                }
+                row.appendChild(checkBtn);
+
                 const icon = document.createElement('span');
                 icon.className = 'nm-outline-type-icon';
                 if (node.nodeType === 'container') {
@@ -178,10 +194,10 @@ export class OutlinePanel {
                 row.appendChild(icon);
 
                 const label = document.createElement('span');
-                label.className = 'nm-outline-label';
+                label.className = 'nm-outline-label' + (node.isChecked ? ' is-checked' : '');
                 const fallbackKey = node.nodeType === 'container'
                     ? 'node.defaultContainerTitle'
-                    : (node.nodeType === 'sticky' ? 'sticky.defaultTitle' : 'node.defaultTitle');
+                    : (node.nodeType === 'sticky' ? 'node.defaultStickyTitle' : 'node.defaultTitle');
                 label.textContent = node.title || t(fallbackKey);
                 row.appendChild(label);
 
