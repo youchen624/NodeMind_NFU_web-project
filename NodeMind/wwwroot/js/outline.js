@@ -9,6 +9,7 @@ export class OutlinePanel {
         this.duplicateNodeTree = duplicateNodeTree;
 
         this.panel = document.getElementById('outline-panel');
+        this.backdrop = document.getElementById('outline-backdrop');
         this.treeEl = document.getElementById('outline-tree');
         this.searchInput = document.getElementById('outline-search-input');
         this.collapsedInTree = new Set();
@@ -18,6 +19,8 @@ export class OutlinePanel {
             this.searchQuery = this.searchInput.value.trim().toLowerCase();
             this.render();
         });
+
+        this.backdrop?.addEventListener('click', () => this.toggle(false));
     }
 
     toggle(forceState = null) {
@@ -25,6 +28,10 @@ export class OutlinePanel {
         const isOpen = forceState !== null ? forceState : !this.panel.classList.contains('open');
         this.panel.classList.toggle('open', isOpen);
         document.getElementById('btn-toggle-outline')?.classList.toggle('active', isOpen);
+        document.getElementById('btn-mobile-outline')?.classList.toggle('active', isOpen);
+        if (this.backdrop) {
+            this.backdrop.hidden = !isOpen;
+        }
         if (isOpen) this.render();
     }
 

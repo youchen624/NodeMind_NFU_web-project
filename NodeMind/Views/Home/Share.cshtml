@@ -46,12 +46,13 @@
                 <svg viewBox="0 0 20 20" width="16" height="16"><path d="M3 5h14M7 10h10M10 15h7M3 10h1.5M6 15h1.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
             </button>
 
-            <button type="button" class="nm-icon-btn" id="btn-toggle-theme" data-i18n-title="nav.toggleTheme">
-                <svg viewBox="0 0 20 20" width="16" height="16"><path d="M10 3a7 7 0 107 7 5.5 5.5 0 01-7-7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
-            </button>
-
-            <button type="button" class="nm-btn nm-btn-lang" id="btn-toggle-lang">繁中</button>
-            <a href="/login" class="nm-btn nm-btn-primary" data-i18n="auth.loginBtn">登入</a>
+            <div class="nm-theme-lang-stack">
+                <button type="button" class="nm-icon-btn nm-theme-btn" id="btn-toggle-theme" data-i18n-title="nav.toggleTheme">
+                    <svg viewBox="0 0 20 20" width="15" height="15"><path d="M10 3a7 7 0 107 7 5.5 5.5 0 01-7-7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+                </button>
+                <button type="button" class="nm-btn nm-btn-lang" id="btn-toggle-lang">繁中</button>
+            </div>
+            <a href="/login" class="nm-btn nm-btn-primary nm-share-login-btn" data-i18n="auth.loginBtn">登入</a>
         </div>
     </nav>
 
@@ -99,6 +100,8 @@
                 </svg>
                 <div id="html-overlay-layer" class="nm-html-overlay"></div>
             </div>
+
+            <div class="nm-outline-backdrop" id="outline-backdrop" hidden></div>
 
             <aside class="nm-outline-panel" id="outline-panel" aria-label="Node hierarchy outline">
                 <div class="nm-outline-header">

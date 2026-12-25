@@ -6,6 +6,23 @@
 <div id="app-shell" class="nm-app-shell" data-page="workspace" data-initial-diagram-id="@initialDiagramId">
     <!-- Top Single-Row Navigation Bar -->
     <nav class="nm-nav" aria-label="Primary">
+        <!-- Mobile Compact Left/Center Group (<= 768px): [Save] [Outline] [Dropdown ▾] -->
+        <div class="nm-mobile-nav-left" id="mobile-nav-left">
+            <button type="button" class="nm-btn nm-btn-save nm-mobile-save-btn" id="btn-mobile-save" data-i18n-title="nav.saveShortcut" title="手動儲存 (Ctrl+S)" aria-label="手動儲存">
+                <span class="nm-dirty-dot" id="mobile-dirty-indicator" hidden></span>
+                <svg viewBox="0 0 20 20" width="16" height="16"><path d="M4 3h9l3 3v11H4V3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M7 3v4h6V3M7 17v-5h6v5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+            </button>
+
+            <button type="button" class="nm-icon-btn nm-mobile-outline-btn" id="btn-mobile-outline" data-i18n-title="nav.toggleOutline" title="節點大綱面板" aria-label="節點大綱面板">
+                <svg viewBox="0 0 20 20" width="16" height="16"><path d="M3 5h14M7 10h10M10 15h7M3 10h1.5M6 15h1.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </button>
+
+            <button type="button" class="nm-btn nm-mobile-menu-btn" id="btn-mobile-menu" aria-haspopup="true" aria-expanded="false" data-i18n-title="mobile.menuBtn" title="功能與圖表選單" aria-label="功能與圖表選單">
+                <svg viewBox="0 0 20 20" width="15" height="15"><path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                <svg viewBox="0 0 12 12" width="10" height="10" class="nm-mobile-menu-caret"><path d="M3 4.5l3 3.5 3-3.5z" fill="currentColor"/></svg>
+            </button>
+        </div>
+
         <!-- Left: Logo & Diagrams Manager Link -->
         <div class="nm-nav-left">
             <a href="/diagrams" class="nm-logo" id="nav-logo" data-guard-nav title="NodeMind">
@@ -63,10 +80,10 @@
             </div>
         </div>
 
-        <!-- Right: Unified Work Cluster ([Edit/View | Save | Download ▾]), Outline, Theme, Lang, Account -->
+        <!-- Right: Unified Work Cluster ([2-Row Edit/View | Save | Download ▾]), Outline, Theme+Lang, Account -->
         <div class="nm-nav-right">
             <div class="nm-work-cluster" id="work-actions-cluster">
-                <div class="nm-mode-switch nm-work-seg" id="mode-switch-wrap">
+                <div class="nm-mode-switch nm-mode-switch-vertical nm-work-seg" id="mode-switch-wrap">
                     <button type="button" class="nm-mode-btn active" id="btn-mode-edit" data-mode="edit" data-i18n="nav.editMode">編輯</button>
                     <button type="button" class="nm-mode-btn" id="btn-mode-view" data-mode="view" data-i18n="nav.viewMode">檢視</button>
                 </div>
@@ -92,15 +109,16 @@
                 </div>
             </div>
 
-            <button type="button" class="nm-icon-btn" id="btn-toggle-outline" data-i18n-title="nav.toggleOutline" title="節點大綱面板">
+            <button type="button" class="nm-icon-btn nm-desktop-outline-btn" id="btn-toggle-outline" data-i18n-title="nav.toggleOutline" title="節點大綱面板">
                 <svg viewBox="0 0 20 20" width="16" height="16"><path d="M3 5h14M7 10h10M10 15h7M3 10h1.5M6 15h1.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
             </button>
 
-            <button type="button" class="nm-icon-btn" id="btn-toggle-theme" data-i18n-title="nav.toggleTheme" title="切換深色 / 亮色模式">
-                <svg viewBox="0 0 20 20" width="16" height="16" id="icon-theme"><path d="M10 3a7 7 0 107 7 5.5 5.5 0 01-7-7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
-            </button>
-
-            <button type="button" class="nm-btn nm-btn-lang" id="btn-toggle-lang" data-i18n-title="nav.toggleLanguage" title="切換語系">繁中</button>
+            <div class="nm-theme-lang-stack" id="theme-lang-stack">
+                <button type="button" class="nm-icon-btn nm-theme-btn" id="btn-toggle-theme" data-i18n-title="nav.toggleTheme" title="切換深色 / 亮色模式">
+                    <svg viewBox="0 0 20 20" width="15" height="15" id="icon-theme"><path d="M10 3a7 7 0 107 7 5.5 5.5 0 01-7-7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+                </button>
+                <button type="button" class="nm-btn nm-btn-lang" id="btn-toggle-lang" data-i18n-title="nav.toggleLanguage" title="切換語系">繁中</button>
+            </div>
 
             <div class="nm-dropdown" id="account-menu-wrap">
                 <button type="button" class="nm-btn nm-btn-account" id="btn-account-menu">
@@ -117,11 +135,70 @@
         </div>
     </nav>
 
+    <!-- Mobile High-Z Dropdown Overlay Sheet (<= 768px) -->
+    <div id="mobile-nav-overlay" class="nm-mobile-overlay" hidden>
+        <div class="nm-mobile-sheet" id="mobile-nav-panel" role="dialog" aria-modal="true">
+            <div class="nm-mobile-sheet-header">
+                <div class="nm-mobile-current-meta">
+                    <span class="nm-mobile-current-label" data-i18n="mobile.currentDiagram">目前圖表</span>
+                    <div class="nm-mobile-current-title-row">
+                        <strong id="mobile-current-diagram-title" data-i18n="nav.loading">載入中...</strong>
+                        <span class="nm-role-badge" id="mobile-current-diagram-role" hidden></span>
+                    </div>
+                </div>
+                <button type="button" class="nm-icon-btn" id="btn-close-mobile-menu" data-i18n-title="common.close" title="關閉">
+                    <svg viewBox="0 0 20 20" width="16" height="16"><path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                </button>
+            </div>
+
+            <div class="nm-mobile-section" id="mobile-mode-section">
+                <div class="nm-mobile-section-title" data-i18n="mobile.modeSection">編輯 / 檢視模式</div>
+                <div class="nm-mode-switch nm-mode-switch-vertical nm-mobile-mode-switch" id="mobile-mode-switch-wrap">
+                    <button type="button" class="nm-mode-btn active" id="btn-mobile-mode-edit" data-mode="edit" data-i18n="nav.editMode">編輯</button>
+                    <button type="button" class="nm-mode-btn" id="btn-mobile-mode-view" data-mode="view" data-i18n="nav.viewMode">檢視</button>
+                </div>
+            </div>
+
+            <div class="nm-mobile-section">
+                <div class="nm-mobile-section-title" data-i18n="mobile.switchDiagram">切換圖表</div>
+                <input type="text" id="mobile-diagram-search" class="nm-input nm-input-sm" data-i18n-placeholder="nav.searchDiagrams" placeholder="搜尋圖表標題..." autocomplete="off" />
+                <div class="nm-selector-list nm-mobile-diagram-list" id="mobile-diagram-list"></div>
+            </div>
+
+            <div class="nm-mobile-section">
+                <div class="nm-mobile-section-title" data-i18n="mobile.diagramActions">圖表操作</div>
+                <div class="nm-mobile-actions-grid">
+                    <button type="button" class="nm-btn" id="btn-mobile-new" data-i18n="nav.newDiagram">新增圖</button>
+                    <button type="button" class="nm-btn" id="btn-mobile-settings" data-i18n="nav.diagramSettings">重新命名 / 圖設定</button>
+                    <button type="button" class="nm-btn" id="btn-mobile-duplicate" data-i18n="nav.duplicateDiagram">複製圖</button>
+                    <button type="button" class="nm-btn" id="btn-mobile-share" data-i18n="nav.permissionsShare">權限與公開分享設定</button>
+                    <a href="/diagrams" class="nm-btn" data-guard-nav data-i18n="nav.diagramsManager">圖表管理</a>
+                    <button type="button" class="nm-btn nm-btn-danger" id="btn-mobile-delete" data-i18n="nav.deleteDiagram">刪除圖</button>
+                </div>
+            </div>
+
+            <div class="nm-mobile-section">
+                <div class="nm-mobile-section-title" data-i18n="mobile.exportImport">匯出與匯入</div>
+                <div class="nm-mobile-actions-grid">
+                    <button type="button" class="nm-btn" id="btn-mobile-export-svg" data-i18n="nav.downloadSvg">下載 SVG</button>
+                    <button type="button" class="nm-btn" id="btn-mobile-export-json" data-i18n="nav.downloadJson">下載 JSON</button>
+                    <button type="button" class="nm-btn" id="btn-mobile-import-json" data-i18n="tool.importJson">匯入 JSON</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Multi-Level Scope Breadcrumb Bar (visible when drilled inside a container) -->
     <div id="scope-breadcrumb" class="nm-breadcrumb-bar" hidden></div>
 
     <!-- Main Workspace Canvas Container -->
     <main class="nm-workspace" id="workspace-main">
+        <!-- Mobile Circular Floating Toolbar Toggle (<= 768px, Edit Mode only) -->
+        <button type="button" class="nm-mobile-tool-fab" id="btn-mobile-toolbar-toggle" aria-expanded="false" aria-controls="floating-toolbar" data-i18n-title="mobile.toggleTools" title="展開 / 收合工具列" aria-label="展開 / 收合工具列">
+            <svg class="nm-fab-icon-open" viewBox="0 0 20 20" width="20" height="20"><path d="M13.5 3.5l3 3-8.5 8.5-4 1 1-4 8.5-8.5zM11.5 5.5l3 3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <svg class="nm-fab-icon-close" viewBox="0 0 20 20" width="20" height="20" hidden><path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+
         <aside class="nm-toolbar" id="floating-toolbar" aria-label="Canvas tools">
             <button type="button" class="nm-tool-btn active" data-tool="select" data-i18n-title="tool.select" title="選取 / 移動 (V)">
                 <svg viewBox="0 0 20 20" width="17" height="17"><path d="M4.5 3.5l11 6.5-5 1.3-2.5 5-3.5-12.8z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
@@ -212,6 +289,8 @@
             </svg>
             <div id="html-overlay-layer" class="nm-html-overlay"></div>
         </div>
+
+        <div class="nm-outline-backdrop" id="outline-backdrop" hidden></div>
 
         <aside class="nm-outline-panel" id="outline-panel" aria-label="Node hierarchy outline">
             <div class="nm-outline-header">

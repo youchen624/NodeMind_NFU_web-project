@@ -294,20 +294,141 @@ export function findInsertIndexForPoint(edgeGeom, wx, wy) {
 
 // Build orthogonal 90-degree polyline passing through pts = [p1, ...waypoints, p2]
 function buildOrthogonalPathPoints(pts) {
-    const out = [pts[0]];
+    const raw = [pts[0]];
     for (let i = 0; i < pts.length - 1; i++) {
         const a = pts[i];
         const b = pts[i + 1];
         if (Math.abs(a.x - b.x) > 0.5 && Math.abs(a.y - b.y) > 0.5) {
             if (Math.abs(b.x - a.x) >= Math.abs(b.y - a.y)) {
-                out.push({ x: b.x, y: a.y });
+                raw.push({ x: b.x, y: a.y });
             } else {
-                out.push({ x: a.x, y: b.y });
+                raw.push({ x: a.x, y: b.y });
             }
         }
-        out.push(b);
+        raw.push(b);
+    }
+    return cleanConsecutiveDuplicates(raw, 0.5);
+}
+
+function cleanConsecutiveDuplicates(pts, tol = 0.5) {
+    if (!pts || pts.length === 0) return [];
+    const out = [{ x: pts[0].x, y: pts[0].y }];
+    for (let i = 1; i < pts.length; i++) {
+        const prev = out[out.length - 1];
+        const curr = pts[i];
+        if (Math.hypot(curr.x - prev.x, curr.y - prev.y) > tol || i === pts.length - 1) {
+            out.push({ x: curr.x, y: curr.y });
+        }
     }
     return out;
+}
+
+/**
+ * Extracts horizontal/vertical segment metadata from an orthogonal polyline P = [p0, ..., pn].
+ */
+export function extractOrthogonalSegments(orthoPoints, tol = 0.75) {
+    if (!Array.isArray(orthoPoints) || orthoPoints.length < 2) return [];
+    const segments = [];
+    const lastIdx = orthoPoints.length - 2;
+    for (let i = 0; i <= lastIdx; i++) {
+        const a = orthoPoints[i];
+        const b = orthoPoints[i + 1];
+        const dx = Math.abs(b.x - a.x);
+        const dy = Math.abs(b.y - a.y);
+        const length = Math.hypot(dx, dy);
+        if (length < 0.25) continue;
+        const orientation = (dy <= tol || dx >= dy) ? 'h' : 'v';
+        segments.push({
+            index: i,
+            orientation,
+            a: { x: a.x, y: a.y },
+            b: { x: b.x, y: b.y },
+            midX: (a.x + b.x) / 2,
+            midY: (a.y + b.y) / 2,
+            length,
+            isFirst: i === 0,
+            isLast: i === lastIdx
+        });
+    }
+    return segments;
+}
+
+/**
+ * Returns a clean mutable copy of the rendered orthogonal vertex sequence [p0, ..., pn].
+ * Handles auto-routed edges (with no waypoints yet) so dragging begins seamlessly without jumping.
+ */
+export function materializeOrthogonalPoints(edgeGeom) {
+    if (Array.isArray(edgeGeom?.orthoPoints) && edgeGeom.orthoPoints.length >= 2) {
+        return cleanConsecutiveDuplicates(edgeGeom.orthoPoints, 0.25);
+    }
+    const pts = [edgeGeom.startPoint, ...(edgeGeom.waypoints || []), edgeGeom.endPoint];
+    return buildOrthogonalPathPoints(pts);
+}
+
+/**
+ * Computes updated internal waypoints when dragging orthogonal segment `segIndex` to `targetCoord`.
+ * - Middle segments shift both endpoints orthogonally while adjacent segments stretch.
+ * - First / last segments keep p0 / pn anchored by automatically inserting an orthogonal bend stub.
+ */
+export function applyOrthogonalSegmentDrag(basePoints, segIndex, targetCoord) {
+    if (!Array.isArray(basePoints) || basePoints.length < 2) return [];
+    const pts = basePoints.map(p => ({ x: p.x, y: p.y }));
+    const n = pts.length - 1;
+    if (segIndex < 0 || segIndex >= n) return pts.slice(1, -1);
+
+    const a = pts[segIndex];
+    const b = pts[segIndex + 1];
+    const isHoriz = Math.abs(a.y - b.y) <= Math.abs(a.x - b.x);
+    const isFirst = segIndex === 0;
+    const isLast = segIndex === n - 1;
+
+    if (isFirst && isLast) {
+        // Single-segment orthogonal line [p0, p1]: insert two bends so both anchors stay pinned
+        if (isHoriz) {
+            return [
+                { x: a.x, y: targetCoord },
+                { x: b.x, y: targetCoord }
+            ];
+        }
+        return [
+            { x: targetCoord, y: a.y },
+            { x: targetCoord, y: b.y }
+        ];
+    }
+
+    if (isFirst) {
+        // Keep p0 pinned on source node; insert orthogonal bend stub right after p0
+        if (isHoriz) {
+            pts[1].y = targetCoord;
+            pts.splice(1, 0, { x: pts[0].x, y: targetCoord });
+        } else {
+            pts[1].x = targetCoord;
+            pts.splice(1, 0, { x: targetCoord, y: pts[0].y });
+        }
+        return pts.slice(1, -1);
+    }
+
+    if (isLast) {
+        // Keep pn pinned on target node; insert orthogonal bend stub right before pn
+        if (isHoriz) {
+            pts[n - 1].y = targetCoord;
+            pts.splice(n, 0, { x: pts[n].x, y: targetCoord });
+        } else {
+            pts[n - 1].x = targetCoord;
+            pts.splice(n, 0, { x: targetCoord, y: pts[n].y });
+        }
+        return pts.slice(1, -1);
+    }
+
+    // Middle segment: move both vertices along perpendicular axis
+    if (isHoriz) {
+        pts[segIndex].y = targetCoord;
+        pts[segIndex + 1].y = targetCoord;
+    } else {
+        pts[segIndex].x = targetCoord;
+        pts[segIndex + 1].x = targetCoord;
+    }
+    return pts.slice(1, -1);
 }
 
 // Convert Catmull-Rom spline through pts into smooth SVG Cubic Bezier segments (passes THROUGH every waypoint!)
@@ -375,14 +496,20 @@ export function computeEdgeGeometry(edge, srcNode, tgtNode, parallelInfo = { ind
             const orthoPts = buildOrthogonalPathPoints(pts);
             const d = orthoPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
             const { samples } = buildArcSamples(orthoPts);
-            const segmentMidpoints = [];
-            for (let i = 0; i < pts.length - 1; i++) {
-                const a = pts[i], b = pts[i + 1];
-                const corner = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y) ? { x: b.x, y: a.y } : { x: a.x, y: b.y };
-                segmentMidpoints.push({ x: corner.x, y: corner.y, insertIndex: i });
-            }
+            const orthoSegments = extractOrthogonalSegments(orthoPts);
             const lbl = samplePolylineAtT(samples, labelT);
-            return { d, labelX: lbl.x, labelY: lbl.y, startPoint: p1, endPoint: p2, waypoints, segmentMidpoints, samples };
+            return {
+                d,
+                labelX: lbl.x,
+                labelY: lbl.y,
+                startPoint: p1,
+                endPoint: p2,
+                waypoints,
+                segmentMidpoints: [], // Orthogonal uses direct segment drag bars instead of corner '+' circles
+                orthoPoints: orthoPts,
+                orthoSegments,
+                samples
+            };
         }
 
         // Default: Catmull-Rom Cubic Bezier smoothly passing through all waypoints
@@ -509,10 +636,11 @@ export function computeEdgeGeometry(edge, srcNode, tgtNode, parallelInfo = { ind
             const midY = (p1.y + p2.y) / 2 + shift;
             pts = [p1, { x: p1.x, y: midY }, { x: p2.x, y: midY }, p2];
         }
-        const { samples } = buildArcSamples(pts);
+        const orthoPts = cleanConsecutiveDuplicates(pts, 0.5);
+        const orthoSegments = extractOrthogonalSegments(orthoPts);
+        const { samples } = buildArcSamples(orthoPts);
         const lbl = samplePolylineAtT(samples, labelT);
-        const mid = samplePolylineAtT(samples, 0.5);
-        const d = `M ${pts[0].x} ${pts[0].y} L ${pts[1].x} ${pts[1].y} L ${pts[2].x} ${pts[2].y} L ${pts[3].x} ${pts[3].y}`;
+        const d = orthoPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
         return {
             d,
             labelX: lbl.x,
@@ -520,7 +648,9 @@ export function computeEdgeGeometry(edge, srcNode, tgtNode, parallelInfo = { ind
             startPoint: p1,
             endPoint: p2,
             waypoints: [],
-            segmentMidpoints: [{ x: mid.x, y: mid.y, insertIndex: 0 }],
+            segmentMidpoints: [],
+            orthoPoints: orthoPts,
+            orthoSegments,
             samples
         };
     }
@@ -824,4 +954,147 @@ export function snapAngleTo45Degrees(origin, target) {
         y: origin.y + r * Math.sin(snapped),
         angleDeg
     };
+}
+
+function segmentIntersectsRect(x1, y1, x2, y2, rx, ry, rw, rh) {
+    const minX = Math.min(x1, x2), maxX = Math.max(x1, x2);
+    const minY = Math.min(y1, y2), maxY = Math.max(y1, y2);
+    if (maxX < rx || minX > rx + rw || maxY < ry || minY > ry + rh) return false;
+    if ((x1 >= rx && x1 <= rx + rw && y1 >= ry && y1 <= ry + rh) ||
+        (x2 >= rx && x2 <= rx + rw && y2 >= ry && y2 <= ry + rh)) return true;
+
+    const ccw = (ax, ay, bx, by, cx, cy) => (cy - ay) * (bx - ax) > (by - ay) * (cx - ax);
+    const segsCross = (ax, ay, bx, by, cx, cy, dx, dy) =>
+        (ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy)) &&
+        (ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy));
+
+    return (
+        segsCross(x1, y1, x2, y2, rx, ry, rx + rw, ry) ||
+        segsCross(x1, y1, x2, y2, rx + rw, ry, rx + rw, ry + rh) ||
+        segsCross(x1, y1, x2, y2, rx + rw, ry + rh, rx, ry + rh) ||
+        segsCross(x1, y1, x2, y2, rx, ry + rh, rx, ry)
+    );
+}
+
+/**
+ * Smartly positions the floating edge action toolbar in stage screen coordinates
+ * so it avoids covering any edge segments, corner handles, anchors, label badges,
+ * or overflowing outside the stage viewport.
+ */
+export function computeSmartEdgeToolbarPosition(geom, vp, stageSize, toolbarSize = { w: 196, h: 38 }, hasLabel = false) {
+    const zoom = vp?.zoom || 1;
+    const vx = vp?.x || 0;
+    const vy = vp?.y || 0;
+    const toScreen = (p) => ({ x: p.x * zoom + vx, y: p.y * zoom + vy });
+
+    const stageW = Math.max(240, stageSize?.width || 1000);
+    const stageH = Math.max(200, stageSize?.height || 640);
+    const tw = toolbarSize?.w || 196;
+    const th = toolbarSize?.h || 38;
+
+    const padLeft = stageW > 768 ? 66 : 12;
+    const padRight = 12;
+    const padTop = 12;
+    const padBottom = 46;
+
+    // Build screen-space polyline segments to avoid
+    const rawPoly = (Array.isArray(geom.orthoPoints) && geom.orthoPoints.length >= 2)
+        ? geom.orthoPoints
+        : (Array.isArray(geom.samples) && geom.samples.length >= 2 ? geom.samples : [geom.startPoint, geom.endPoint]);
+    const screenPoly = rawPoly.map(toScreen);
+
+    // Build obstacle points (anchors, corners/waypoints)
+    const obstacles = [toScreen(geom.startPoint), toScreen(geom.endPoint)];
+    for (const wp of geom.waypoints || []) obstacles.push(toScreen(wp));
+    if (Array.isArray(geom.orthoPoints)) {
+        for (let i = 1; i < geom.orthoPoints.length - 1; i++) {
+            obstacles.push(toScreen(geom.orthoPoints[i]));
+        }
+    }
+    const labelScreen = toScreen({ x: geom.labelX, y: geom.labelY });
+
+    // Generate candidate center positions offset ~34-54px from longest segments
+    const candidates = [];
+    const addCandidate = (cx, cy, baseBias = 0) => {
+        candidates.push({ cx, cy, baseBias });
+    };
+
+    const segs = (Array.isArray(geom.orthoSegments) && geom.orthoSegments.length > 0)
+        ? geom.orthoSegments.slice().sort((a, b) => b.length - a.length)
+        : [];
+
+    if (segs.length > 0) {
+        const primary = segs.slice(0, 3);
+        primary.forEach((seg, idx) => {
+            const sa = toScreen(seg.a);
+            const sb = toScreen(seg.b);
+            const mx = (sa.x + sb.x) / 2;
+            const my = (sa.y + sb.y) / 2;
+            const bias = idx * 8;
+            if (seg.orientation === 'h') {
+                addCandidate(mx, my - (th / 2 + 32), bias);
+                addCandidate(mx, my + (th / 2 + 32), bias + 2);
+                addCandidate(mx, my - (th / 2 + 52), bias + 5);
+                addCandidate(mx, my + (th / 2 + 52), bias + 7);
+            } else {
+                addCandidate(mx + (tw / 2 + 30), my, bias);
+                addCandidate(mx - (tw / 2 + 30), my, bias + 2);
+                addCandidate(mx + (tw / 2 + 50), my, bias + 5);
+                addCandidate(mx - (tw / 2 + 50), my, bias + 7);
+            }
+        });
+    }
+
+    // Fallback candidates around label / edge midpoint (above, below, right, left)
+    addCandidate(labelScreen.x, labelScreen.y - (th / 2 + 34), 10);
+    addCandidate(labelScreen.x, labelScreen.y + (th / 2 + 34), 12);
+    addCandidate(labelScreen.x + (tw / 2 + 32), labelScreen.y, 14);
+    addCandidate(labelScreen.x - (tw / 2 + 32), labelScreen.y, 16);
+    addCandidate(labelScreen.x, labelScreen.y - (th / 2 + 64), 18);
+    addCandidate(labelScreen.x, labelScreen.y + (th / 2 + 64), 20);
+
+    let best = { cx: labelScreen.x, cy: labelScreen.y - 44, score: Infinity };
+
+    for (const cand of candidates) {
+        // Clamp candidate cleanly inside visible stage
+        const cx = Math.max(padLeft + tw / 2, Math.min(stageW - padRight - tw / 2, cand.cx));
+        const cy = Math.max(padTop + th / 2, Math.min(stageH - padBottom - th / 2, cand.cy));
+        const rx = cx - tw / 2 - 6;
+        const ry = cy - th / 2 - 6;
+        const rw = tw + 12;
+        const rh = th + 12;
+
+        let score = cand.baseBias;
+        // Penalty for clamping shift (indicates boundary crowding)
+        score += Math.hypot(cx - cand.cx, cy - cand.cy) * 0.4;
+
+        // Heavy penalty if overlapping any edge segment
+        for (let i = 0; i < screenPoly.length - 1; i++) {
+            const pA = screenPoly[i];
+            const pB = screenPoly[i + 1];
+            if (segmentIntersectsRect(pA.x, pA.y, pB.x, pB.y, rx, ry, rw, rh)) {
+                score += 1000;
+            }
+        }
+
+        // Heavy penalty if overlapping any anchor/corner handle
+        for (const ob of obstacles) {
+            if (ob.x >= rx - 10 && ob.x <= rx + rw + 10 && ob.y >= ry - 10 && ob.y <= ry + rh + 10) {
+                score += 600;
+            }
+        }
+
+        // Penalty if overlapping edge label badge
+        if (hasLabel) {
+            const lx = labelScreen.x - 52, ly = labelScreen.y - 16, lw = 104, lh = 32;
+            const overlapsLabel = !(rx + rw < lx || rx > lx + lw || ry + rh < ly || ry > ly + lh);
+            if (overlapsLabel) score += 500;
+        }
+
+        if (score < best.score) {
+            best = { cx, cy, score };
+        }
+    }
+
+    return { x: best.cx, y: best.cy };
 }

@@ -241,6 +241,14 @@ const DICT = {
         'diagram.infoGrid': '格線設定',
         'diagram.infoNoDesc': '（尚未填寫說明備註）',
 
+        'mobile.menuBtn': '功能與圖表選單',
+        'mobile.currentDiagram': '目前圖表',
+        'mobile.modeSection': '編輯 / 檢視模式',
+        'mobile.switchDiagram': '切換圖表',
+        'mobile.diagramActions': '圖表操作',
+        'mobile.exportImport': '匯出與匯入',
+        'mobile.toggleTools': '展開 / 收合工具列',
+
         'outline.title': '節點層級大綱',
         'outline.search': '過濾節點...',
         'outline.empty': '此圖表尚無節點',
@@ -651,6 +659,14 @@ const DICT = {
         'diagram.infoStats': 'Nodes / Edges',
         'diagram.infoGrid': 'Grid',
         'diagram.infoNoDesc': '(No description provided)',
+
+        'mobile.menuBtn': 'Diagrams & Menu',
+        'mobile.currentDiagram': 'Current Diagram',
+        'mobile.modeSection': 'Edit / View Mode',
+        'mobile.switchDiagram': 'Switch Diagram',
+        'mobile.diagramActions': 'Diagram Actions',
+        'mobile.exportImport': 'Export & Import',
+        'mobile.toggleTools': 'Toggle Toolbar',
 
         'outline.title': 'Node Outline',
         'outline.search': 'Filter nodes...',

@@ -225,6 +225,36 @@ contextMenu = new ContextMenuManager(store, canvas, {
     exportJson: () => exportDiagramJson(store)
 });
 
+function closeMobileMenu() {
+    const overlay = document.getElementById('mobile-nav-overlay');
+    if (overlay) overlay.hidden = true;
+    document.getElementById('btn-mobile-menu')?.setAttribute('aria-expanded', 'false');
+}
+
+function openMobileMenu() {
+    const overlay = document.getElementById('mobile-nav-overlay');
+    if (!overlay) return;
+    closeAllDropdowns();
+    outline.toggle(false);
+    overlay.hidden = false;
+    document.getElementById('btn-mobile-menu')?.setAttribute('aria-expanded', 'true');
+    const mSearch = document.getElementById('mobile-diagram-search');
+    populateDiagramListElement(document.getElementById('mobile-diagram-list'), mSearch?.value || '', closeMobileMenu);
+}
+
+function setMobileToolbarExpanded(expanded) {
+    const toolbar = document.getElementById('floating-toolbar');
+    const fab = document.getElementById('btn-mobile-toolbar-toggle');
+    if (toolbar) toolbar.classList.toggle('mobile-expanded', Boolean(expanded));
+    if (fab) {
+        fab.setAttribute('aria-expanded', String(Boolean(expanded)));
+        const openIcon = fab.querySelector('.nm-fab-icon-open');
+        const closeIcon = fab.querySelector('.nm-fab-icon-close');
+        if (openIcon) openIcon.hidden = Boolean(expanded);
+        if (closeIcon) closeIcon.hidden = !expanded;
+    }
+}
+
 function closeAllDropdowns() {
     document.querySelectorAll('.nm-dropdown-menu').forEach(m => { m.hidden = true; });
     document.getElementById('btn-diagram-selector')?.setAttribute('aria-expanded', 'false');
@@ -338,46 +368,81 @@ function updateUiState() {
     const titleEl = document.getElementById('current-diagram-title');
     if (titleEl && d) titleEl.textContent = d.title;
 
+    const mobileTitleEl = document.getElementById('mobile-current-diagram-title');
+    if (mobileTitleEl && d) mobileTitleEl.textContent = d.title;
+
     const roleBadge = document.getElementById('current-diagram-role');
-    if (roleBadge && d && !isSharePage) {
-        roleBadge.hidden = false;
-        roleBadge.className = 'nm-role-badge' + (d.role === 'viewer' ? ' nm-role-viewer' : '');
-        roleBadge.textContent = d.role === 'owner'
+    const mobileRoleBadge = document.getElementById('mobile-current-diagram-role');
+    if (d && !isSharePage) {
+        const badgeCls = 'nm-role-badge' + (d.role === 'viewer' ? ' nm-role-viewer' : '');
+        const badgeTxt = d.role === 'owner'
             ? t('nav.roleOwner')
             : (d.role === 'editor' ? t('nav.roleEditor') : t('nav.roleViewer'));
+        if (roleBadge) {
+            roleBadge.hidden = false;
+            roleBadge.className = badgeCls;
+            roleBadge.textContent = badgeTxt;
+        }
+        if (mobileRoleBadge) {
+            mobileRoleBadge.hidden = false;
+            mobileRoleBadge.className = badgeCls;
+            mobileRoleBadge.textContent = badgeTxt;
+        }
     }
 
     const modeWrap = document.getElementById('mode-switch-wrap');
     if (modeWrap) modeWrap.hidden = !canEdit;
+    const mobileModeSec = document.getElementById('mobile-mode-section');
+    if (mobileModeSec) mobileModeSec.hidden = !canEdit;
 
     document.getElementById('btn-mode-edit')?.classList.toggle('active', isEdit);
     document.getElementById('btn-mode-view')?.classList.toggle('active', !isEdit);
+    document.getElementById('btn-mobile-mode-edit')?.classList.toggle('active', isEdit);
+    document.getElementById('btn-mobile-mode-view')?.classList.toggle('active', !isEdit);
 
     const toolbar = document.getElementById('floating-toolbar');
     if (toolbar) toolbar.hidden = !isEdit;
+    if (!isEdit) setMobileToolbarExpanded(false);
 
     const viewZoomPill = document.getElementById('view-zoom-pill');
     if (viewZoomPill) viewZoomPill.hidden = isEdit;
 
     const btnSettings = document.getElementById('btn-diagram-settings');
     const btnSave = document.getElementById('btn-save-diagram');
+    const btnMobileSave = document.getElementById('btn-mobile-save');
     const btnShare = document.getElementById('btn-share-diagram');
     const btnDelete = document.getElementById('btn-delete-diagram');
+    const btnMobileSettings = document.getElementById('btn-mobile-settings');
+    const btnMobileShare = document.getElementById('btn-mobile-share');
+    const btnMobileDelete = document.getElementById('btn-mobile-delete');
+    const btnMobileImport = document.getElementById('btn-mobile-import-json');
+
+    const settingsLabel = canEdit ? t('nav.diagramSettings') : t('nav.diagramInfo');
     if (btnSettings) {
         // Keep Settings button visible in cluster so right-side rounded border never breaks;
         // Viewers get a read-only Diagram Info view on click.
         btnSettings.disabled = !d;
-        const settingsLabel = canEdit ? t('nav.diagramSettings') : t('nav.diagramInfo');
         btnSettings.title = settingsLabel;
         btnSettings.setAttribute('aria-label', settingsLabel);
     }
+    if (btnMobileSettings) {
+        btnMobileSettings.disabled = !d;
+        btnMobileSettings.textContent = settingsLabel;
+    }
     if (btnSave) btnSave.hidden = !canEdit;
+    if (btnMobileSave) btnMobileSave.hidden = !canEdit;
     if (btnShare) btnShare.hidden = !isOwner;
     if (btnDelete) btnDelete.hidden = !isOwner;
+    if (btnMobileShare) btnMobileShare.hidden = !isOwner;
+    if (btnMobileDelete) btnMobileDelete.hidden = !isOwner;
+    if (btnMobileImport) btnMobileImport.hidden = !canEdit;
 
     const dirtyDot = document.getElementById('dirty-indicator');
+    const mobileDirtyDot = document.getElementById('mobile-dirty-indicator');
     if (dirtyDot) dirtyDot.hidden = !store.isDirty;
+    if (mobileDirtyDot) mobileDirtyDot.hidden = !store.isDirty;
     if (btnSave) btnSave.classList.toggle('is-dirty', store.isDirty);
+    if (btnMobileSave) btnMobileSave.classList.toggle('is-dirty', store.isDirty);
 
     if (isSharePage && d) {
         const dlWrap = document.getElementById('download-split-wrap');
@@ -403,8 +468,7 @@ function updateUiState() {
     updateStatusPill();
 }
 
-function renderDiagramSelectorList(filter = '') {
-    const listEl = document.getElementById('diagram-selector-list');
+function populateDiagramListElement(listEl, filter = '', onAfterPick = null) {
     if (!listEl) return;
     listEl.replaceChildren();
 
@@ -448,6 +512,7 @@ function renderDiagramSelectorList(filter = '') {
             btn.append(titleSpan, metaSpan);
             btn.addEventListener('click', () => {
                 closeAllDropdowns();
+                onAfterPick?.();
                 if (store.diagram?.id === item.id) return;
                 guardUnsavedChanges(() => openDiagramById(item.id));
             });
@@ -459,10 +524,18 @@ function renderDiagramSelectorList(filter = '') {
     addGroup(t('nav.sharedDiagrams'), shared);
 }
 
+function renderDiagramSelectorList(filter = '') {
+    populateDiagramListElement(document.getElementById('diagram-selector-list'), filter);
+    const mSearch = document.getElementById('mobile-diagram-search');
+    populateDiagramListElement(document.getElementById('mobile-diagram-list'), mSearch ? mSearch.value : filter, closeMobileMenu);
+}
+
 async function saveCurrentDiagram() {
     if (!store.canEditDiagram() || !store.diagram) return false;
     const btnSave = document.getElementById('btn-save-diagram');
+    const btnMobileSave = document.getElementById('btn-mobile-save');
     if (btnSave) btnSave.disabled = true;
+    if (btnMobileSave) btnMobileSave.disabled = true;
 
     try {
         const payload = store.buildSavePayload();
@@ -491,6 +564,7 @@ async function saveCurrentDiagram() {
         return false;
     } finally {
         if (btnSave) btnSave.disabled = false;
+        if (btnMobileSave) btnMobileSave.disabled = false;
     }
 }
 
@@ -770,6 +844,51 @@ function bindWorkspaceEvents() {
     document.getElementById('btn-toggle-outline')?.addEventListener('click', () => outline.toggle());
     document.getElementById('btn-close-outline')?.addEventListener('click', () => outline.toggle(false));
 
+    // Mobile Top Bar & Overlay Sheet Controls (<= 768px)
+    document.getElementById('btn-mobile-save')?.addEventListener('click', () => saveCurrentDiagram());
+    document.getElementById('btn-mobile-outline')?.addEventListener('click', () => {
+        closeMobileMenu();
+        outline.toggle();
+    });
+    document.getElementById('btn-mobile-menu')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const overlay = document.getElementById('mobile-nav-overlay');
+        if (overlay?.hidden) openMobileMenu();
+        else closeMobileMenu();
+    });
+    document.getElementById('btn-close-mobile-menu')?.addEventListener('click', () => closeMobileMenu());
+    document.getElementById('mobile-nav-overlay')?.addEventListener('click', (e) => {
+        if (e.target.id === 'mobile-nav-overlay') closeMobileMenu();
+    });
+    document.getElementById('mobile-diagram-search')?.addEventListener('input', (e) => {
+        populateDiagramListElement(document.getElementById('mobile-diagram-list'), e.target.value, closeMobileMenu);
+    });
+    document.getElementById('btn-mobile-mode-edit')?.addEventListener('click', () => { store.setMode('edit'); closeMobileMenu(); });
+    document.getElementById('btn-mobile-mode-view')?.addEventListener('click', () => { store.setMode('view'); closeMobileMenu(); });
+    document.getElementById('btn-mobile-new')?.addEventListener('click', () => { closeMobileMenu(); document.getElementById('btn-new-diagram')?.click(); });
+    document.getElementById('btn-mobile-settings')?.addEventListener('click', () => { closeMobileMenu(); document.getElementById('btn-diagram-settings')?.click(); });
+    document.getElementById('btn-mobile-duplicate')?.addEventListener('click', () => { closeMobileMenu(); document.getElementById('btn-duplicate-diagram')?.click(); });
+    document.getElementById('btn-mobile-share')?.addEventListener('click', () => { closeMobileMenu(); document.getElementById('btn-share-diagram')?.click(); });
+    document.getElementById('btn-mobile-delete')?.addEventListener('click', () => { closeMobileMenu(); document.getElementById('btn-delete-diagram')?.click(); });
+    document.getElementById('btn-mobile-export-svg')?.addEventListener('click', () => { closeMobileMenu(); exportDiagramSvg(store); });
+    document.getElementById('btn-mobile-export-json')?.addEventListener('click', () => { closeMobileMenu(); exportDiagramJson(store); });
+    document.getElementById('btn-mobile-import-json')?.addEventListener('click', () => { closeMobileMenu(); document.getElementById('btn-import-json')?.click(); });
+
+    // Mobile Circular Top-Left Toolbar Toggle + Desktop Width Restoration
+    document.getElementById('btn-mobile-toolbar-toggle')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const toolbar = document.getElementById('floating-toolbar');
+        const nextExpanded = !toolbar?.classList.contains('mobile-expanded');
+        setMobileToolbarExpanded(nextExpanded);
+    });
+
+    window.addEventListener('resize', () => {
+        if (window.innerWidth > 768) {
+            setMobileToolbarExpanded(false);
+            closeMobileMenu();
+        }
+    });
+
     document.getElementById('btn-toggle-theme')?.addEventListener('click', () => {
         const curr = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
         applyTheme(curr === 'dark' ? 'light' : 'dark', true);
@@ -885,6 +1004,11 @@ function bindWorkspaceEvents() {
         }
 
         if (e.key === 'Escape') {
+            const mobileOverlay = document.getElementById('mobile-nav-overlay');
+            if (mobileOverlay && !mobileOverlay.hidden) {
+                closeMobileMenu();
+                return;
+            }
             if (contextMenu?.isOpen()) {
                 contextMenu.close();
                 return;

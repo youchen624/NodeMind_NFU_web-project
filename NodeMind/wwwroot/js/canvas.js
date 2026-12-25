@@ -20,7 +20,10 @@ import {
     computeNodesBoundingBox,
     simplifyOrthogonalWaypoints,
     snapOrthogonalAxis,
-    snapAngleTo45Degrees
+    snapAngleTo45Degrees,
+    materializeOrthogonalPoints,
+    applyOrthogonalSegmentDrag,
+    computeSmartEdgeToolbarPosition
 } from './geometry.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -736,15 +739,44 @@ export class CanvasEngine {
         }
 
         // --- EDIT MODE ---
+        // 0. Orthogonal Edge Segment Direct Drag (drag horizontal edges vertically, vertical edges horizontally)
+        const orthoSegEl = e.target.closest('[data-ortho-seg-index]');
+        if (orthoSegEl && this.store.selectedEdgeId) {
+            e.stopPropagation();
+            const edge = d.edges.find(ed => ed.id === this.store.selectedEdgeId);
+            const geom = this.edgeGeomCache.get(this.store.selectedEdgeId);
+            if (!edge || !geom || edge.curveType !== 'orthogonal') return;
+            const segIndex = Number(orthoSegEl.getAttribute('data-ortho-seg-index'));
+            const basePoints = materializeOrthogonalPoints(geom);
+            if (segIndex < 0 || segIndex >= basePoints.length - 1) return;
+            const a = basePoints[segIndex];
+            const b = basePoints[segIndex + 1];
+            const orientation = Math.abs(a.y - b.y) <= Math.abs(a.x - b.x) ? 'h' : 'v';
+            this.capturePointer(e.pointerId);
+            this.interaction = {
+                type: 'dragOrthoSegment',
+                edgeId: edge.id,
+                segIndex,
+                orientation,
+                basePoints,
+                pointerId: e.pointerId,
+                beforeSnapshot: this.store.captureSnapshotForUndo(),
+                changed: false
+            };
+            return;
+        }
+
         // 1. Existing Waypoint Handle drag
         const wpEl = e.target.closest('[data-waypoint-index]');
         if (wpEl && this.store.selectedEdgeId) {
             e.stopPropagation();
             const idx = Number(wpEl.getAttribute('data-waypoint-index'));
+            this.capturePointer(e.pointerId);
             this.interaction = {
                 type: 'dragWaypoint',
                 edgeId: this.store.selectedEdgeId,
                 waypointIndex: idx,
+                pointerId: e.pointerId,
                 beforeSnapshot: this.store.captureSnapshotForUndo(),
                 changed: false
             };
@@ -1049,6 +1081,57 @@ export class CanvasEngine {
             return;
         }
 
+        if (inter.type === 'dragOrthoSegment') {
+            const edge = d.edges.find(ed => ed.id === inter.edgeId);
+            if (!edge) return;
+            const vp = this.store.getCurrentViewport();
+            const rawCoord = inter.orientation === 'h' ? world.y : world.x;
+            let targetCoord = rawCoord;
+            this.angleHint = null;
+
+            if (!e.ctrlKey) {
+                // Collect reference points excluding the two endpoints of the segment currently moving
+                // (keep startPoint & endPoint so dragging first/last segment back to anchor aligns cleanly)
+                const refPoints = [];
+                inter.basePoints.forEach((pt, idx) => {
+                    if (idx === 0 || idx === inter.basePoints.length - 1 || (idx !== inter.segIndex && idx !== inter.segIndex + 1)) {
+                        refPoints.push(pt);
+                    }
+                });
+                const threshold = 10 / (vp.zoom || 1);
+                const snapRes = snapOrthogonalAxis(world, refPoints, threshold);
+                if (inter.orientation === 'h') {
+                    if (snapRes.snappedY) {
+                        targetCoord = snapRes.y;
+                        this.alignmentGuides = snapRes.guides.filter(g => g.orientation === 'h');
+                    } else {
+                        targetCoord = snapValue(world.y, d.gridSize, d.gridSnapEnabled, false);
+                        this.alignmentGuides = [];
+                    }
+                } else {
+                    if (snapRes.snappedX) {
+                        targetCoord = snapRes.x;
+                        this.alignmentGuides = snapRes.guides.filter(g => g.orientation === 'v');
+                    } else {
+                        targetCoord = snapValue(world.x, d.gridSize, d.gridSnapEnabled, false);
+                        this.alignmentGuides = [];
+                    }
+                }
+            } else {
+                // Ctrl disables BOTH grid snap and magnetic axis alignment
+                this.alignmentGuides = [];
+                targetCoord = rawCoord;
+            }
+
+            const nextWps = applyOrthogonalSegmentDrag(inter.basePoints, inter.segIndex, targetCoord);
+            edge.waypointsJson = serializeWaypoints(nextWps);
+            inter.changed = true;
+            this.renderDiagramLayers();
+            this.renderOverlayLayer();
+            this.renderHtmlOverlay();
+            return;
+        }
+
         if (inter.type === 'dragWaypoint') {
             const edge = d.edges.find(ed => ed.id === inter.edgeId);
             if (!edge) return;
@@ -1177,6 +1260,18 @@ export class CanvasEngine {
         }
     }
 
+    capturePointer(pointerId) {
+        if (pointerId != null && typeof this.svg.setPointerCapture === 'function') {
+            try { this.svg.setPointerCapture(pointerId); } catch {}
+        }
+    }
+
+    releasePointer(pointerId) {
+        if (pointerId != null && typeof this.svg.releasePointerCapture === 'function') {
+            try { this.svg.releasePointerCapture(pointerId); } catch {}
+        }
+    }
+
     onPointerUp() {
         if (!this.interaction) return;
         const inter = this.interaction;
@@ -1184,6 +1279,7 @@ export class CanvasEngine {
         this.interaction = null;
         this.alignmentGuides = [];
         this.angleHint = null;
+        this.releasePointer(inter.pointerId);
 
         if (inter.type === 'pan') {
             this.updateCursorClass();
@@ -1198,7 +1294,7 @@ export class CanvasEngine {
             return;
         }
 
-        if (inter.type === 'dragWaypoint') {
+        if (inter.type === 'dragWaypoint' || inter.type === 'dragOrthoSegment') {
             if (inter.changed) {
                 const edge = d.edges.find(ed => ed.id === inter.edgeId);
                 const geom = this.edgeGeomCache.get(inter.edgeId);
@@ -1773,11 +1869,12 @@ export class CanvasEngine {
         const isSelected = !isPreview && this.store.selectedEdgeId === edge.id;
 
         if (!isPreview) {
+            const zoom = this.store.getCurrentViewport().zoom || 1;
             g.appendChild(svgEl('path', {
                 d: geom.d,
                 fill: 'none',
                 stroke: 'transparent',
-                'stroke-width': Math.max(14, sw + 10),
+                'stroke-width': Math.max(16 / zoom, sw + 10),
                 class: 'nm-edge-hit'
             }));
         }
@@ -1955,52 +2052,188 @@ export class CanvasEngine {
             }
         }
 
-        // 2. Selected Edge: Endpoint Handles + Existing Waypoint Handles + Ghost '+' Insert Handles!
+        // 2. Selected Edge Interactive Overlay (elevated ABOVE all nodes & containers!)
         if (this.store.selectedEdgeId) {
             const edge = d.edges.find(e => e.id === this.store.selectedEdgeId);
             const geom = this.edgeGeomCache.get(this.store.selectedEdgeId);
             if (edge && geom) {
                 const r = 6 / zoom;
+                const color = edge.color || '#94a3b8';
+                const sw = edge.strokeWidth || 2;
+                const dash = getStrokeDashArray(edge.lineStyle, sw);
+                const key = this.colorToKey(color);
 
-                // Ghost '+' insert handles at segment midpoints
-                for (const mid of geom.segmentMidpoints || []) {
-                    const plusG = svgEl('g', {
-                        'data-insert-waypoint-index': mid.insertIndex,
-                        style: 'cursor:copy',
-                        opacity: 0.82
+                // 2a. Elevated visible highlight + crisp path + wide hit stroke so edges passing behind containers stay editable
+                const elevG = svgEl('g', { 'data-edge-id': edge.id });
+                elevG.appendChild(svgEl('path', {
+                    d: geom.d,
+                    fill: 'none',
+                    stroke: 'transparent',
+                    'stroke-width': Math.max(18 / zoom, sw + 10),
+                    class: 'nm-edge-hit'
+                }));
+                elevG.appendChild(svgEl('path', {
+                    d: geom.d,
+                    fill: 'none',
+                    stroke: 'var(--accent)',
+                    'stroke-width': sw + 5 / zoom,
+                    opacity: 0.36,
+                    'pointer-events': 'none'
+                }));
+                const topPathAttrs = {
+                    d: geom.d,
+                    fill: 'none',
+                    stroke: color,
+                    'stroke-width': sw,
+                    'stroke-dasharray': dash,
+                    'stroke-linecap': 'round',
+                    'stroke-linejoin': 'round',
+                    'pointer-events': 'none'
+                };
+                if (edge.arrowType === 'forward' || edge.arrowType === 'both') {
+                    topPathAttrs['marker-end'] = `url(#nm-arrow-end-${key})`;
+                }
+                if (edge.arrowType === 'backward' || edge.arrowType === 'both') {
+                    topPathAttrs['marker-start'] = `url(#nm-arrow-start-${key})`;
+                }
+                elevG.appendChild(svgEl('path', topPathAttrs));
+                this.layerOverlay.appendChild(elevG);
+
+                if (edge.curveType === 'orthogonal') {
+                    // 2b. Orthogonal Direct Segment Dragging (wide segment hit line + centered capsule drag bars)
+                    const segs = geom.orthoSegments || [];
+                    for (const seg of segs) {
+                        const screenLen = seg.length * zoom;
+                        const cursor = seg.orientation === 'h' ? 'ns-resize' : 'ew-resize';
+                        const inset = Math.min(seg.length * 0.22, 11 / zoom);
+                        let x1 = seg.a.x, y1 = seg.a.y, x2 = seg.b.x, y2 = seg.b.y;
+                        if (seg.orientation === 'h') {
+                            const dir = x2 >= x1 ? 1 : -1;
+                            x1 += dir * inset;
+                            x2 -= dir * inset;
+                        } else {
+                            const dir = y2 >= y1 ? 1 : -1;
+                            y1 += dir * inset;
+                            y2 -= dir * inset;
+                        }
+
+                        // Invisible wide drag hit target along segment
+                        if (screenLen >= 16) {
+                            this.layerOverlay.appendChild(svgEl('line', {
+                                x1, y1, x2, y2,
+                                stroke: 'transparent',
+                                'stroke-width': Math.max(16 / zoom, 10),
+                                'data-ortho-seg-index': seg.index,
+                                style: `cursor:${cursor}`
+                            }));
+                        }
+
+                        // Refined capsule drag handle at midpoint when segment screen length >= 36px
+                        if (screenLen >= 36) {
+                            const isHoriz = seg.orientation === 'h';
+                            const pillW = (isHoriz ? 24 : 9) / zoom;
+                            const pillH = (isHoriz ? 9 : 24) / zoom;
+                            const pillG = svgEl('g', {
+                                class: 'nm-ortho-seg-handle',
+                                'data-ortho-seg-index': seg.index,
+                                style: `cursor:${cursor}`
+                            });
+                            pillG.appendChild(svgEl('rect', {
+                                x: seg.midX - pillW / 2,
+                                y: seg.midY - pillH / 2,
+                                width: pillW,
+                                height: pillH,
+                                rx: 4.5 / zoom,
+                                fill: this.getThemeVar('--bg-surface') || '#0f172a',
+                                stroke: '#38bdf8',
+                                'stroke-width': 1.6 / zoom
+                            }));
+                            // Subtle center grip line
+                            if (isHoriz) {
+                                pillG.appendChild(svgEl('line', {
+                                    x1: seg.midX - 6 / zoom, y1: seg.midY,
+                                    x2: seg.midX + 6 / zoom, y2: seg.midY,
+                                    stroke: '#38bdf8', 'stroke-width': 1.5 / zoom, 'stroke-linecap': 'round', 'pointer-events': 'none'
+                                }));
+                            } else {
+                                pillG.appendChild(svgEl('line', {
+                                    x1: seg.midX, y1: seg.midY - 6 / zoom,
+                                    x2: seg.midX, y2: seg.midY + 6 / zoom,
+                                    stroke: '#38bdf8', 'stroke-width': 1.5 / zoom, 'stroke-linecap': 'round', 'pointer-events': 'none'
+                                }));
+                            }
+                            this.layerOverlay.appendChild(pillG);
+                        }
+                    }
+
+                    // Existing corner waypoint handles (smaller subtle circles so they complement segment drag bars)
+                    (geom.waypoints || []).forEach((wp, idx) => {
+                        this.layerOverlay.appendChild(svgEl('circle', {
+                            cx: wp.x, cy: wp.y, r: 4.8 / zoom,
+                            fill: '#f59e0b',
+                            stroke: '#ffffff',
+                            'stroke-width': 1.6 / zoom,
+                            style: 'cursor:move',
+                            'data-waypoint-index': idx,
+                            'data-waypoint-edge-id': edge.id
+                        }));
                     });
-                    plusG.appendChild(svgEl('circle', {
-                        cx: mid.x, cy: mid.y, r: 7.5 / zoom,
-                        fill: this.getThemeVar('--bg-surface') || '#0f172a',
-                        stroke: '#38bdf8',
-                        'stroke-width': 1.5 / zoom,
-                        'stroke-dasharray': `${2 / zoom} ${2 / zoom}`
-                    }));
-                    const arm = 3.2 / zoom;
-                    plusG.appendChild(svgEl('path', {
-                        d: `M ${mid.x - arm} ${mid.y} H ${mid.x + arm} M ${mid.x} ${mid.y - arm} V ${mid.y + arm}`,
-                        stroke: '#38bdf8',
-                        'stroke-width': 1.6 / zoom,
-                        'stroke-linecap': 'round',
-                        'pointer-events': 'none'
-                    }));
-                    this.layerOverlay.appendChild(plusG);
+                } else {
+                    // 2c. Straight / Bezier: Ghost '+' insert handles (hidden on short <44px segments or <18px from handles!)
+                    const anchors = [geom.startPoint, ...(geom.waypoints || []), geom.endPoint];
+                    for (const mid of geom.segmentMidpoints || []) {
+                        const segA = anchors[mid.insertIndex];
+                        const segB = anchors[mid.insertIndex + 1];
+                        const segScreenLen = (segA && segB) ? Math.hypot(segB.x - segA.x, segB.y - segA.y) * zoom : 999;
+                        if (segScreenLen < 44) continue;
+
+                        let tooClose = false;
+                        for (const pt of anchors) {
+                            if (Math.hypot(mid.x - pt.x, mid.y - pt.y) * zoom < 18) {
+                                tooClose = true;
+                                break;
+                            }
+                        }
+                        if (tooClose) continue;
+
+                        const plusG = svgEl('g', {
+                            'data-insert-waypoint-index': mid.insertIndex,
+                            style: 'cursor:copy',
+                            opacity: 0.85
+                        });
+                        plusG.appendChild(svgEl('circle', {
+                            cx: mid.x, cy: mid.y, r: 7.5 / zoom,
+                            fill: this.getThemeVar('--bg-surface') || '#0f172a',
+                            stroke: '#38bdf8',
+                            'stroke-width': 1.5 / zoom,
+                            'stroke-dasharray': `${2 / zoom} ${2 / zoom}`
+                        }));
+                        const arm = 3.2 / zoom;
+                        plusG.appendChild(svgEl('path', {
+                            d: `M ${mid.x - arm} ${mid.y} H ${mid.x + arm} M ${mid.x} ${mid.y - arm} V ${mid.y + arm}`,
+                            stroke: '#38bdf8',
+                            'stroke-width': 1.6 / zoom,
+                            'stroke-linecap': 'round',
+                            'pointer-events': 'none'
+                        }));
+                        this.layerOverlay.appendChild(plusG);
+                    }
+
+                    // Existing draggable waypoint handles
+                    (geom.waypoints || []).forEach((wp, idx) => {
+                        this.layerOverlay.appendChild(svgEl('circle', {
+                            cx: wp.x, cy: wp.y, r: 6.5 / zoom,
+                            fill: '#f59e0b',
+                            stroke: '#ffffff',
+                            'stroke-width': 2 / zoom,
+                            style: 'cursor:move',
+                            'data-waypoint-index': idx,
+                            'data-waypoint-edge-id': edge.id
+                        }));
+                    });
                 }
 
-                // Existing draggable waypoint handles
-                (geom.waypoints || []).forEach((wp, idx) => {
-                    this.layerOverlay.appendChild(svgEl('circle', {
-                        cx: wp.x, cy: wp.y, r: 6.5 / zoom,
-                        fill: '#f59e0b',
-                        stroke: '#ffffff',
-                        'stroke-width': 2 / zoom,
-                        style: 'cursor:move',
-                        'data-waypoint-index': idx,
-                        'data-waypoint-edge-id': edge.id
-                    }));
-                });
-
-                // Source & Target endpoint handles
+                // 2d. Source & Target endpoint handles on top
                 this.layerOverlay.appendChild(svgEl('circle', {
                     cx: geom.startPoint.x, cy: geom.startPoint.y, r,
                     fill: '#38bdf8', stroke: '#ffffff', 'stroke-width': 2 / zoom,
@@ -2162,17 +2395,25 @@ export class CanvasEngine {
             return;
         }
 
-        // Selected Edge Floating Action Bar
+        // Selected Edge Floating Action Bar (Smart Non-Overlapping Placement!)
         if (this.store.selectedEdgeId) {
             const edge = d.edges.find(e => e.id === this.store.selectedEdgeId);
             const geom = this.edgeGeomCache.get(this.store.selectedEdgeId);
             if (!edge || !geom) return;
 
-            const pos = this.worldToStage(geom.labelX, geom.labelY);
+            const rect = this.stage?.getBoundingClientRect() || { width: 1000, height: 640 };
+            const vp = this.store.getCurrentViewport();
+            const pos = computeSmartEdgeToolbarPosition(
+                geom,
+                vp,
+                { width: rect.width, height: rect.height },
+                { w: 204, h: 38 },
+                Boolean(edge.label && edge.label.trim().length > 0)
+            );
             const bar = document.createElement('div');
-            bar.className = 'nm-action-ring';
+            bar.className = 'nm-action-ring nm-action-ring-center';
             bar.style.left = `${pos.x}px`;
-            bar.style.top = `${Math.max(46, pos.y - 24)}px`;
+            bar.style.top = `${pos.y}px`;
 
             const editBtn = document.createElement('button');
             editBtn.type = 'button';
