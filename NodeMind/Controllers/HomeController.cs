@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+using NodeMind.Options;
 using NodeMind.Services;
 
 namespace NodeMind.Controllers;
@@ -7,10 +9,12 @@ namespace NodeMind.Controllers;
 public class HomeController : Controller
 {
     private readonly DiagramService _diagramService;
+    private readonly LegalOptions _legalOptions;
 
-    public HomeController(DiagramService diagramService)
+    public HomeController(DiagramService diagramService, IOptions<LegalOptions> legalOptions)
     {
         _diagramService = diagramService;
+        _legalOptions = legalOptions.Value;
     }
 
     [HttpGet("/")]
@@ -81,5 +85,34 @@ public class HomeController : Controller
         ViewData["ShareFound"] = diagram is not null;
         ViewData["DiagramTitle"] = diagram?.Title ?? "NodeMind";
         return View();
+    }
+
+    [HttpGet("/terms")]
+    [AllowAnonymous]
+    public IActionResult Terms()
+    {
+        return View(_legalOptions);
+    }
+
+    [HttpGet("/privacy")]
+    [AllowAnonymous]
+    public IActionResult Privacy()
+    {
+        return View(_legalOptions);
+    }
+
+    [Route("/Home/Error")]
+    [AllowAnonymous]
+    [IgnoreAntiforgeryToken]
+    [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
+    public IActionResult Error()
+    {
+        if (Request.Path.StartsWithSegments("/api"))
+        {
+            return StatusCode(StatusCodes.Status500InternalServerError, new { errorCode = "INTERNAL_SERVER_ERROR" });
+        }
+
+        Response.StatusCode = StatusCodes.Status500InternalServerError;
+        return Content("An unexpected error occurred. Please try again later.", "text/plain; charset=utf-8");
     }
 }

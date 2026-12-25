@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using NodeMind.Data;
@@ -60,6 +61,7 @@ public class AuthController : ControllerBase
 
     [HttpGet("google/login")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     public IActionResult GoogleLogin([FromQuery] string? returnUrl = null)
     {
         if (!_googleOptions.IsConfigured)
@@ -77,6 +79,7 @@ public class AuthController : ControllerBase
 
     [HttpGet("google/callback")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> GoogleCallback([FromQuery] string? returnUrl = null)
     {
         var extResult = await HttpContext.AuthenticateAsync(ExternalGoogleCookieScheme);
@@ -91,8 +94,11 @@ public class AuthController : ControllerBase
         string? googleEmail = extResult.Principal.FindFirstValue(ClaimTypes.Email)?.Trim().ToLowerInvariant();
         string? googleName = extResult.Principal.FindFirstValue(ClaimTypes.Name)?.Trim();
         string? googlePic = SanitizeHttpUrl(extResult.Principal.FindFirstValue("urn:google:picture"));
+        string? emailVerified = extResult.Principal.FindFirstValue("email_verified")?.Trim();
 
-        if (string.IsNullOrWhiteSpace(googleSub) || string.IsNullOrWhiteSpace(googleEmail))
+        if (string.IsNullOrWhiteSpace(googleSub) ||
+            string.IsNullOrWhiteSpace(googleEmail) ||
+            (!string.IsNullOrEmpty(emailVerified) && !string.Equals(emailVerified, "true", StringComparison.OrdinalIgnoreCase)))
         {
             return Redirect("/login?error=google_auth_failed");
         }
@@ -220,8 +226,11 @@ public class AuthController : ControllerBase
         string? googleSub = extResult.Principal.FindFirstValue(ClaimTypes.NameIdentifier)?.Trim();
         string? googleEmail = extResult.Principal.FindFirstValue(ClaimTypes.Email)?.Trim().ToLowerInvariant();
         string? googlePic = SanitizeHttpUrl(extResult.Principal.FindFirstValue("urn:google:picture"));
+        string? emailVerified = extResult.Principal.FindFirstValue("email_verified")?.Trim();
 
-        if (string.IsNullOrWhiteSpace(googleSub) || string.IsNullOrWhiteSpace(googleEmail))
+        if (string.IsNullOrWhiteSpace(googleSub) ||
+            string.IsNullOrWhiteSpace(googleEmail) ||
+            (!string.IsNullOrEmpty(emailVerified) && !string.Equals(emailVerified, "true", StringComparison.OrdinalIgnoreCase)))
         {
             return Redirect("/profile?error=google_auth_failed");
         }
@@ -259,6 +268,7 @@ public class AuthController : ControllerBase
     [HttpPost("register")]
     [AllowAnonymous]
     [ValidateAntiForgeryToken]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> Register([FromBody] RegisterRequest request)
     {
         if (!_googleOptions.AllowLegacyPasswordLogin)
@@ -380,6 +390,7 @@ public class AuthController : ControllerBase
     [HttpPost("login")]
     [AllowAnonymous]
     [ValidateAntiForgeryToken]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> Login([FromBody] LoginRequest request)
     {
         if (!_googleOptions.AllowLegacyPasswordLogin)
@@ -662,6 +673,7 @@ public class AuthController : ControllerBase
     [HttpPost("change-password")]
     [Authorize]
     [ValidateAntiForgeryToken]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request)
     {
         if (!ModelState.IsValid)
@@ -795,6 +807,7 @@ public class AuthController : ControllerBase
     [HttpDelete("account")]
     [Authorize]
     [ValidateAntiForgeryToken]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> DeleteAccount([FromBody] DeleteAccountRequest request)
     {
         if (!ModelState.IsValid)

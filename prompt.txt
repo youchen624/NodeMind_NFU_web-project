@@ -1127,3 +1127,193 @@ Uncaught (in promise) TypeError: Cannot read properties of undefined (reading 'a
 1. 做安全檢查 檢查是否有漏洞
 2. 撰寫使用條款與隱私權政策 與Google原則對齊(本專案有使用Google API) 嚴格禁止任何本專案不包含的保證內容、嚴格禁止任何本專案不包含的認證
 3. 檢查條款與隱私權政策、在首頁最下方及註冊與登入下方顯示可點擊new blank前往 單獨頁面使用簡單格式查閱上述文件
+4. 重寫 readme.md 變成說明文件 並搭配 badge.io 顯示使用的程式庫與相依性
+```
+""""""""""
+# 綜合稽核、法務文件與說明文件重寫指令：圖網 NodeMind
+
+請在**現有** `NodeMind` 專案工作區中，依序執行以下 **4 項任務**：全面安全性檢查、依實際程式碼撰寫使用條款與隱私權政策（對齊 Google 原則，嚴禁虛構保證與認證）、建立獨立精簡閱讀頁面並加入跨分頁連結，以及重寫附 Shields.io 徽章的 `README.md`。
+
+> **執行原則：**
+> 1. **先完整盤點再動作：** 請實際逐檔檢視專案程式碼與設定檔，不可憑記憶或檔名猜測。
+> 2. **報告與修復分明：** 任務 1 的安全性檢查必須先列出**所有**發現的漏洞與證據（`檔案路徑:行號`、風險等級、重現方式），再修復確認且低風險的項目；若某項修復可能破壞現有行為或需使用者決策（例如調整 CSP 影響圖片外連、改變反向代理網路信任範圍），請明確標註供使用者確認。
+> 3. **零虛構原則（關鍵）：** 撰寫使用條款、隱私權政策與 `README.md` 時，**所有技術敘述、加密方式、資料保留機制、Google API 權限範圍、相依套件版本與授權條款都必須對應專案內真實存在的程式碼或檔案**。嚴格禁止寫入任何本專案不包含的保證內容或認證。
+> 4. **不更動資料庫結構：** 本次任務無需新增或修改既有 EF Core Migration；維持雙語系（`i18n.js` 的 `zh-TW` / `en-US`）與深/亮色主題一致性。
+
+---
+
+## 任務一：全面安全性檢查（Vulnerability Audit）
+
+請實際檢視以下全部區塊，並執行相依套件弱點掃描：
+
+1. **相依套件與供應鏈掃描：**
+   - 執行 `dotnet list NodeMind.sln package --vulnerable --include-transitive` 與（若有）`dotnet list NodeMind.sln package --outdated`。
+   - 檢查 `NodeMind.csproj`、`.config/dotnet-tools.json` 與所有外部引用資源（是否有未鎖定版本、已知 CVE 或第三方 CDN 未加 SRI 的風險）。
+
+2. **啟動設定、環境變數與敏感資訊檢查：**
+   - `Program.cs`：
+     - 深入檢查自訂 `LoadDotEnv()`（是否存在路徑遍歷、覆寫系統環境變數、行解析錯誤或開發/正式環境誤載風險）。
+     - 檢查 `ForwardedHeaders` 設定：是否無條件信任任意 `X-Forwarded-For` / `X-Forwarded-Proto` 而未限制 `KnownProxies` / `KnownNetworks`（可能導致 IP 偽造或 Redirect URI 操縱）。
+     - 檢查是否配置 HTTPS 重導向、HSTS、安全標頭（`Content-Security-Policy`、`X-Content-Type-Options: nosniff`、`X-Frame-Options` / `frame-ancestors`、`Referrer-Policy`、`Permissions-Policy`）與 API Rate Limiting（特別針對登入、OAuth 回呼、匯入、分享與上傳端點）。
+     - 檢查是否會將堆疊追蹤、例外細節或機密設定回傳給前端或印入 Log。
+   - **敏感資料與版控檢查：** 掃描 `.env.example`、`appsettings.json`、`appsettings.Development.json`、`Properties/launchSettings.json`、`plans/*.md`、`prompt.txt` 及整個工作區，確認沒有真實 `ClientSecret`、資料庫密碼、Pepper 或 Cookie 金鑰；檢查 `.gitignore` 與 `.dockerignore` 是否完整排除 `.env`、`App_Data/`、本機資料庫檔、`plans/` 與 `prompt.txt`。
+
+3. **認證、Google OAuth 與 Session 防護：**
+   - `AuthController.cs`、`SessionAuthenticationHandler.cs`、`SessionTokenService.cs`、`PasswordHasherService.cs`、`SecurityOptions.cs`：
+     - Google OAuth 流程：`state` CSRF 防護、是否僅信任後端交換取得的 Claims（尤其是 `sub` 與 `email_verified`！確認未驗證的 Email 不會引起帳戶問題）、`returnUrl` 是否驗證為站內相對路徑（防 Open Redirect）、外部暫存 Cookie 的 `HttpOnly`/`Secure`/`SameSite` 設定。
+     - 帳號綁定與衝突：`GoogleSubjectId` 唯一性、舊帳號 `/profile` 綁定流程是否會發生帳號劫持或 CSRF、`AllowLegacyPasswordLogin` 預設為 `false` 且關閉時後端確實拒絕密碼登入端點。
+     - 策略 B 單裝置登入：檢視是否具並發競態條件（Race Condition）、登出與切換帳號時是否完整清除資料庫 Session 與 Cookie、`ActiveSessionTokenHash` 熵值與固定時間比較、UTC 時區一致性、`heartbeat` 是否僅在 Token 完全相符時更新。
+     - CSRF：逐一盤點所有 `POST` / `PUT` / `PATCH` / `DELETE` Action 是否都有驗證 Anti-Forgery Token（特別檢查登出、心跳、圖片上傳、權限管理、刪帳）。
+     - 刪帳流程 (`DELETE /api/auth/account`)：確認是否同時刪除資料庫紀錄與磁碟上的頭像/圖表上傳檔案（防孤兒檔或資訊殘留）。
+     - 密碼雜湊：確認舊密碼驗證仍維持 Argon2id + 獨立 Salt + Pepper + `FixedTimeEquals`。
+
+4. **授權控制（IDOR / 權限提升）與 API 業務邏輯：**
+   - `DiagramsController.cs`、`DiagramService.cs`、`PermissionsController.cs`、`ShareController.cs`：
+     - 逐一檢查每個端點是否驗證 `Owner` / `Editor` / `Viewer` 權限：確認 `Editor` 無法刪除圖表、更改權限或切換公開狀態；`Viewer` 無法呼叫快照存檔或上傳圖片；非授權使用者無法讀取他人的 `diagramId` 或 `thumbnail`。
+     - 檢查 `POST /api/diagrams/import` 與 `PUT /api/diagrams/{id}/snapshot`：是否有請求本體大小上限、節點/連線數量上限、嵌套深度上限、座標/字級/數值有限性驗證（防止 `NaN`/`Infinity` 或深層遞迴 StackOverflow DoS）、以及 `WaypointsJson` 格式與長度驗證。
+     - 檢查 `ShareController.cs` 與公開 JSON API：`ShareToken` 是否為密碼學安全隨機值且具備足夠長度/熵值？匿名回傳資料是否洩漏擁有者 Email、`GoogleSubjectId`、`UserId` 或私有欄位？當 `AllowPublicDownload == false` 時，後端是否同步封鎖圖片 `data-uri` 等輔助下載端點（而非僅靠前端隱藏按鈕）？
+     - 檢查 `PermissionsController.cs`：授權搜尋是否存在使用者列舉（User Enumeration）風險？
+     - 檢查 `ImageExternalUrl`：伺服器或前端是否驗證僅允許 `http://` / `https://`（封鎖 `javascript:`、`data:`、`file:`、內網位址潛在風險）？
+
+5. **檔案上傳、路徑遍歷與下載安全：**
+   - `ImagesController.cs`、`ImageValidationService.cs`、`StorageOptions.cs`：
+     - 檢查 `fileName` 參數是否能透過 `../`、`..\\`、URL 編碼或副檔名偽造產生 **Path Traversal**（必須以 `Path.GetFileName` + `Path.GetFullPath` 確認仍在允許儲存目錄下）。
+     - **跨圖表讀取檢查：** 確認 `GET /api/diagrams/{id}/images/{fileName}` 與 `/data-uri` 除了驗證使用者有權看 `id` 之外，**也必須驗證該 `fileName` 確實歸屬於該張圖表 `id`（存在於資料庫該圖的節點紀錄中）**，防止攻擊者拿自己圖表的權限去猜測讀取別張私有圖表的圖片檔名！
+     - 確認嚴格拒收 `.svg` / `.html` / `.xml` 與偽造 Magic Bytes 的圖片，回傳時帶 `X-Content-Type-Options: nosniff` 與正確 MIME Type，且有檔案大小上限。
+     - 檢查頭像 API (`/api/auth/avatar/{fileName}`) 的授權與路徑邊界。
+
+6. **前端 XSS、SVG 注入與匯出安全：**
+   - 掃描 `wwwroot/js/*.js`（特別是 `canvas.js`、`diagrams.js`、`outline.js`、`modals.js`、`contextmenu.js`、`exporter.js`、`landing.js`、`profile.js`、`auth.js`、`app.js`、`hints.js`）與所有 `Views/**/*.cshtml`：
+     - 搜尋所有 `innerHTML`、`outerHTML`、`insertAdjacentHTML`、`document.write`、`eval`、`new Function`、`@Html.Raw`、動態組裝的 SVG/HTML 字串、`location.href =` 與 `window.open`。
+     - **重點檢查 `exporter.js`：** 匯出獨立 `.svg` 字串時，節點標題、容器名稱、連線標籤、圖表標題、圖片 URL 等欄位是否皆經過完整 XML 逸出（`&`, `<`, `>`, `"`, `'`），防止使用者打開惡意 JSON 匯出後產出帶 `<script>` 的 SVG（Stored XSS）。
+     - 檢查 `Share.cshtml` 載入資料與 SVG 迷你縮圖是否存在 DOM XSS 或屬性注入。
+
+7. **容器與部署安全：**
+   - 檢查 `Dockerfile`（是否使用非 root 使用者執行、基礎映像檔是否適當精簡與鎖版、有無多餘除錯工具或機密寫入層）與 `docker-compose.yml`（SQL Server `1433` 埠是否過度暴露給公網、`MSSQL_SA_PASSWORD` 是否走環境變數、容器間網路與 Volume 權限是否合理）。
+
+8. **輸出與修復：**
+   - 輸出分級漏洞報告表（`編號 | 嚴重度 (Critical/High/Medium/Low/Info) | 檔案:行號 | 問題說明與影響 | 修復狀態`）。
+   - 直接修復可安全修正的高/中/低風險問題（需補做編譯與靜態檢查驗證）；若有需要改變功能取捨或部署環境假設的項目，先提出具體建議並標記為待確認。
+
+---
+
+## 任務二：撰寫使用條款與隱私權政策（對齊 Google 原則、零虛構保證與認證）
+
+### 嚴格禁止事項（違反即視為不合格）
+- **嚴禁虛構任何本專案不包含的認證或合規標章：** 不得出現 SOC 2、ISO/IEC 27001、ISO 27701、HIPAA、PCI DSS、「通過 GDPR 認證」、「通過第三方資安稽核 / 滲透測試」、「Google 認證安全夥伴 / CASA 認證」等任何未實際取得之聲明。
+- **嚴禁虛構任何本專案不包含的技術或服務保證：**
+  - 不得宣稱「端對端加密（E2EE）」、「軍規/銀行級加密」或「資料庫內容加密儲存（Encryption at Rest）」—— 必須先檢查資料庫實體，**如實寫出**圖表標題、節點文字、內部內容、便利貼與連線標籤等業務資料是以一般可讀格式（明文）儲存在 SQL Server 資料庫中（若僅有 HTTPS 傳輸加密與舊版密碼 Argon2id 雜湊，須分開且精準描述）。
+  - 不得宣稱「管理員在技術上絕對無法讀取資料」、「99.9% / 99.99% 正常運作時間 SLA」、「自動異地備份 / 永不遺失」、「24/7 專人客服」、「完全無漏洞 / 絕對安全」等未實作之承諾。
+  - 不得捏造不存在的公司名稱、統一編號、實體地址、客服電話、DPO（資料保護官）或假聯絡信箱！請先檢查專案內是否已定義營運者名稱或聯絡信箱；若無，新增明確可設定欄位（例如 `Legal:OperatorName`、`Legal:ContactEmail`、`Legal:EffectiveDate`、`Legal:GoverningLaw`，對應環境變數並在 `.env.example` 與 `appsettings.json` 註明待部署者填寫），預設畫面若未填寫聯絡資訊則誠實顯示設定提示或專案維護名稱 `圖網 NodeMind`，不可假造地址或信箱。
+
+### 撰寫依據（全部須先由程式碼實測確認）
+請在撰寫前先盤點以下真實資訊：
+1. **Google OAuth 實際請求的 Scopes 與讀取欄位**（確認 `Program.cs` / `AuthController.cs` 是否僅使用 `openid`、`profile`、`email` 並讀取 `sub`、`email`、`name`、`picture`）。
+2. **資料庫 `Users` / `Diagrams` / `DiagramNodes` / `DiagramEdges` / `DiagramPermissions` 實際儲存的所有欄位**。
+3. **實際儲存的 Cookies（名稱、用途、有效期間、是否必要性功能 Cookie）與 `localStorage` 鍵值**（例如主題、語系、提示收合狀態 `nodemind.hintsCollapsed` 等 — 逐一掃描 `wwwroot/js/*.js` 確認）。
+4. **檔案儲存內容與位置**（節點圖片、頭像於 `/data/uploads` 或 `App_Data/uploads/`、外部圖片 URL 由瀏覽器載入時可能傳遞給第三方圖床）。
+5. **第三方追蹤/廣告/分析盤點：** 確認專案是否完全未使用 Google Analytics、廣告 SDK、第三方追蹤器；若有外部字型 CDN 或圖示資源也必須如實揭露。
+6. **公開分享與權限機制：** `IsPublic` / `/share/{shareToken}`、`DiagramPermissions`（`Owner`/`Editor`/`Viewer`）與 `AllowPublicDownload` 實際運作方式。
+7. **資料刪除與帳號撤銷流程：** 實際核對 `DELETE /api/auth/account` 刪除哪些資料（以及提醒公開連結/使用者自行匯出之 JSON/SVG/PNG 副本不受系統撤回控制）。
+
+### 隱私權政策（`/privacy`）必含項目（對齊 Google API Services User Data Policy）
+- 生效日期、最後更新日期、適用服務（`圖網 NodeMind`）與聯絡/營運者資訊（讀自設定或誠實標註）。
+- 我們蒐集的資料類型：Google 帳戶授權資料、工作區圖表與便利貼內容（含明文儲存事實）、上傳圖片/頭像、系統安全/單裝置登入所需之雜湊 Token 與最後心跳時間、瀏覽器 Cookie 與 `localStorage` 偏好設定。
+- 資料使用目的與不使用範圍：僅用於提供登入驗證、單一綁定防重複註冊、圖表建立/儲存/匯出、協作分享與介面偏好。
+- **Google API 使用者資料聲明（依實際 Scope 與 Google API 服務使用者資料政策 / Limited Use 原則撰寫）：**
+  - 明確列出實際請求的 Google API 資料範圍與使用目的。
+  - 聲明不會出售、出租或為廣告目的使用/轉移 Google 使用者資料（亦不作個人化廣告、再行銷或信用/放貸評估用途）。
+  - 說明僅在以下限定情形下才可能揭露或由系統管理者存取資料：使用者明確請求或同意（如排錯協助）、維持系統安全與處理濫用/漏洞、法律或主管機關依法要求，或為提供核心功能所必要且無合理替代方式。
+  - 提供清楚的「**撤銷 Google 授權**」說明（引導至 Google 帳戶安全性設定之第三方應用程式存取權管理頁）以及「**站內刪除帳號與資料**」（前往 `/profile` 危險區操作，並如實描述系統會刪除的資料範圍與可能的備份/本機匯出副本邊界）。
+- **資料儲存、安全措施與限制（誠實透明）：** 只描述程式碼真正做到的防護（如 Google `sub` 唯一綁定、HTTPS 部署建議與反向代理支援、單裝置 Session 驗證、`HttpOnly`/`SameSite` Cookie、CSRF Token、圖片副檔名與 Magic Bytes 驗證且禁傳 SVG、舊密碼 Argon2id 加鹽加胡椒雜湊等），並坦承網路傳輸與伺服器環境不存在絕對零風險，也不包含未實作之認證或自動備份保證。
+- **外部圖片與公開分享提醒：** 若使用者自行貼上外部圖片 URL 或開啟公開分享連結，將分別涉及該外部網站的隱私條款與持連結者公開存取風險。
+- **使用者權利與政策更新方式**（檢視/匯出 JSON、修改、刪除、聯絡窗口）。
+
+### 使用條款（`/terms`）必含項目
+- 接受條款與服務說明（`圖網 NodeMind` 為 SVG 流程規劃與心智圖工具，按「現況 As-Is」與「現有可用性 As-Available」提供，**不含任何 SLA 或永久免費/永續營運保證**）。
+- 帳號規則（須透過 Google 帳戶綁定登入、單一 Google 帳戶綁定單一系統帳號、單裝置登入限制與閒置逾時機制、使用者須妥善保管登入環境）。
+- 使用者內容與智慧財產權（使用者保留其圖表與上傳圖片之權利；僅於提供服務、渲染縮圖/匯出及分享功能所必需範圍內授權系統處理與儲存；使用者須保證其上傳圖片/內容未侵權或違法）。
+- 公開分享與協作責任（開啟 `IsPublic` 或授權 `Editor`/`Viewer` 之風險由擁有者自行評估）。
+- 禁止行為（未授權存取、繞過單裝置或權限驗證、上傳惡意檔案或試圖利用 XSS/注入漏洞、濫用系統資源或違法內容）。
+- 停權與帳號刪除（使用者可隨時刪除帳號；系統在嚴重濫用或違法情形下保留限制存取權利）。
+- 免責聲明、責任限制與「非專業法律保證」提醒（明確說明本工具不保證不中斷、不保證無錯誤、使用者應自行定期透過 JSON 匯出功能備份重要資料）。
+- 準據法 / 條款修訂與聯絡方式（由設定檔或實際專案資訊決定，嚴禁編造公司登記或司法轄區假設；若未指定請留給設定檔管理並於報告標明待營運者依實際情況確認）。
+
+*(請同步提供完整繁體中文與英文版本於 `i18n.js` 或對應視圖，確保與系統雙語系切換一致。)*
+
+---
+
+## 任務三：條款與政策一致性稽核 + 獨立精簡頁面 + `new blank` 連結
+
+1. **逐條核對程式碼（Claim-to-Code Consistency Check）：**
+   - 建立一張查核表：`文件條款/聲明 | 對應程式碼檔案與行號 | 查核結果 (一致 / 已修正 / 已移除虛構內容)`。
+   - 重點抓漏：檢查是否漏寫任何 Cookie、`localStorage` 鍵、外部網域請求、欄位，或誤寫「會加密」「不保留」「即時全刪」但程式碼實際行為不同的地方。若任務 1 發現資安缺陷影響隱私敘述，請一併修正或誠實更新。
+
+2. **建立獨立、簡單格式的查閱頁面：**
+   - 新增路由：`GET /terms` 與 `GET /privacy`（`HomeController.cs` + `Views/Home/Terms.cshtml` + `Views/Home/Privacy.cshtml`，或獨立極簡版面）。
+   - **視覺與行為要求：**
+     - **免登入即可直接查閱**，且**絕不啟動 `session-heartbeat.js`**。
+     - **簡單乾淨的純文件排版：** 最大寬度約 `780px–820px` 置中閱讀、清楚的 `h1`/`h2`/`ul`/`table` 層次與舒適行高、支援深/亮色主題切換與 `中 / EN` 語言切換、支援列印友善樣式（`@media print`），頂部僅保留精簡的 Logo、返回首頁與兩份文件互切連結（不要塞編輯器工具列）。
+     - `body` 套用可垂直滾動 class（`nm-scroll-page`），確保桌機與手機皆可順暢滑動閱讀、無水平捲軸。
+
+3. **在指定位置加入「開新分頁（`target="_blank" rel="noopener noreferrer"`）」連結：**
+   - **首頁最下方（`Views/Home/Landing.cshtml` 頁尾）：** 清楚顯示可點擊的「使用條款」與「隱私權政策」連結，點擊另開新分頁。
+   - **登入頁下方（`Views/Home/Login.cshtml` 登入按鈕/區塊下方）：** 顯示簡潔提示與可點擊的「使用條款」與「隱私權政策」新分頁連結（例如「登入或註冊即表示您同意我們的《使用條款》與《隱私權政策》」）。
+   - **註冊頁下方（`Views/Home/Register.cshtml`）：** 請先確認 `GET /register` 目前的路由行為（若仍為 302 導向 `/login`，保留該行為並在 `Register.cshtml` 視圖下方同樣補上這組 `target="_blank" rel="noopener noreferrer"` 連結，避免日後恢復頁面時遺漏）。
+
+---
+
+## 任務四：全面重寫 `README.md`（完整說明文件 + Shields.io 徽章）
+
+請將 `README.md` 重寫為結構清晰、資訊準確且可直接作為專案主頁的技術與使用說明文件：
+
+1. **頂部 Shields.io 徽章列（`https://img.shields.io/badge/...`）：**
+   - **所有版號必須直接讀取自專案檔案**（`NodeMind.csproj`、`Dockerfile`、`docker-compose.yml`、`.config/dotnet-tools.json` 與實際程式庫），嚴禁憑記憶填寫版號！
+   - 建議分組呈現（例如 `style=flat-square`）：
+     - **核心平台與執行環境：** `.NET` 版本、`ASP.NET Core MVC`、`SQL Server`
+     - **後端程式庫與相依套件：** `EF Core`、`Microsoft.AspNetCore.Authentication.Google`、`Konscious.Security.Cryptography.Argon2`、`dotnet-ef`（工具）等實際存在於 `.csproj` 與 `dotnet-tools.json` 的全部相依項
+     - **前端技術：** `HTML5 / CSS3`、`JavaScript (ES Modules)`、`Pure SVG Canvas`（註明零前端 npm 打包框架依賴，若屬實）
+     - **部署與容器：** `Docker` / `Docker Compose`
+     - **授權：** **僅在專案根目錄確實存在 `LICENSE` 檔時才加入 License 徽章**；若不存在，請勿自行假設 MIT/Apache，改於文末「授權說明」誠實註記「尚未指定授權條款檔案」。
+2. **文件章節結構：**
+   - 專案簡介（中英名稱 **圖網 NodeMind**、定位、快速預覽特色）
+   - 核心功能總覽（依實際程式碼列出：公開首頁演示、`/diagrams` 管理與縮圖、純 SVG 畫布與便利貼、群組容器獨立座標系與縮放鑽取、彈性連線與直角邊段拖曳、TODO 勾選、雙分頁大綱、PNG/SVG/JSON 匯出匯入、手動儲存與樂觀鎖、深亮色 / 繁中英文 / 手機 RWD）
+   - **技術棧與相依套件明細表**（表格列出名稱、實測版本、用途與層級：後端 / 資料庫 / 認證 / 工具 / 前端 / 容器）
+   - **專案架構與目錄樹**（整理實際目錄結構與各層職責，簡潔清晰，不要把私密筆記或暫存檔寫成正式模組）
+   - **路由與核心 API 總覽表**（涵蓋 `/`、`/editor`、`/diagrams`、`/profile`、`/login`、`/share/{token}`、`/terms`、`/privacy` 及各組 API）
+   - **本機開發快速上手**（VS 2022 + LocalDB、`.env` 與 User Secrets 兩種設定方式、`launchSettings.json` 實際埠號、手動執行 EF Core Migration 說明與 **4 個實際 Migration 清單**）
+   - **Google OAuth 2.0 設定指南**（實際 Scopes、`Authorized redirect URIs` 對應實際埠號與正式網域）
+   - **Docker Compose 正式部署與環境變數說明表**（從 `.env.example` / `docker-compose.yml` / `Options/` 完整對應，含新增的 `Legal:*` 選用設定欄位與注意事項）
+   - **資料庫結構簡圖 / 資料表說明**（5 張核心表：涵蓋最新欄位與無 Cascade 設計）
+   - **快捷鍵與畫布操作速查表**（從 `canvas.js` / `app.js` / `contextmenu.js` 實測整理，不可漏寫或誤寫）
+   - **安全架構、已知限制與隱私文件**（連結 `/terms` 與 `/privacy`，誠實說明策略 B 單裝置、Argon2id 適用範圍、便利貼限制與本機清除測試帳號 SQL）
+   - **常見問題排解與開發驗證指令**（`dotnet build`、Migration、跨檔 ES Module 檢查、本機憑證信任與 `redirect_uri_mismatch`）
+
+---
+
+## 最終驗證與回報要求
+
+完成後請實際執行並逐項回報：
+1. **任務 1 安全檢查報告：** 漏洞分級清單、實際修復項目、待使用者決策項目，以及 `dotnet list package --vulnerable --include-transitive` 掃描結果。
+2. **任務 2 & 3 法務合規與一致性查核表：** 確認條款與隱私權政策無任何虛構認證、無虛構 SLA/E2EE 保證、對齊 Google API 實際 Scopes 與資料使用原則，並附 `Claim-to-Code` 查核表。
+3. **頁面與連結驗證：** 實測 `GET /terms`、`GET /privacy` 免登入可正常存取（HTTP 200、無心跳、深亮主題與雙語切換正常、桌機與手機 `390px` 可順暢滾動）；確認 `Landing.cshtml`、`Login.cshtml` 與 `Register.cshtml` 中的連結皆包含 `target="_blank" rel="noopener noreferrer"`。
+4. **任務 4 `README.md` 驗證：** 確認所有 Shields.io 徽章 URL 語法正確且版本號與 `.csproj` / `.config/dotnet-tools.json` 完全一致，無捏造授權徽章。
+5. **全專案建置與執行期檢查：**
+   - `wwwroot/js/*.js` 跨檔 `import`/`export` 靜態檢查 0 錯誤
+   - `i18n.js` 雙語 Key 同步無缺失
+   - `dotnet build NodeMind.sln --no-restore` 0 錯誤、0 警告
+   - 確認既有 `/editor`、`/diagrams`、`/profile`、`/share`、`/`、`hints.js` 無新增 Console Uncaught Error。
+""""""""""
+
+
+
+
+
+
+
+
+
+
+```
+1. 手機模式中 "專注編輯中:" 與 "容器設定" "退出專注" 重疊 建議分成兩行
+2. 下載功能 僅兩層 希望可以盡可能無限層 也可以僅下載當前層級即可

@@ -8,7 +8,7 @@ services:
       MSSQL_PID: "Express"
       MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD}"
     ports:
-      - "${MSSQL_HOST_PORT:-14333}:1433"
+      - "${MSSQL_HOST_BIND:-127.0.0.1}:${MSSQL_HOST_PORT:-14333}:1433"
     volumes:
       - nodemind_mssql_data:/var/opt/mssql
     healthcheck:
@@ -46,6 +46,10 @@ services:
       Auth__AllowLegacyPasswordLogin: "${AUTH_ALLOW_LEGACY_PASSWORD_LOGIN:-false}"
       Storage__UploadPath: "/data/uploads"
       Storage__MaxImageBytes: "${STORAGE_MAX_IMAGE_BYTES:-10485760}"
+      Legal__OperatorName: "${LEGAL_OPERATOR_NAME:-圖網 NodeMind}"
+      Legal__ContactEmail: "${LEGAL_CONTACT_EMAIL:-}"
+      Legal__EffectiveDate: "${LEGAL_EFFECTIVE_DATE:-2026-12-25}"
+      Legal__GoverningLaw: "${LEGAL_GOVERNING_LAW:-}"
     volumes:
       - nodemind_uploads:/data/uploads
 

@@ -1,0 +1,259 @@
+@model NodeMind.Options.LegalOptions
+@{
+    ViewData["Title"] = "使用條款 - 圖網 NodeMind";
+    ViewData["BodyClass"] = "nm-scroll-page";
+    ViewData["DisableHeartbeat"] = true;
+    var operatorName = string.IsNullOrWhiteSpace(Model.OperatorName) ? "圖網 NodeMind" : Model.OperatorName.Trim();
+    var contactEmail = Model.ContactEmail?.Trim() ?? string.Empty;
+    var effectiveDate = string.IsNullOrWhiteSpace(Model.EffectiveDate) ? "2026-12-25" : Model.EffectiveDate.Trim();
+    var governingLaw = Model.GoverningLaw?.Trim() ?? string.Empty;
+}
+
+<div class="nm-legal-shell" data-page="legal-terms">
+    <header class="nm-legal-header">
+        <div class="nm-legal-header-inner">
+            <a href="/" class="nm-logo">
+                <img src="~/favicon.svg" asp-append-version="true" alt="" class="nm-logo-icon nm-brand-mark" width="24" height="24" />
+                <span class="nm-logo-text" data-i18n="app.brand">圖網 NodeMind</span>
+            </a>
+
+            <nav class="nm-legal-nav" aria-label="Legal navigation">
+                <a href="/" class="nm-legal-nav-link" data-i18n="legal.backHome">返回首頁</a>
+                <a href="/terms" class="nm-legal-nav-link is-active" aria-current="page" data-i18n="legal.terms">使用條款</a>
+                <a href="/privacy" class="nm-legal-nav-link" data-i18n="legal.privacy">隱私權政策</a>
+            </nav>
+
+            <div class="nm-legal-tools">
+                <button type="button" class="nm-icon-btn nm-legal-print-btn" id="btn-legal-print" data-i18n-title="legal.print" title="列印文件">
+                    <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M5 7V3h10v4M5 14H3.5A1.5 1.5 0 012 12.5v-4A1.5 1.5 0 013.5 7h13A1.5 1.5 0 0118 8.5v4a1.5 1.5 0 01-1.5 1.5H15M5 11h10v6H5v-6z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+                </button>
+                <div class="nm-theme-lang-stack">
+                    <button type="button" class="nm-icon-btn nm-theme-btn" id="btn-legal-theme" data-i18n-title="nav.toggleTheme" title="切換深色 / 亮色模式">
+                        <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M10 3a7 7 0 107 7 5.5 5.5 0 01-7-7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+                    </button>
+                    <button type="button" class="nm-btn nm-btn-lang nm-lang-square" id="btn-legal-lang" data-i18n-title="nav.toggleLanguage" title="切換語系">中</button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <main class="nm-legal-main">
+        <!-- ===================== 繁體中文版本 ===================== -->
+        <article class="nm-legal-doc" data-legal-lang="zh-TW">
+            <h1>使用條款（Terms of Service）</h1>
+            <div class="nm-legal-meta">
+                <span><strong>適用服務：</strong>圖網 NodeMind（@operatorName）</span>
+                <span><strong>生效與最後更新日期：</strong>@effectiveDate</span>
+            </div>
+
+            <section>
+                <h2>1. 接受條款與服務說明</h2>
+                <p>歡迎使用「圖網 NodeMind」（以下簡稱「本服務」）。本服務為一套基於網頁與純 SVG 畫布的流程規劃、系統架構與心智圖編輯工具，提供節點與群組容器多層鑽取、彈性連線、標記型便利貼、待辦勾選、權限協作、公開唯讀分享以及 PNG / SVG / JSON 匯出與 JSON 匯入功能。</p>
+                <p>當您瀏覽、登入、註冊或以任何方式使用本服務，即表示您已閱讀、瞭解並同意遵守本使用條款與《<a href="/privacy">隱私權政策</a>》。若您不同意本條款之任何內容，請立即停止使用本服務。</p>
+                <p>本服務係按「<strong>現況（As-Is）</strong>」與「<strong>現有可用性（As-Available）</strong>」提供，<strong>不包含任何正常運作時間保證（SLA）、永久免費承諾、永續營運保證或 24/7 專人客服支援</strong>。</p>
+            </section>
+
+            <section>
+                <h2>2. 帳號註冊、Google 綁定與單裝置登入規則</h2>
+                <ul>
+                    <li><strong>Google 帳戶唯一綁定：</strong>本服務預設採用 Google OAuth 2.0 登入。系統依據 Google 帳戶之唯一識別碼（<code>sub</code>）建立並綁定對應帳號，一個 Google 帳戶僅能綁定一個本服務帳號。若系統管理員啟用過渡用舊版密碼登入（<code>Auth:AllowLegacyPasswordLogin</code>），使用者可於登入後至個人資料頁（<code>/profile</code>）手動綁定 Google 帳戶。</li>
+                    <li><strong>單裝置工作階段限制（策略 B）：</strong>為降低帳號共用與工作階段外洩風險，同一帳號於同一時間僅允許一台裝置維持有效工作階段。當帳號已有尚未逾時之有效工作階段時，其他裝置之登入嘗試將被拒絕，須先於原裝置登出或等待閒置逾時（系統預設 30 分鐘未收到每 2 分鐘一次之頁面心跳）自動釋放。</li>
+                    <li><strong>裝置保管責任：</strong>您應妥善保管您的 Google 帳戶、瀏覽器登入狀態與裝置安全。若於公用電腦使用本服務，請務必於離開前點擊「登出」以立即釋放工作階段。</li>
+                </ul>
+            </section>
+
+            <section>
+                <h2>3. 使用者內容與智慧財產權</h2>
+                <ul>
+                    <li><strong>權利歸屬：</strong>您在本服務中所建立、編輯、上傳或匯入之圖表、節點文字、內部備註、便利貼與圖片（統稱「使用者內容」），其智慧財產權仍歸屬於您或原合法權利人。</li>
+                    <li><strong>必要使用授權：</strong>您僅於本服務正常運作所必需之範圍內，授權本服務儲存、讀取、渲染畫布與縮圖、處理 PNG / SVG / JSON 匯出，以及依您主動設定之協作權限或公開分享連結向指定對象呈現該使用者內容。</li>
+                    <li><strong>合法性保證：</strong>您聲明並保證您上傳或引用之圖片、文字與內容均具合法權利，未侵害任何第三方之著作權、商標權、肖像權、隱私權或營業秘密，亦不違反適用法令。</li>
+                </ul>
+            </section>
+
+            <section>
+                <h2>4. 權限協作、公開分享與外部圖片責任</h2>
+                <ul>
+                    <li><strong>圖表權限控管：</strong>圖表擁有者（<code>Owner</code>）可於權限設定中授權其他使用者為檢視者（<code>Viewer</code>）或編輯者（<code>Editor</code>），亦可隨時修改或移除授權。擁有者須自行評估授與編輯或檢視權限之風險。</li>
+                    <li><strong>公開分享連結（<code>/share/{shareToken}</code>）：</strong>若圖表擁有者主動開啟「完全公開（<code>IsPublic</code>）」，任何取得該分享連結之匿名訪客皆可免登入唯讀檢視該圖表（包含所有層級容器與節點內容）；若同時啟用「允許公開下載（<code>AllowPublicDownload</code>）」，訪客亦可下載 PNG / SVG / JSON 副本。擁有者可隨時關閉公開狀態或重置 <code>ShareToken</code>，但對先前已被下載或快取之副本無法撤回。</li>
+                    <li><strong>外部圖片網址：</strong>您可選擇於節點中引用外部 <code>http://</code> 或 <code>https://</code> 圖片網址。該外部圖片係由瀏覽器直接向第三方伺服器請求載入，本服務不擔保外部資源之可用性、合法性或隱私實務，且部分受 CORS 限制之外部圖片可能無法嵌入至離線匯出之 PNG 檔中。</li>
+                </ul>
+            </section>
+
+            <section>
+                <h2>5. 禁止行為</h2>
+                <p>使用本服務時，您不得從事以下行為：</p>
+                <ul>
+                    <li>未經授權存取、探測或嘗試存取他人帳號、私有圖表、圖片檔案或系統管理介面。</li>
+                    <li>試圖繞過單裝置登入限制、Anti-Forgery（CSRF）防護、權限控管或 API 速率限制。</li>
+                    <li>上傳惡意檔案、偽造副檔名或檔案標頭（Magic Bytes）、試圖上傳含指令碼之 SVG / HTML 檔案，或嘗試利用 XSS、SQL 注入、路徑遍歷或惡意超大 JSON 造成服務異常（DoS）。</li>
+                    <li>儲存、散佈或公開分享違法內容、惡意軟體連結、侵害他人權益之資料或仇恨／騷擾內容。</li>
+                </ul>
+            </section>
+
+            <section>
+                <h2>6. 帳號刪除與服務中止</h2>
+                <ul>
+                    <li><strong>使用者主動刪除：</strong>您可隨時前往「個人資料與帳號設定（<code>/profile</code>）」之危險區永久刪除帳號。刪除操作將於資料庫交易中移除您的帳號、擁有的圖表、節點、連線、權限紀錄，並清除伺服器磁碟上對應之頭像與圖表上傳圖片目錄。此動作無法復原，刪除前請自行以 JSON 格式匯出備份。</li>
+                    <li><strong>管理處置：</strong>若發現帳號涉及嚴重濫用、攻擊行為或違反本條款，站台營運者保留在必要時限制存取、關閉公開連結或移除違規資料之權利。</li>
+                </ul>
+            </section>
+
+            <section>
+                <h2>7. 資料儲存特性、免責聲明與責任限制</h2>
+                <ul>
+                    <li><strong>非加密保險庫與無自動備份保證：</strong>本服務之圖表文字、備註、便利貼與連線標籤係以一般可讀格式儲存於 SQL Server 資料庫中，<strong>不提供端對端加密（E2EE）</strong>，亦不保證提供自動異地備份或永不遺失之資料保存。本編輯器採<strong>手動儲存</strong>機制（不會自動存檔），請於修改後手動儲存，並建議對重要圖表定期下載 JSON 檔進行本機備份。</li>
+                    <li><strong>無瑕疵擔保：</strong>在適用法律允許之最大範圍內，本服務不對服務不中斷、無錯誤、資料完全不遺失或特定用途之適用性作任何明示或默示保證。</li>
+                    <li><strong>責任限制：</strong>在適用法律允許之範圍內，站台營運者或專案維護者對於因使用或無法使用本服務所生之間接損失、資料遺失、利潤損失或業務中斷，不負損害賠償責任。</li>
+                    <li><strong>非專業法律建議提示：</strong>本條款內容係依本專案實際程式碼與功能如實撰寫，不構成個別律師之專業法律意見；若您將本專案部署於商業或特定法規場域，營運者應自行評估並諮詢法律專業人士。</li>
+                </ul>
+            </section>
+
+            <section>
+                <h2>8. 條款修訂、準據法與聯絡方式</h2>
+                <ul>
+                    <li><strong>條款更新：</strong>站台營運者得視功能變更或法令需求更新本條款，並於本頁面更新生效日期。您於修訂後持續使用本服務，視為同意更新後之內容。</li>
+                    <li>
+                        <strong>準據法：</strong>
+                        @if (!string.IsNullOrEmpty(governingLaw))
+                        {
+                            @governingLaw
+                        }
+                        else
+                        {
+                            <span>依本服務實際部署營運者所在地之適用法律管轄（部署營運者可透過環境變數 <code>Legal__GoverningLaw</code> 設定明確準據法）。</span>
+                        }
+                    </li>
+                    <li>
+                        <strong>聯絡方式：</strong>
+                        @if (!string.IsNullOrEmpty(contactEmail))
+                        {
+                            <span>@operatorName — <a href="mailto:@contactEmail">@contactEmail</a></span>
+                        }
+                        else
+                        {
+                            <span>本實例尚未設定營運者聯絡信箱（可透過 <code>Legal:ContactEmail</code> / <code>Legal__ContactEmail</code> 設定）。如有疑問，請聯繫實際架設或管理本網站之系統管理員。</span>
+                        }
+                    </li>
+                </ul>
+            </section>
+        </article>
+
+        <!-- ===================== English Version ===================== -->
+        <article class="nm-legal-doc" data-legal-lang="en-US" hidden>
+            <h1>Terms of Service</h1>
+            <div class="nm-legal-meta">
+                <span><strong>Service:</strong> NodeMind (@operatorName)</span>
+                <span><strong>Effective &amp; Last Updated:</strong> @effectiveDate</span>
+            </div>
+
+            <section>
+                <h2>1. Acceptance &amp; Service Description</h2>
+                <p>Welcome to NodeMind ("the Service"), a web-based pure-SVG planning, architecture, and mind-mapping application providing multi-level group container drill-down, flexible edge routing, marker sticky notes, checklist items, role-based collaboration, public read-only sharing, and PNG / SVG / JSON export and JSON import.</p>
+                <p>By accessing, signing in to, or using the Service, you acknowledge that you have read and agree to these Terms of Service and our <a href="/privacy">Privacy Policy</a>. If you do not agree, please stop using the Service.</p>
+                <p>The Service is provided strictly on an <strong>"As-Is"</strong> and <strong>"As-Available"</strong> basis, <strong>without any uptime SLA, permanent free-tier guarantee, continuity commitment, or 24/7 support promise</strong>.</p>
+            </section>
+
+            <section>
+                <h2>2. Accounts, Google Sign-In Binding &amp; Single-Device Policy</h2>
+                <ul>
+                    <li><strong>Unique Google Account Binding:</strong> By default, the Service uses Google OAuth 2.0 sign-in and binds one system account to one immutable Google account identifier (<code>sub</code>). Where an administrator explicitly enables transitional legacy password login (<code>Auth:AllowLegacyPasswordLogin</code>), existing local accounts can manually link a Google account from the Profile page (<code>/profile</code>).</li>
+                    <li><strong>Single-Device Session Enforcement (Policy B):</strong> Only one active session per account is permitted at a time. Login attempts from a second device are rejected while an unexpired session is active until the original device signs out or the idle timeout expires (default 30 minutes without the 2-minute client heartbeat).</li>
+                    <li><strong>Account Security:</strong> You are responsible for safeguarding your Google account and browser environment. When using shared devices, always click Sign Out before leaving.</li>
+                </ul>
+            </section>
+
+            <section>
+                <h2>3. User Content &amp; Intellectual Property</h2>
+                <ul>
+                    <li><strong>Ownership:</strong> You retain all intellectual property rights to the diagrams, node titles, detailed notes, sticky notes, and images ("User Content") you create, upload, or import.</li>
+                    <li><strong>Operational License:</strong> You grant the Service only the limited rights necessary to store, process, render canvas/thumbnails, generate PNG/SVG/JSON exports, and display your User Content to collaborators or public visitors according to the sharing settings you configure.</li>
+                    <li><strong>Lawful Content:</strong> You represent that you have the necessary rights to all text and images you upload or reference and that your content does not infringe third-party rights or applicable law.</li>
+                </ul>
+            </section>
+
+            <section>
+                <h2>4. Collaboration, Public Sharing &amp; External Image URLs</h2>
+                <ul>
+                    <li><strong>Collaborator Roles:</strong> Diagram owners (<code>Owner</code>) may grant or revoke <code>Viewer</code> or <code>Editor</code> access to other registered users and are responsible for evaluating whom they authorize.</li>
+                    <li><strong>Public Links (<code>/share/{shareToken}</code>):</strong> If you enable public sharing (<code>IsPublic</code>), anyone possessing the link can view the diagram read-only without signing in (including nested containers and node details). If <code>AllowPublicDownload</code> is enabled, visitors may also export PNG / SVG / JSON copies. You may disable public access or regenerate the <code>ShareToken</code> at any time, though previously downloaded or cached copies cannot be recalled.</li>
+                    <li><strong>External Image URLs:</strong> If you link external <code>http://</code> or <code>https://</code> image URLs in nodes, your browser fetches them directly from third-party hosts. The Service does not control those external hosts' availability or privacy practices, and CORS-restricted images may not be embeddable in PNG exports.</li>
+                </ul>
+            </section>
+
+            <section>
+                <h2>5. Prohibited Conduct</h2>
+                <ul>
+                    <li>Attempting unauthorized access to other users' accounts, private diagrams, uploaded files, or infrastructure.</li>
+                    <li>Circumventing single-device session controls, Anti-Forgery (CSRF) checks, permission rules, or API rate limits.</li>
+                    <li>Uploading malicious files, spoofing file signatures (Magic Bytes), attempting to upload scripted SVG/HTML files, or launching XSS, injection, path traversal, or oversized payload denial-of-service attacks.</li>
+                    <li>Storing or sharing unlawful content or material that violates third-party rights.</li>
+                </ul>
+            </section>
+
+            <section>
+                <h2>6. Account Deletion &amp; Enforcement</h2>
+                <ul>
+                    <li><strong>Self-Service Deletion:</strong> You may permanently delete your account at any time from the Danger Zone on <code>/profile</code>. This removes your user record, owned diagrams, nodes, edges, related permissions, and uploaded avatar/diagram image folders from the server. Deletion is irreversible; please export JSON backups beforehand.</li>
+                    <li><strong>Abuse Response:</strong> The site operator reserves the right to restrict access, disable public links, or remove abusive content where necessary to protect the Service or comply with law.</li>
+                </ul>
+            </section>
+
+            <section>
+                <h2>7. Storage Reality, Disclaimers &amp; Limitation of Liability</h2>
+                <ul>
+                    <li><strong>No E2EE or Backup Guarantee:</strong> Diagram text, notes, sticky notes, and edge labels are stored in readable (plaintext) form in SQL Server. The Service does <strong>not</strong> provide End-to-End Encryption (E2EE) and does <strong>not</strong> guarantee automatic off-site backups or zero data loss. Editing uses explicit manual save (no autosave); please save regularly and export local JSON backups of important work.</li>
+                    <li><strong>No Warranty:</strong> To the maximum extent permitted by applicable law, the Service is provided without warranties of uninterrupted operation, error-free behavior, or fitness for a particular purpose.</li>
+                    <li><strong>Limitation of Liability:</strong> To the extent permitted by law, the operator and maintainers are not liable for indirect, incidental, or consequential damages, including data loss or business interruption.</li>
+                    <li><strong>Not Legal Advice:</strong> These terms accurately reflect the project's implemented behavior and do not constitute formal legal counsel; operators deploying in regulated or commercial environments should obtain independent legal review.</li>
+                </ul>
+            </section>
+
+            <section>
+                <h2>8. Changes, Governing Law &amp; Contact</h2>
+                <ul>
+                    <li><strong>Updates:</strong> These Terms may be updated when features or legal requirements change, reflected by the effective date above. Continued use after updates constitutes acceptance.</li>
+                    <li>
+                        <strong>Governing Law:</strong>
+                        @if (!string.IsNullOrEmpty(governingLaw))
+                        {
+                            @governingLaw
+                        }
+                        else
+                        {
+                            <span>Governed by the applicable laws of the jurisdiction where the site operator deploys this instance (configurable via <code>Legal__GoverningLaw</code>).</span>
+                        }
+                    </li>
+                    <li>
+                        <strong>Contact:</strong>
+                        @if (!string.IsNullOrEmpty(contactEmail))
+                        {
+                            <span>@operatorName — <a href="mailto:@contactEmail">@contactEmail</a></span>
+                        }
+                        else
+                        {
+                            <span>No operator contact email has been configured for this instance (configurable via <code>Legal:ContactEmail</code> / <code>Legal__ContactEmail</code>). Please contact the administrator operating this deployment.</span>
+                        }
+                    </li>
+                </ul>
+            </section>
+        </article>
+    </main>
+
+    <footer class="nm-legal-footer">
+        <div class="nm-legal-footer-inner">
+            <span>@operatorName</span>
+            <div class="nm-legal-footer-links">
+                <a href="/terms" data-i18n="legal.terms">使用條款</a>
+                <span aria-hidden="true">·</span>
+                <a href="/privacy" data-i18n="legal.privacy">隱私權政策</a>
+                <span aria-hidden="true">·</span>
+                <a href="/" data-i18n="legal.backHome">返回首頁</a>
+            </div>
+        </div>
+    </footer>
+</div>
+
+@section Scripts {
+    <script type="module" src="~/js/legal.js" asp-append-version="true"></script>
+}

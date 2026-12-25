@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using NodeMind.Security;
 using NodeMind.Services;
 
@@ -22,6 +23,7 @@ public class ImagesController : ControllerBase
     [HttpPost]
     [Authorize]
     [ValidateAntiForgeryToken]
+    [EnableRateLimiting("write")]
     [RequestSizeLimit(12 * 1024 * 1024)]
     public async Task<IActionResult> Upload(Guid diagramId, IFormFile file, CancellationToken cancellationToken)
     {
@@ -51,9 +53,18 @@ public class ImagesController : ControllerBase
     public async Task<IActionResult> GetImage(Guid diagramId, string fileName, [FromQuery] string? shareToken = null)
     {
         Guid? userId = TryGetUserId();
-        if (!await _diagramService.CanViewDiagramAsync(diagramId, userId, shareToken))
+        string? role = userId.HasValue ? await _diagramService.GetUserRoleAsync(diagramId, userId.Value) : null;
+        bool isEditorOrOwner = role is "owner" or "editor";
+
+        if (!isEditorOrOwner && !await _diagramService.CanViewDiagramAsync(diagramId, userId, shareToken))
         {
             return Forbid();
+        }
+
+        // Non-editors (viewers & anonymous public guests) may only fetch images explicitly referenced by this diagram's nodes
+        if (!isEditorOrOwner && !await _diagramService.IsImageReferencedInDiagramAsync(diagramId, fileName))
+        {
+            return NotFound();
         }
 
         var resolved = _imageService.ResolveImageFile(diagramId, fileName);
@@ -72,9 +83,17 @@ public class ImagesController : ControllerBase
     public async Task<IActionResult> GetImageDataUri(Guid diagramId, string fileName, [FromQuery] string? shareToken = null)
     {
         Guid? userId = TryGetUserId();
-        if (!await _diagramService.CanViewDiagramAsync(diagramId, userId, shareToken))
+        string? role = userId.HasValue ? await _diagramService.GetUserRoleAsync(diagramId, userId.Value) : null;
+        bool isEditorOrOwner = role is "owner" or "editor";
+
+        if (!isEditorOrOwner && !await _diagramService.CanViewDiagramAsync(diagramId, userId, shareToken, requirePublicDownload: true))
         {
             return Forbid();
+        }
+
+        if (!isEditorOrOwner && !await _diagramService.IsImageReferencedInDiagramAsync(diagramId, fileName))
+        {
+            return NotFound(new { errorCode = "IMAGE_NOT_FOUND" });
         }
 
         var resolved = _imageService.ResolveImageFile(diagramId, fileName);

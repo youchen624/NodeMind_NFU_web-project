@@ -1,11 +1,13 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using NodeMind.Services;
 
 namespace NodeMind.Controllers;
 
 [ApiController]
 [AllowAnonymous]
+[EnableRateLimiting("share")]
 [Route("api/share")]
 public class ShareController : ControllerBase
 {

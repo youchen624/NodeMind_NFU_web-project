@@ -39,6 +39,17 @@ public class DiagramService
     private static readonly HashSet<string> AllowedGridStyles = new(StringComparer.OrdinalIgnoreCase)
         { "dots", "lines" };
 
+    private static readonly System.Text.RegularExpressions.Regex SafeHexColorRegex =
+        new(@"^#[0-9a-fA-F]{3,8}$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private static readonly System.Text.RegularExpressions.Regex SafeRgbColorRegex =
+        new(@"^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(\s*,\s*(0|1|0?\.\d+))?\s*\)$",
+            System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    private const int MaxNodesPerDiagram = 2000;
+    private const int MaxEdgesPerDiagram = 5000;
+    private const int MaxNestingDepth = 32;
+    private const int MaxNodeContentLength = 65536;
     private const int MaxWaypointsPerEdge = 100;
     private const int MaxWaypointsJsonLength = 16384;
 
@@ -76,7 +87,7 @@ public class DiagramService
         return perm;
     }
 
-    public async Task<bool> CanViewDiagramAsync(Guid diagramId, Guid? userId, string? shareToken)
+    public async Task<bool> CanViewDiagramAsync(Guid diagramId, Guid? userId, string? shareToken, bool requirePublicDownload = false)
     {
         if (userId.HasValue)
         {
@@ -90,10 +101,26 @@ public class DiagramService
         if (!string.IsNullOrWhiteSpace(shareToken))
         {
             return await _db.Diagrams.AsNoTracking()
-                .AnyAsync(d => d.Id == diagramId && d.IsPublic && d.ShareToken == shareToken);
+                .AnyAsync(d => d.Id == diagramId &&
+                               d.IsPublic &&
+                               d.ShareToken == shareToken &&
+                               (!requirePublicDownload || d.AllowPublicDownload));
         }
 
         return false;
+    }
+
+    public async Task<bool> IsImageReferencedInDiagramAsync(Guid diagramId, string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            return false;
+        }
+
+        return await _db.DiagramNodes.AsNoTracking()
+            .AnyAsync(n => n.DiagramId == diagramId &&
+                           n.ImageSourceType == "upload" &&
+                           n.ImageFileName == fileName);
     }
 
     public async Task<List<DiagramListItemDto>> ListForUserAsync(Guid userId)
@@ -783,6 +810,15 @@ public class DiagramService
     public (bool Ok, string? ErrorCode, List<string?>? NormalizedWaypoints) ValidateGraph(
         List<DiagramNodeDto> nodes, List<DiagramEdgeDto> edges)
     {
+        if (nodes.Count > MaxNodesPerDiagram)
+        {
+            return (false, "DIAGRAM_TOO_MANY_NODES", null);
+        }
+        if (edges.Count > MaxEdgesPerDiagram)
+        {
+            return (false, "DIAGRAM_TOO_MANY_EDGES", null);
+        }
+
         var nodeMap = new Dictionary<Guid, DiagramNodeDto>();
         foreach (var n in nodes)
         {
@@ -827,8 +863,14 @@ public class DiagramService
 
             var visited = new HashSet<Guid> { n.Id };
             Guid? cursor = n.ParentNodeId;
+            int depth = 0;
             while (cursor.HasValue)
             {
+                depth++;
+                if (depth > MaxNestingDepth)
+                {
+                    return (false, "NODE_NESTING_TOO_DEEP", null);
+                }
                 if (!visited.Add(cursor.Value))
                 {
                     return (false, "NODE_CYCLE_DETECTED", null);
@@ -938,7 +980,8 @@ public class DiagramService
         entity.Shape = NormalizeEnum(dto.Shape, AllowedShapes, "rounded");
         string title = dto.Title ?? string.Empty;
         entity.Title = title.Length > 500 ? title[..500] : title;
-        entity.Content = dto.Content ?? string.Empty;
+        string content = dto.Content ?? string.Empty;
+        entity.Content = content.Length > MaxNodeContentLength ? content[..MaxNodeContentLength] : content;
         entity.ImageSourceType = NormalizeEnum(dto.ImageSourceType, AllowedImageSources, "none");
         entity.ImageFileName = string.IsNullOrWhiteSpace(dto.ImageFileName)
             ? null
@@ -975,7 +1018,7 @@ public class DiagramService
         return new DiagramDetailDto
         {
             Id = d.Id,
-            OwnerId = d.OwnerId,
+            OwnerId = role == "public" ? Guid.Empty : d.OwnerId,
             OwnerUsername = d.Owner?.Username ?? string.Empty,
             Role = role,
             Title = d.Title,
@@ -1085,7 +1128,7 @@ public class DiagramService
         return cleaned ?? fallback;
     }
 
-    private static string? SanitizeColorOrNull(string? color)
+    public static string? SanitizeColorOrNull(string? color)
     {
         if (string.IsNullOrWhiteSpace(color))
         {
@@ -1098,7 +1141,7 @@ public class DiagramService
             return trimmed.ToLowerInvariant();
         }
         if (trimmed.Length <= 32 &&
-            (trimmed.StartsWith('#') || trimmed.StartsWith("rgb(", StringComparison.OrdinalIgnoreCase) || trimmed.StartsWith("rgba(", StringComparison.OrdinalIgnoreCase)))
+            (SafeHexColorRegex.IsMatch(trimmed) || SafeRgbColorRegex.IsMatch(trimmed)))
         {
             return trimmed;
         }

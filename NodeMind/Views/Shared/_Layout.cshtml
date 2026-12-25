@@ -5,11 +5,12 @@
     var pageTitle = ViewData["Title"] as string ?? "圖網 NodeMind";
     var bodyClass = ViewData["BodyClass"] as string ?? "nm-scroll-page";
     var isAuthenticated = User.Identity?.IsAuthenticated == true;
+    var disableHeartbeat = (ViewData["DisableHeartbeat"] as bool?) == true;
     var jsModules = new[]
     {
         "api.js", "app.js", "auth.js", "canvas.js", "contextmenu.js",
         "diagrams.js", "exporter.js", "geometry.js", "hints.js", "i18n.js",
-        "landing.js", "modals.js", "outline.js", "profile.js", "session-heartbeat.js", "state.js"
+        "landing.js", "legal.js", "modals.js", "outline.js", "profile.js", "session-heartbeat.js", "state.js"
     };
     var importMapEntries = new Dictionary<string, string>();
     foreach (var mod in jsModules)
@@ -49,7 +50,7 @@
 <body class="@bodyClass" data-authenticated="@(isAuthenticated ? "true" : "false")">
     @RenderBody()
     <div id="toast-container" class="nm-toast-container" aria-live="polite"></div>
-    @if (isAuthenticated)
+    @if (isAuthenticated && !disableHeartbeat)
     {
         <script type="module" src="~/js/session-heartbeat.js" asp-append-version="true"></script>
     }

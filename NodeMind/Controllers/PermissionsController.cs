@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using NodeMind.Data;
 using NodeMind.Models.Dtos;
@@ -70,6 +71,7 @@ public class PermissionsController : ControllerBase
 
     [HttpPost("permissions")]
     [ValidateAntiForgeryToken]
+    [EnableRateLimiting("write")]
     public async Task<IActionResult> UpsertPermission(Guid diagramId, [FromBody] UpsertPermissionRequest request)
     {
         if (!ModelState.IsValid)

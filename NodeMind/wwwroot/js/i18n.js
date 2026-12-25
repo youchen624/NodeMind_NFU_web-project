@@ -550,9 +550,20 @@ const DICT = {
         'err.USER_NOT_FOUND': '找不到此使用者帳號或電子郵件',
         'err.PERMISSION_CANNOT_GRANT_OWNER': '無法重複授權給圖表擁有者',
         'err.DIAGRAM_NOT_FOUND': '找不到目標圖表',
+        'err.DIAGRAM_TOO_MANY_NODES': '節點數量超過上限（最多 2,000 個節點）',
+        'err.DIAGRAM_TOO_MANY_EDGES': '連線數量超過上限（最多 5,000 條連線）',
+        'err.NODE_NESTING_TOO_DEEP': '容器嵌套層數超過上限（最多 32 層）',
         'err.FORBIDDEN': '您沒有權限執行此操作',
         'err.NETWORK': '網路連線失敗或伺服器無回應',
-        'err.UNKNOWN': '操作失敗，請稍後再試'
+        'err.UNKNOWN': '操作失敗，請稍後再試',
+
+        'legal.terms': '使用條款',
+        'legal.privacy': '隱私權政策',
+        'legal.backHome': '返回首頁',
+        'legal.print': '列印文件',
+        'legal.agreePrefix': '登入或建立帳號即表示您同意我們的',
+        'legal.agreeAnd': '與',
+        'legal.agreeSuffix': '。'
     },
     'en-US': {
         'app.brand': 'NodeMind',
@@ -1103,9 +1114,20 @@ const DICT = {
         'err.USER_NOT_FOUND': 'User not found with that username or email',
         'err.PERMISSION_CANNOT_GRANT_OWNER': 'Cannot grant duplicate permission to the diagram owner',
         'err.DIAGRAM_NOT_FOUND': 'Diagram not found',
+        'err.DIAGRAM_TOO_MANY_NODES': 'Node limit exceeded (maximum 2,000 nodes per diagram)',
+        'err.DIAGRAM_TOO_MANY_EDGES': 'Edge limit exceeded (maximum 5,000 edges per diagram)',
+        'err.NODE_NESTING_TOO_DEEP': 'Container nesting depth limit exceeded (maximum 32 levels)',
         'err.FORBIDDEN': 'You do not have permission to perform this action',
         'err.NETWORK': 'Network error or server unavailable',
-        'err.UNKNOWN': 'Operation failed. Please try again.'
+        'err.UNKNOWN': 'Operation failed. Please try again.',
+
+        'legal.terms': 'Terms of Service',
+        'legal.privacy': 'Privacy Policy',
+        'legal.backHome': 'Back to Home',
+        'legal.print': 'Print document',
+        'legal.agreePrefix': 'By signing in or creating an account, you agree to our ',
+        'legal.agreeAnd': ' and ',
+        'legal.agreeSuffix': '.'
     }
 };
 

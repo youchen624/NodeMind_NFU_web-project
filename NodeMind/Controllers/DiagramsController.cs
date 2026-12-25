@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using NodeMind.Data;
 using NodeMind.Models.Dtos;
@@ -96,7 +97,7 @@ public class DiagramsController : ControllerBase
 
         diagram.Title = request.Title.Trim();
         diagram.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
-        diagram.BackgroundColor = string.IsNullOrWhiteSpace(request.BackgroundColor) ? null : request.BackgroundColor.Trim();
+        diagram.BackgroundColor = DiagramService.SanitizeColorOrNull(request.BackgroundColor);
         diagram.GridEnabled = request.GridEnabled;
         diagram.GridSnapEnabled = request.GridSnapEnabled;
         diagram.GridSize = Math.Clamp(request.GridSize, 8, 100);
@@ -119,6 +120,7 @@ public class DiagramsController : ControllerBase
 
     [HttpPut("{id:guid}/snapshot")]
     [ValidateAntiForgeryToken]
+    [RequestSizeLimit(5 * 1024 * 1024)]
     public async Task<IActionResult> SaveSnapshot(Guid id, [FromBody] SaveDiagramSnapshotRequest request)
     {
         Guid userId = GetUserId();
@@ -184,6 +186,8 @@ public class DiagramsController : ControllerBase
 
     [HttpPost("import")]
     [ValidateAntiForgeryToken]
+    [EnableRateLimiting("write")]
+    [RequestSizeLimit(5 * 1024 * 1024)]
     public async Task<IActionResult> Import([FromBody] ImportDiagramRequest request)
     {
         Guid userId = GetUserId();

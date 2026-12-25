@@ -104,7 +104,8 @@ public class ImageValidationService
             return (false, null, null);
         }
 
-        string root = GetUploadRootPath();
+        string root = Path.GetFullPath(GetUploadRootPath())
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
         string fullPath = Path.GetFullPath(Path.Combine(root, diagramId.ToString("N"), fileName));
         if (!fullPath.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(fullPath))
         {
@@ -216,7 +217,8 @@ public class ImageValidationService
             return (false, null, null);
         }
 
-        string root = Path.GetFullPath(Path.Combine(GetUploadRootPath(), "avatars"));
+        string root = Path.GetFullPath(Path.Combine(GetUploadRootPath(), "avatars"))
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
         string fullPath = Path.GetFullPath(Path.Combine(root, userId.ToString("N"), fileName));
         if (!fullPath.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(fullPath))
         {
