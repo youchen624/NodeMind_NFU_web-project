@@ -825,6 +825,40 @@ export class ModalManager {
 
         this.open(t('import.modalTitle'), body, [cancelBtn, okBtn]);
     }
+
+    openDiagramInfoViewer(diagram) {
+        const roleLabel = diagram.role === 'owner'
+            ? t('nav.roleOwner')
+            : (diagram.role === 'editor' ? t('nav.roleEditor') : t('nav.roleViewer'));
+        const gridText = diagram.gridEnabled
+            ? `${diagram.gridStyle === 'lines' ? t('diagram.gridLines') : t('diagram.gridDots')} (${diagram.gridSize || 20}px)`
+            : t('common.no');
+
+        const kvRow = (keyLabel, valText) => el('div', { className: 'nm-kv-row' }, [
+            el('span', { className: 'nm-kv-key', textContent: keyLabel }),
+            el('span', { textContent: valText })
+        ]);
+
+        const body = [
+            el('div', { className: 'nm-field' }, [
+                el('label', { textContent: t('diagram.titleLabel') }),
+                el('div', { className: 'nm-viewer-title', textContent: diagram.title || '' })
+            ]),
+            el('div', { className: 'nm-field' }, [
+                el('label', { textContent: t('diagram.descLabel') }),
+                el('div', { className: 'nm-viewer-content', textContent: diagram.description?.trim() ? diagram.description : t('diagram.infoNoDesc') })
+            ]),
+            el('div', { className: 'nm-kv-list' }, [
+                kvRow(t('diagram.infoRole'), roleLabel),
+                ...(diagram.ownerUsername ? [kvRow(t('diagram.infoOwner'), diagram.ownerUsername)] : []),
+                kvRow(t('diagram.infoStats'), `${diagram.nodes?.length ?? 0} / ${diagram.edges?.length ?? 0}`),
+                kvRow(t('diagram.infoGrid'), gridText)
+            ])
+        ];
+
+        const closeBtn = el('button', { type: 'button', className: 'nm-btn nm-btn-primary', textContent: t('common.close'), onClick: () => this.close() });
+        this.open(t('diagram.infoTitle'), body, [closeBtn]);
+    }
 }
 
 function toHexColor(color, fallback) {

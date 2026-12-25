@@ -12,7 +12,7 @@ import {
     computeNodesBoundingBox
 } from './geometry.js';
 
-const MAX_EXPORT_PREVIEW_DEPTH = 2;
+const MAX_EXPORT_PREVIEW_DEPTH = 8;
 
 function xmlEscape(str) {
     return String(str ?? '')
@@ -251,7 +251,7 @@ export async function exportDiagramSvg(store) {
         return `<g><path ${attrs.join(' ')} />${labelSvg}</g>`;
     };
 
-    const renderNodeSvg = (node, depth = 0) => {
+    const renderNodeSvg = (node, depth = 0, visited = new Set()) => {
         const b = getEffectiveBox(node);
         const fill = (!node.fillColor || node.fillColor === 'transparent' || node.fillColor === 'none') ? 'none' : node.fillColor;
         const stroke = node.borderStyle === 'none' ? 'none' : (node.borderColor || '#38bdf8');
@@ -265,7 +265,9 @@ export async function exportDiagramSvg(store) {
             const directKids = getDirectChildren(d.nodes, node.id);
             const totalDesc = getDescendantIds(d.nodes, node.id).size;
 
-            if (!node.isCollapsed && depth < MAX_EXPORT_PREVIEW_DEPTH) {
+            if (!node.isCollapsed && depth < MAX_EXPORT_PREVIEW_DEPTH && !visited.has(node.id)) {
+                const nextVisited = new Set(visited);
+                nextVisited.add(node.id);
                 const r = Math.min(node.borderRadius ?? 8, b.w / 2, b.h / 2);
                 const headerH = Math.min(30, b.h * 0.38);
                 const innerX = b.x + 6;
@@ -291,7 +293,7 @@ export async function exportDiagramSvg(store) {
                     const cNodesSvg = directKids
                         .slice()
                         .sort((a, c) => (a.zIndex || 0) - (c.zIndex || 0))
-                        .map(k => renderNodeSvg(k, depth + 1))
+                        .map(k => renderNodeSvg(k, depth + 1, nextVisited))
                         .join('');
 
                     innerSvgStr = `<svg x="${innerX}" y="${innerY}" width="${innerW}" height="${innerH}" viewBox="${bbox.x} ${bbox.y} ${bbox.w} ${bbox.h}" preserveAspectRatio="xMidYMid meet">${cEdgesSvg}${cNodesSvg}</svg>`;

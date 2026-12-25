@@ -218,7 +218,7 @@ contextMenu = new ContextMenuManager(store, canvas, {
         });
     },
     adjustZOrder: (id, dir) => adjustNodeZOrder(id, dir),
-    exitScope: () => store.exitToParentScope(),
+    exitScope: () => canvas.exitScopeAnimated(),
     toggleOutline: () => outline.toggle(),
     saveDiagram: () => saveCurrentDiagram(),
     exportSvg: () => exportDiagramSvg(store),
@@ -228,6 +228,7 @@ contextMenu = new ContextMenuManager(store, canvas, {
 function closeAllDropdowns() {
     document.querySelectorAll('.nm-dropdown-menu').forEach(m => { m.hidden = true; });
     document.getElementById('btn-diagram-selector')?.setAttribute('aria-expanded', 'false');
+    document.getElementById('btn-diagram-more')?.setAttribute('aria-expanded', 'false');
     document.getElementById('btn-download-menu')?.setAttribute('aria-expanded', 'false');
 }
 
@@ -241,28 +242,29 @@ function updateZoomLabels(zoom) {
 
 function renderBreadcrumb() {
     const bar = document.getElementById('scope-breadcrumb');
+    const workspace = document.getElementById('workspace-main');
     if (!bar) return;
     if (!store.currentScopeParentId) {
         bar.hidden = true;
+        bar.classList.remove('is-focus-edit');
         bar.replaceChildren();
+        workspace?.classList.remove('is-focus-scope');
         return;
     }
 
+    const isEdit = store.isEditMode();
     bar.hidden = false;
+    bar.classList.toggle('is-focus-edit', isEdit);
+    workspace?.classList.toggle('is-focus-scope', isEdit);
     bar.replaceChildren();
 
-    const backBtn = document.createElement('button');
-    backBtn.type = 'button';
-    backBtn.className = 'nm-crumb-back';
-    backBtn.title = `${t('ctx.backToParent')} (Alt+←)`;
-    backBtn.textContent = `← ${t('ctx.backToParent')}`;
-    backBtn.addEventListener('click', () => store.exitToParentScope());
-    bar.appendChild(backBtn);
+    const leftGroup = document.createElement('div');
+    leftGroup.className = 'nm-crumb-left';
 
-    const sep0 = document.createElement('span');
-    sep0.className = 'nm-crumb-divider';
-    sep0.textContent = '|';
-    bar.appendChild(sep0);
+    const pill = document.createElement('span');
+    pill.className = isEdit ? 'nm-focus-pill' : 'nm-focus-pill is-view';
+    pill.textContent = isEdit ? `${t('breadcrumb.focusEditing')}：` : `${t('breadcrumb.viewingScope')}：`;
+    leftGroup.appendChild(pill);
 
     const crumbs = store.getScopeBreadcrumb();
     crumbs.forEach((c, idx) => {
@@ -270,7 +272,7 @@ function renderBreadcrumb() {
             const slash = document.createElement('span');
             slash.className = 'nm-crumb-sep';
             slash.textContent = '/';
-            bar.appendChild(slash);
+            leftGroup.appendChild(slash);
         }
         const isLast = idx === crumbs.length - 1;
         const btn = document.createElement('button');
@@ -280,8 +282,34 @@ function renderBreadcrumb() {
         if (!isLast) {
             btn.addEventListener('click', () => store.setScope(c.id));
         }
-        bar.appendChild(btn);
+        leftGroup.appendChild(btn);
     });
+
+    const rightGroup = document.createElement('div');
+    rightGroup.className = 'nm-crumb-right';
+
+    if (isEdit) {
+        const settingsBtn = document.createElement('button');
+        settingsBtn.type = 'button';
+        settingsBtn.className = 'nm-crumb-settings';
+        settingsBtn.textContent = `⚙ ${t('breadcrumb.containerSettings')}`;
+        settingsBtn.addEventListener('click', () => {
+            if (store.currentScopeParentId) {
+                canvas.callbacks.openNodeModal?.(store.currentScopeParentId);
+            }
+        });
+        rightGroup.appendChild(settingsBtn);
+    }
+
+    const backBtn = document.createElement('button');
+    backBtn.type = 'button';
+    backBtn.className = 'nm-crumb-back';
+    backBtn.title = `${t('breadcrumb.exitFocus')} (Alt+← / Esc)`;
+    backBtn.textContent = `← ${isEdit ? t('breadcrumb.exitFocus') : t('ctx.backToParent')}`;
+    backBtn.addEventListener('click', () => canvas.exitScopeAnimated());
+    rightGroup.appendChild(backBtn);
+
+    bar.append(leftGroup, rightGroup);
 }
 
 function updateStatusPill() {
@@ -335,7 +363,14 @@ function updateUiState() {
     const btnSave = document.getElementById('btn-save-diagram');
     const btnShare = document.getElementById('btn-share-diagram');
     const btnDelete = document.getElementById('btn-delete-diagram');
-    if (btnSettings) btnSettings.hidden = !canEdit;
+    if (btnSettings) {
+        // Keep Settings button visible in cluster so right-side rounded border never breaks;
+        // Viewers get a read-only Diagram Info view on click.
+        btnSettings.disabled = !d;
+        const settingsLabel = canEdit ? t('nav.diagramSettings') : t('nav.diagramInfo');
+        btnSettings.title = settingsLabel;
+        btnSettings.setAttribute('aria-label', settingsLabel);
+    }
     if (btnSave) btnSave.hidden = !canEdit;
     if (btnShare) btnShare.hidden = !isOwner;
     if (btnDelete) btnDelete.hidden = !isOwner;
@@ -626,7 +661,11 @@ function bindWorkspaceEvents() {
     });
 
     document.getElementById('btn-diagram-settings')?.addEventListener('click', () => {
-        if (!store.diagram || !store.canEditDiagram()) return;
+        if (!store.diagram) return;
+        if (!store.canEditDiagram()) {
+            modals.openDiagramInfoViewer(store.diagram);
+            return;
+        }
         modals.openDiagramSettings(store.diagram, {
             onSave: (patch) => {
                 store.mutate(diag => { Object.assign(diag, patch); });
@@ -635,9 +674,20 @@ function bindWorkspaceEvents() {
         });
     });
 
+    const btnMoreDiagram = document.getElementById('btn-diagram-more');
+    const moreDiagramMenu = document.getElementById('diagram-more-menu');
+    btnMoreDiagram?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const willOpen = moreDiagramMenu.hidden;
+        closeAllDropdowns();
+        moreDiagramMenu.hidden = !willOpen;
+        btnMoreDiagram.setAttribute('aria-expanded', String(willOpen));
+    });
+
     document.getElementById('btn-save-diagram')?.addEventListener('click', () => saveCurrentDiagram());
 
     document.getElementById('btn-duplicate-diagram')?.addEventListener('click', () => {
+        closeAllDropdowns();
         if (!store.diagram) return;
         guardUnsavedChanges(async () => {
             try {
@@ -655,6 +705,7 @@ function bindWorkspaceEvents() {
     });
 
     document.getElementById('btn-share-diagram')?.addEventListener('click', () => {
+        closeAllDropdowns();
         if (!store.diagram || store.diagram.role !== 'owner') return;
         modals.openSharePermissions(store.diagram.id, {
             onUpdated: (res) => {
@@ -669,6 +720,7 @@ function bindWorkspaceEvents() {
     });
 
     document.getElementById('btn-delete-diagram')?.addEventListener('click', () => {
+        closeAllDropdowns();
         if (!store.diagram || store.diagram.role !== 'owner') return;
         const target = store.diagram;
         modals.openConfirm({
@@ -816,7 +868,7 @@ function bindWorkspaceEvents() {
         if (e.altKey && e.key === 'ArrowLeft') {
             if (store.currentScopeParentId) {
                 e.preventDefault();
-                store.exitToParentScope();
+                canvas.exitScopeAnimated();
             }
             return;
         }
@@ -833,9 +885,22 @@ function bindWorkspaceEvents() {
         }
 
         if (e.key === 'Escape') {
-            contextMenu?.close();
-            canvas.cancelPendingTools();
-            store.clearSelection();
+            if (contextMenu?.isOpen()) {
+                contextMenu.close();
+                return;
+            }
+            const hadActiveTool = store.tool !== 'select' || Boolean(canvas.pendingEdgeSource) || Boolean(canvas.interaction);
+            if (hadActiveTool) {
+                canvas.cancelPendingTools();
+                return;
+            }
+            if (store.selectedNodeId || store.selectedEdgeId) {
+                store.clearSelection();
+                return;
+            }
+            if (store.currentScopeParentId) {
+                canvas.exitScopeAnimated();
+            }
             return;
         }
 

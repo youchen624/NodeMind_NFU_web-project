@@ -312,9 +312,10 @@ html, body {
     color: var(--text-secondary);
     font-size: 12px;
     font-weight: 600;
-    padding: 4px 10px;
-    border-radius: 6px;
+    padding: 4px 9px;
+    border-radius: 5px;
     cursor: pointer;
+    white-space: nowrap;
     transition: background 0.15s, color 0.15s;
 }
 
@@ -323,7 +324,171 @@ html, body {
     color: var(--accent-contrast);
 }
 
-/* Split Download Button */
+/* Tightly Joined Diagram Cluster: [New | Selector | Settings] */
+.nm-diagram-cluster {
+    display: inline-flex;
+    align-items: stretch;
+    gap: 0;
+    height: 32px;
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+.nm-diagram-cluster .nm-diagram-selector {
+    display: inline-flex;
+    min-width: 0;
+}
+
+.nm-cluster-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 9px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.nm-cluster-btn:hover:not(:disabled) {
+    background: var(--bg-hover);
+    border-color: var(--border-strong);
+    z-index: 2;
+}
+
+.nm-cluster-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.nm-cluster-left {
+    width: 32px;
+    padding: 0;
+    border-radius: 8px 0 0 8px;
+    border-right: none;
+    color: var(--accent);
+}
+
+.nm-cluster-mid {
+    border-radius: 0;
+    border-left: 1px solid var(--border-subtle);
+    border-right: 1px solid var(--border-subtle);
+    padding: 0 10px;
+}
+
+.nm-cluster-right {
+    width: 32px;
+    padding: 0;
+    border-radius: 0 8px 8px 0;
+    border-left: none;
+    color: var(--text-secondary);
+}
+
+.nm-cluster-right:hover:not(:disabled) {
+    color: var(--text-primary);
+}
+
+.nm-btn-more {
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+}
+
+/* Unified Work Cluster: [Edit/View | Save | Download ▾] */
+.nm-work-cluster {
+    display: inline-flex;
+    align-items: stretch;
+    gap: 0;
+    height: 32px;
+    border-radius: 8px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    flex-shrink: 0;
+}
+
+.nm-work-cluster > [hidden] {
+    display: none !important;
+}
+
+.nm-work-seg {
+    border: none;
+    border-radius: 7px 0 0 7px;
+    background: var(--bg-input);
+    padding: 2px;
+    align-items: center;
+    border-right: 1px solid var(--border-subtle);
+}
+
+.nm-work-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 100%;
+    padding: 0 9px;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+
+.nm-work-btn:hover:not(:disabled) {
+    background: var(--bg-hover);
+}
+
+.nm-work-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.nm-work-cluster .nm-btn-save {
+    border-right: 1px solid var(--border-subtle);
+    border-radius: 0;
+}
+
+.nm-work-cluster .nm-btn-save.is-dirty {
+    background: rgba(245, 158, 11, 0.18);
+    color: var(--text-primary);
+    box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.55);
+}
+
+.nm-work-download {
+    position: relative;
+    display: inline-flex;
+    align-items: stretch;
+    height: 100%;
+}
+
+.nm-work-dl-main {
+    border-radius: 0;
+    padding: 0 8px 0 9px;
+}
+
+.nm-work-cluster > .nm-work-download:first-child .nm-work-dl-main {
+    border-radius: 7px 0 0 7px;
+}
+
+.nm-work-dl-caret {
+    padding: 0 6px;
+    border-left: 1px solid var(--border-subtle);
+    border-radius: 0 7px 7px 0;
+    color: var(--text-secondary);
+}
+
+.nm-work-dl-caret:hover:not(:disabled) {
+    color: var(--text-primary);
+}
+
+/* Split Download Button (shared fallback for other pages) */
 .nm-split-btn {
     position: relative;
     display: inline-flex;
@@ -348,8 +513,8 @@ html, body {
 }
 
 .nm-btn-selector {
-    max-width: 260px;
-    min-width: 150px;
+    max-width: 230px;
+    min-width: 130px;
     justify-content: space-between;
 }
 
@@ -1247,13 +1412,14 @@ html, body {
     font-size: 12px;
 }
 
-/* Breadcrumb Bar (Multi-Level Container Drill-Down) */
+/* Breadcrumb Bar (Multi-Level Container Drill-Down & Focus Edit Mode) */
 .nm-breadcrumb-bar {
     display: flex;
     align-items: center;
-    gap: 8px;
-    height: 36px;
-    padding: 0 16px;
+    justify-content: space-between;
+    gap: 10px;
+    height: 38px;
+    padding: 0 14px;
     background: var(--bg-elevated);
     border-bottom: 1px solid var(--border-subtle);
     font-size: 13px;
@@ -1262,21 +1428,123 @@ html, body {
     overflow-x: auto;
 }
 
+.nm-breadcrumb-bar.is-focus-edit {
+    background: linear-gradient(90deg, rgba(56, 189, 248, 0.14), var(--bg-elevated) 48%);
+    border-bottom-color: rgba(56, 189, 248, 0.4);
+}
+
+.nm-crumb-left,
+.nm-crumb-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+}
+
+.nm-focus-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-size: 11px;
+    font-weight: 700;
+    background: rgba(56, 189, 248, 0.18);
+    color: var(--accent);
+    border: 1px solid rgba(56, 189, 248, 0.42);
+    white-space: nowrap;
+}
+
+.nm-focus-pill.is-view {
+    background: rgba(148, 163, 184, 0.16);
+    color: var(--text-secondary);
+    border-color: var(--border-strong);
+}
+
 .nm-crumb-back {
     border: 1px solid var(--border-strong);
     background: var(--bg-surface);
     color: var(--text-primary);
     border-radius: 6px;
-    height: 24px;
-    padding: 0 9px;
+    height: 26px;
+    padding: 0 10px;
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
 
 .nm-crumb-back:hover {
     background: var(--bg-hover);
+    border-color: var(--accent);
     color: var(--accent);
+}
+
+.nm-crumb-settings {
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    color: var(--text-secondary);
+    border-radius: 6px;
+    height: 26px;
+    padding: 0 9px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.nm-crumb-settings:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+}
+
+.nm-workspace.is-focus-scope {
+    box-shadow: inset 0 0 0 2px rgba(56, 189, 248, 0.35);
+}
+
+/* Single-Row Compact Nav Responsive Rules (1280px & 1024px) */
+@media (max-width: 1280px) {
+    .nm-nav {
+        gap: 6px;
+        padding: 0 10px;
+    }
+    .nm-nav-left,
+    .nm-nav-center,
+    .nm-nav-right {
+        gap: 5px;
+    }
+    .nm-btn-selector {
+        max-width: 185px;
+        min-width: 110px;
+    }
+    .nm-btn-text-collapsible {
+        display: none;
+    }
+    .nm-work-btn {
+        padding: 0 7px;
+    }
+    .nm-account-name {
+        max-width: 78px;
+    }
+}
+
+@media (max-width: 1024px) {
+    .nm-logo-text {
+        display: none;
+    }
+    .nm-btn-selector {
+        max-width: 150px;
+        min-width: 96px;
+    }
+    .nm-account-name {
+        display: none;
+    }
+    .nm-mode-btn {
+        padding: 4px 7px;
+    }
 }
 
 .nm-crumb-divider {

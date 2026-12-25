@@ -688,3 +688,140 @@ export function computeNodesBoundingBox(nodes, edges = []) {
         h: Math.max(60, (maxY - minY) + pad * 2)
     };
 }
+
+/**
+ * Simplifies orthogonal edge waypoints by iteratively removing near-duplicate
+ * points and collinear middle points (horizontal or vertical within tolerance).
+ * @param {Array<{x:number,y:number}>} points Full sequence [startPoint, ...waypoints, endPoint]
+ * @param {number} tolerance Coordinate tolerance in world units (default 3)
+ * @returns {Array<{x:number,y:number}>} Simplified internal waypoints only
+ */
+export function simplifyOrthogonalWaypoints(points, tolerance = 3) {
+    if (!Array.isArray(points) || points.length <= 2) return [];
+    const tol = Math.max(0, Number(tolerance) || 3);
+    const pts = points.map(p => ({ x: Number(p.x) || 0, y: Number(p.y) || 0 }));
+
+    let changed = true;
+    let guard = 0;
+    while (changed && pts.length > 2 && guard < 128) {
+        changed = false;
+        guard++;
+
+        // 1. Remove internal point that is duplicate / too close to previous point
+        //    (or last internal point too close to endPoint), preserving the earlier aligned corner
+        for (let i = 1; i < pts.length - 1; i++) {
+            const prev = pts[i - 1];
+            const curr = pts[i];
+            const next = pts[i + 1];
+            const closeToPrev = Math.hypot(curr.x - prev.x, curr.y - prev.y) <= tol;
+            const closeToEnd = (i === pts.length - 2) && Math.hypot(next.x - curr.x, next.y - curr.y) <= tol;
+            if (closeToPrev || closeToEnd) {
+                pts.splice(i, 1);
+                changed = true;
+                break;
+            }
+        }
+        if (changed) continue;
+
+        // 2. Remove middle point B in (A, B, C) if nearly vertically or horizontally collinear
+        for (let i = 1; i < pts.length - 1; i++) {
+            const a = pts[i - 1];
+            const b = pts[i];
+            const c = pts[i + 1];
+            const verticalCollinear = Math.abs(a.x - b.x) <= tol && Math.abs(b.x - c.x) <= tol;
+            const horizontalCollinear = Math.abs(a.y - b.y) <= tol && Math.abs(b.y - c.y) <= tol;
+            if (verticalCollinear || horizontalCollinear) {
+                pts.splice(i, 1);
+                changed = true;
+                break;
+            }
+        }
+        if (changed) continue;
+
+        // 3. Remove redundant single-waypoint corner if it creates no meaningful bend
+        //    (e.g., B aligned with A on one axis and C on the other isn't redundant,
+        //     but a tiny zero-width stair where two consecutive segments collapse is handled above)
+    }
+
+    return pts.slice(1, -1).map(p => ({
+        x: Math.round(p.x * 100) / 100,
+        y: Math.round(p.y * 100) / 100
+    }));
+}
+
+/**
+ * Magnetically snaps a dragged point to reference X/Y axes within threshold.
+ * Returns snapped coordinates plus alignment guide lines for visual feedback.
+ */
+export function snapOrthogonalAxis(point, refPoints, threshold = 10) {
+    let x = point.x;
+    let y = point.y;
+    let snappedX = false;
+    let snappedY = false;
+    let bestDx = threshold;
+    let bestDy = threshold;
+    let refX = null;
+    let refY = null;
+
+    for (const ref of refPoints || []) {
+        if (!ref || !Number.isFinite(ref.x) || !Number.isFinite(ref.y)) continue;
+        const dx = Math.abs(point.x - ref.x);
+        if (dx <= bestDx) {
+            bestDx = dx;
+            refX = ref;
+        }
+        const dy = Math.abs(point.y - ref.y);
+        if (dy <= bestDy) {
+            bestDy = dy;
+            refY = ref;
+        }
+    }
+
+    const guides = [];
+    if (refX) {
+        x = refX.x;
+        snappedX = true;
+        guides.push({
+            orientation: 'v',
+            coord: refX.x,
+            from: Math.min(y, refX.y) - 24,
+            to: Math.max(y, refX.y) + 24
+        });
+    }
+    if (refY) {
+        y = refY.y;
+        snappedY = true;
+        guides.push({
+            orientation: 'h',
+            coord: refY.y,
+            from: Math.min(x, refY.x) - 24,
+            to: Math.max(x, refY.x) + 24
+        });
+    }
+
+    return { x, y, snappedX, snappedY, guides };
+}
+
+/**
+ * Locks the ray from origin -> target to the nearest multiple of 45 degrees.
+ * Preserves ray length without separate X/Y grid rounding so 45-deg slope stays exact.
+ */
+export function snapAngleTo45Degrees(origin, target) {
+    const dx = target.x - origin.x;
+    const dy = target.y - origin.y;
+    const r = Math.hypot(dx, dy);
+    if (r < 1e-6) {
+        return { x: origin.x, y: origin.y, angleDeg: 0 };
+    }
+    const step = Math.PI / 4;
+    const snapped = Math.round(Math.atan2(dy, dx) / step) * step;
+    let angleDeg = Math.round((snapped * 180) / Math.PI);
+    if (Object.is(angleDeg, -0) || angleDeg === -180) {
+        angleDeg = Math.abs(angleDeg);
+    }
+    return {
+        x: origin.x + r * Math.cos(snapped),
+        y: origin.y + r * Math.sin(snapped),
+        angleDeg
+    };
+}

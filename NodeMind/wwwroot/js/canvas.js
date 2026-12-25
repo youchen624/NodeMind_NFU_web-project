@@ -17,11 +17,16 @@ import {
     measureTextWidth,
     getDescendantIds,
     getDirectChildren,
-    computeNodesBoundingBox
+    computeNodesBoundingBox,
+    simplifyOrthogonalWaypoints,
+    snapOrthogonalAxis,
+    snapAngleTo45Degrees
 } from './geometry.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const MAX_PREVIEW_DEPTH = 2;
+const MAX_LOD_DEPTH = 12;
+const LOD_MIN_PREVIEW_PX = 40;
+const LOD_FULL_DETAIL_PX = 120;
 
 function svgEl(tag, attrs = {}) {
     const el = document.createElementNS(SVG_NS, tag);
@@ -52,10 +57,16 @@ export class CanvasEngine {
 
         this.spaceHeld = false;
         this.ctrlHeld = false;
+        this.shiftHeld = false;
         this.interaction = null;
         this.pendingEdgeSource = null;
         this.hoverPortHint = null;
         this.ghostCursor = null; // { worldX, worldY, ctrlKey }
+        this.alignmentGuides = []; // [{ orientation: 'v'|'h', coord, from, to }]
+        this.angleHint = null; // { x, y, deg }
+        this.lastAutoScopeAt = 0;
+        this._vpAnimFrame = null;
+        this._viewClickTimer = null;
         this.edgeGeomCache = new Map();
 
         this.bindEvents();
@@ -115,6 +126,36 @@ export class CanvasEngine {
         this.svg.addEventListener('wheel', (e) => {
             if (!this.store.diagram) return;
             e.preventDefault();
+
+            // 1. Ctrl / Meta + Wheel -> Cursor-centered zoom (never triggers browser page zoom)
+            if (e.ctrlKey || e.metaKey) {
+                const factor = e.deltaY < 0 ? 1.1 : 0.9;
+                this.zoomAtClientPoint(e.clientX, e.clientY, factor);
+                return;
+            }
+
+            // 2. Shift + Wheel -> Horizontal canvas pan (cross-browser deltaX / deltaY)
+            if (e.shiftKey) {
+                const delta = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+                if (delta !== 0) {
+                    const vp = this.store.getCurrentViewport();
+                    this.store.setCurrentViewport(vp.x - delta, vp.y, vp.zoom);
+                    this.updateViewportTransform();
+                    this.renderHtmlOverlay();
+                }
+                return;
+            }
+
+            // 3. Trackpad native horizontal scroll (deltaX dominant) -> Horizontal pan
+            if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 0) {
+                const vp = this.store.getCurrentViewport();
+                this.store.setCurrentViewport(vp.x - e.deltaX, vp.y, vp.zoom);
+                this.updateViewportTransform();
+                this.renderHtmlOverlay();
+                return;
+            }
+
+            // 4. Default vertical wheel -> Zoom at cursor
             const factor = e.deltaY < 0 ? 1.1 : 0.9;
             this.zoomAtClientPoint(e.clientX, e.clientY, factor);
         }, { passive: false });
@@ -139,6 +180,9 @@ export class CanvasEngine {
                     this.renderOverlayLayer();
                 }
             }
+            if (e.key === 'Shift') {
+                this.shiftHeld = true;
+            }
             if (e.code === 'Space' && !this.isTypingInInput(e.target)) {
                 this.spaceHeld = true;
                 this.updateCursorClass();
@@ -149,6 +193,13 @@ export class CanvasEngine {
                 this.ctrlHeld = false;
                 if (this.ghostCursor) {
                     this.ghostCursor.ctrlKey = false;
+                    this.renderOverlayLayer();
+                }
+            }
+            if (e.key === 'Shift') {
+                this.shiftHeld = false;
+                if (this.angleHint) {
+                    this.angleHint = null;
                     this.renderOverlayLayer();
                 }
             }
@@ -184,18 +235,144 @@ export class CanvasEngine {
         else if (this.store.tool === 'edge' || this.pendingEdgeSource) this.svg.classList.add('tool-edge');
     }
 
+    prefersReducedMotion() {
+        return typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    }
+
+    animateVisualTransform(fromVp, toVp, durationMs = 210, onComplete = null) {
+        if (this._vpAnimFrame) {
+            cancelAnimationFrame(this._vpAnimFrame);
+            this._vpAnimFrame = null;
+        }
+        if (this.prefersReducedMotion() || durationMs <= 0) {
+            this.viewport.setAttribute('transform', `translate(${toVp.x}, ${toVp.y}) scale(${toVp.zoom})`);
+            onComplete?.();
+            return;
+        }
+        const startTime = performance.now();
+        const step = (now) => {
+            const rawT = Math.min(1, (now - startTime) / durationMs);
+            const ease = 1 - Math.pow(1 - rawT, 3);
+            const x = fromVp.x + (toVp.x - fromVp.x) * ease;
+            const y = fromVp.y + (toVp.y - fromVp.y) * ease;
+            const z = fromVp.zoom + (toVp.zoom - fromVp.zoom) * ease;
+            this.viewport.setAttribute('transform', `translate(${x}, ${y}) scale(${z})`);
+            if (rawT < 1) {
+                this._vpAnimFrame = requestAnimationFrame(step);
+            } else {
+                this._vpAnimFrame = null;
+                onComplete?.();
+            }
+        };
+        this._vpAnimFrame = requestAnimationFrame(step);
+    }
+
     zoomAtClientPoint(clientX, clientY, factor) {
         if (!this.store.diagram) return;
+        const d = this.store.diagram;
         const rect = this.svg.getBoundingClientRect();
         const vp = this.store.getCurrentViewport();
         const sx = clientX - rect.left;
         const sy = clientY - rect.top;
         const oldZoom = vp.zoom || 1;
-        const newZoom = Math.max(0.15, Math.min(4.0, oldZoom * factor));
+        const newZoom = Math.max(0.15, Math.min(6.5, oldZoom * factor));
         const wx = (sx - vp.x) / oldZoom;
         const wy = (sy - vp.y) / oldZoom;
-        this.store.setCurrentViewport(sx - wx * newZoom, sy - wy * newZoom, newZoom);
+        const newVx = sx - wx * newZoom;
+        const newVy = sy - wy * newZoom;
+
+        const now = Date.now();
+        const canAutoScope = !this.interaction && (now - this.lastAutoScopeAt > 250);
+
+        // Seamless Zoom Dive-In: zooming deeply into an expanded container promotes its scope
+        if (canAutoScope && factor > 1 && newZoom > 3.5) {
+            const hit = this.findTopmostNodeAt(wx, wy);
+            if (hit && hit.nodeType === 'container' && !hit.isCollapsed) {
+                const b = getEffectiveBox(hit);
+                const screenW = b.w * newZoom;
+                const screenH = b.h * newZoom;
+                if (screenW >= rect.width * 0.8 || screenH >= rect.height * 0.8) {
+                    const directKids = getDirectChildren(d.nodes, hit.id);
+                    const childIds = new Set(directKids.map(c => c.id));
+                    const childEdges = d.edges.filter(e => childIds.has(e.sourceNodeId) && childIds.has(e.targetNodeId));
+                    const headerH = Math.min(30, b.h * 0.38);
+                    const innerX = b.x + 6;
+                    const innerY = b.y + headerH + 4;
+                    const innerW = Math.max(20, b.w - 12);
+                    const innerH = Math.max(16, b.h - headerH - 10);
+
+                    let nextChildVp = null;
+                    if (directKids.length > 0) {
+                        const bbox = computeNodesBoundingBox(directKids, childEdges);
+                        const vbScale = Math.min(innerW / bbox.w, innerH / bbox.h);
+                        const renderedW = bbox.w * vbScale;
+                        const renderedH = bbox.h * vbScale;
+                        const padX = (innerW - renderedW) / 2;
+                        const padY = (innerH - renderedH) / 2;
+
+                        // Inner world point currently under cursor
+                        const childWx = bbox.x + (wx - (innerX + padX)) / vbScale;
+                        const childWy = bbox.y + (wy - (innerY + padY)) / vbScale;
+                        const seamlessZoom = Math.max(0.55, Math.min(2.2, vbScale * newZoom));
+                        nextChildVp = {
+                            x: sx - childWx * seamlessZoom,
+                            y: sy - childWy * seamlessZoom,
+                            zoom: seamlessZoom
+                        };
+                    }
+
+                    // Restore comfortable parent zoom before leaving parent scope so parent doesn't remain stuck at >3.5x
+                    const comfortableParentZoom = Math.min(oldZoom, 1.8);
+                    this.store.setCurrentViewport(
+                        rect.width / 2 - (b.x + b.w / 2) * comfortableParentZoom,
+                        rect.height / 2 - (b.y + b.h / 2) * comfortableParentZoom,
+                        comfortableParentZoom
+                    );
+                    this.lastAutoScopeAt = now;
+                    this.clearGhostPreview();
+                    this.store.enterContainerScope(hit.id);
+                    if (nextChildVp) {
+                        this.store.setCurrentViewport(nextChildVp.x, nextChildVp.y, nextChildVp.zoom);
+                        this.render();
+                        this.callbacks.onZoomChanged?.(nextChildVp.zoom);
+                    } else {
+                        this.fitView();
+                    }
+                    return;
+                }
+            }
+        }
+
+        // Seamless Zoom Pop-Out: zooming far out inside a sub-scope returns smoothly to parent scope
+        if (canAutoScope && factor < 1 && this.store.currentScopeParentId && newZoom < 0.35) {
+            const exitedId = this.store.currentScopeParentId;
+            this.lastAutoScopeAt = now;
+            this.clearGhostPreview();
+            this.store.exitToParentScope();
+            const exitedNode = d.nodes.find(n => n.id === exitedId);
+            if (exitedNode) {
+                const b = getEffectiveBox(exitedNode);
+                const fitZoom = Math.max(0.65, Math.min(1.8, Math.min((rect.width * 0.45) / b.w, (rect.height * 0.45) / b.h)));
+                this.store.setCurrentViewport(
+                    rect.width / 2 - (b.x + b.w / 2) * fitZoom,
+                    rect.height / 2 - (b.y + b.h / 2) * fitZoom,
+                    fitZoom
+                );
+                this.render();
+                this.callbacks.onZoomChanged?.(fitZoom);
+            }
+            return;
+        }
+
+        this.store.setCurrentViewport(newVx, newVy, newZoom);
         this.updateViewportTransform();
+
+        // Re-render layers when expanded containers exist in scope so screen-pixel LOD updates live
+        const hasExpandedContainers = this.store.getScopeNodes().some(n => n.nodeType === 'container' && !n.isCollapsed);
+        if (hasExpandedContainers) {
+            this.renderDiagramLayers();
+        }
+        this.renderOverlayLayer();
         this.renderHtmlOverlay();
         this.callbacks.onZoomChanged?.(newZoom);
     }
@@ -280,6 +457,8 @@ export class CanvasEngine {
         this.interaction = null;
         this.hoverPortHint = null;
         this.ghostCursor = null;
+        this.alignmentGuides = [];
+        this.angleHint = null;
         this.store.setTool('select');
         this.renderOverlayLayer();
         this.updateCursorClass();
@@ -362,6 +541,11 @@ export class CanvasEngine {
         const d = this.store.diagram;
         if (!d) return;
 
+        if (this._viewClickTimer) {
+            clearTimeout(this._viewClickTimer);
+            this._viewClickTimer = null;
+        }
+
         // 1. Double-click waypoint handle -> delete waypoint (Edit mode)
         const wpEl = e.target.closest('[data-waypoint-index]');
         if (wpEl && this.store.isEditMode() && this.store.selectedEdgeId) {
@@ -371,7 +555,7 @@ export class CanvasEngine {
             return;
         }
 
-        // 2. Double-click container -> drill down into subflow (works in BOTH Edit & View / Share mode!)
+        // 2. Double-click node / container
         const nodeEl = e.target.closest('[data-node-id]');
         if (nodeEl) {
             e.stopPropagation();
@@ -379,7 +563,18 @@ export class CanvasEngine {
             const node = d.nodes.find(n => n.id === nid);
             if (!node) return;
             if (node.nodeType === 'container') {
-                this.enterScopeAndFitIfNeeded(node.id);
+                if (this.store.isEditMode()) {
+                    // Edit mode: double-click enters Focus Edit Mode smoothly
+                    this.enterScopeAndFitIfNeeded(node.id, { animate: true });
+                } else {
+                    // View mode & Public Share: double-click collapsed -> expand in-place (no isDirty);
+                    // double-click expanded -> dive smoothly into container scope!
+                    if (node.isCollapsed) {
+                        this.toggleContainerCollapse(node.id);
+                    } else {
+                        this.enterScopeAndFitIfNeeded(node.id, { animate: true });
+                    }
+                }
                 return;
             }
             if (this.store.isEditMode()) {
@@ -390,15 +585,74 @@ export class CanvasEngine {
         }
     }
 
-    enterScopeAndFitIfNeeded(containerId) {
+    enterScopeAndFitIfNeeded(containerId, { animate = true } = {}) {
         const d = this.store.diagram;
         const container = d?.nodes.find(n => n.id === containerId && n.nodeType === 'container');
         if (!container) return;
+
+        if (this._viewClickTimer) {
+            clearTimeout(this._viewClickTimer);
+            this._viewClickTimer = null;
+        }
         this.clearGhostPreview();
-        this.store.enterContainerScope(containerId);
-        // Auto-fit on first entry when inner viewport is still default (0,0,1)
-        if ((container.innerViewX || 0) === 0 && (container.innerViewY || 0) === 0 && (container.innerViewZoom || 1) === 1) {
-            this.fitView();
+        this.alignmentGuides = [];
+        this.angleHint = null;
+
+        const finishEnter = () => {
+            this.store.enterContainerScope(containerId);
+            // Auto-fit on first entry when inner viewport is still default (0,0,1)
+            if ((container.innerViewX || 0) === 0 && (container.innerViewY || 0) === 0 && (container.innerViewZoom || 1) === 1) {
+                this.fitView();
+            }
+        };
+
+        // Smooth zoom-in transition when entering a container visible in the current scope
+        const isDirectChildOfCurrentScope = (container.parentNodeId || null) === (this.store.currentScopeParentId || null);
+        if (animate && isDirectChildOfCurrentScope && !this.prefersReducedMotion()) {
+            const rect = this.svg.getBoundingClientRect();
+            const currVp = { ...this.store.getCurrentViewport() };
+            const b = getEffectiveBox(container);
+            const targetZoom = Math.max(currVp.zoom * 1.25, Math.min(5.0, Math.min((rect.width * 0.82) / b.w, (rect.height * 0.82) / b.h)));
+            const targetVp = {
+                x: rect.width / 2 - (b.x + b.w / 2) * targetZoom,
+                y: rect.height / 2 - (b.y + b.h / 2) * targetZoom,
+                zoom: targetZoom
+            };
+            this.htmlOverlay.replaceChildren();
+            this.animateVisualTransform(currVp, targetVp, 210, finishEnter);
+            return;
+        }
+
+        finishEnter();
+    }
+
+    exitScopeAnimated() {
+        const d = this.store.diagram;
+        if (!d || !this.store.currentScopeParentId) return;
+        const exitedId = this.store.currentScopeParentId;
+        this.clearGhostPreview();
+        this.alignmentGuides = [];
+        this.angleHint = null;
+
+        this.store.exitToParentScope();
+
+        if (!this.prefersReducedMotion()) {
+            const exited = d.nodes.find(n => n.id === exitedId);
+            if (exited && (exited.parentNodeId || null) === (this.store.currentScopeParentId || null)) {
+                const rect = this.svg.getBoundingClientRect();
+                const targetVp = { ...this.store.getCurrentViewport() };
+                const b = getEffectiveBox(exited);
+                const startZoom = Math.min(5.0, Math.max(targetVp.zoom * 1.3, Math.min((rect.width * 0.72) / b.w, (rect.height * 0.72) / b.h)));
+                const startVp = {
+                    x: rect.width / 2 - (b.x + b.w / 2) * startZoom,
+                    y: rect.height / 2 - (b.y + b.h / 2) * startZoom,
+                    zoom: startZoom
+                };
+                this.animateVisualTransform(startVp, targetVp, 190, () => {
+                    this.updateViewportTransform();
+                    this.renderHtmlOverlay();
+                });
+            }
         }
     }
 
@@ -443,14 +697,31 @@ export class CanvasEngine {
             return;
         }
 
-        // View Mode interactions: click node -> readonly viewer; drag background -> pan
+        // View Mode interactions: click regular node -> readonly viewer;
+        // click container -> short delay so double-click can expand/enter without modal intercepting!
         if (!this.store.isEditMode()) {
             const nodeEl = e.target.closest('[data-node-id]');
             if (nodeEl) {
                 const nid = nodeEl.getAttribute('data-node-id');
+                const node = d.nodes.find(n => n.id === nid);
                 this.store.selectNode(nid);
-                this.callbacks.openNodeViewer?.(nid);
+                if (this._viewClickTimer) {
+                    clearTimeout(this._viewClickTimer);
+                    this._viewClickTimer = null;
+                }
+                if (node?.nodeType === 'container') {
+                    this._viewClickTimer = setTimeout(() => {
+                        this._viewClickTimer = null;
+                        this.callbacks.openNodeViewer?.(nid);
+                    }, 260);
+                } else {
+                    this.callbacks.openNodeViewer?.(nid);
+                }
                 return;
+            }
+            if (this._viewClickTimer) {
+                clearTimeout(this._viewClickTimer);
+                this._viewClickTimer = null;
             }
             this.store.clearSelection();
             this.interaction = {
@@ -783,10 +1054,46 @@ export class CanvasEngine {
             if (!edge) return;
             const wps = parseWaypoints(edge);
             if (inter.waypointIndex < 0 || inter.waypointIndex >= wps.length) return;
-            wps[inter.waypointIndex] = {
-                x: snapValue(world.x, d.gridSize, d.gridSnapEnabled, e.ctrlKey),
-                y: snapValue(world.y, d.gridSize, d.gridSnapEnabled, e.ctrlKey)
-            };
+            const geom = this.edgeGeomCache.get(edge.id);
+            const vp = this.store.getCurrentViewport();
+
+            let nx = world.x;
+            let ny = world.y;
+
+            if (edge.curveType === 'orthogonal') {
+                this.angleHint = null;
+                if (!e.ctrlKey && geom) {
+                    const refPoints = [geom.startPoint, geom.endPoint];
+                    if (inter.waypointIndex > 0) refPoints.push(wps[inter.waypointIndex - 1]);
+                    if (inter.waypointIndex < wps.length - 1) refPoints.push(wps[inter.waypointIndex + 1]);
+                    const threshold = 10 / (vp.zoom || 1);
+                    const snapRes = snapOrthogonalAxis(world, refPoints, threshold);
+                    nx = snapRes.snappedX ? snapRes.x : snapValue(world.x, d.gridSize, d.gridSnapEnabled, false);
+                    ny = snapRes.snappedY ? snapRes.y : snapValue(world.y, d.gridSize, d.gridSnapEnabled, false);
+                    this.alignmentGuides = snapRes.guides;
+                } else {
+                    // Holding Ctrl disables BOTH grid snap and magnetic collinear snap
+                    this.alignmentGuides = [];
+                    nx = world.x;
+                    ny = world.y;
+                }
+            } else {
+                this.alignmentGuides = [];
+                if (e.shiftKey && geom) {
+                    // Shift 45-degree lock: do NOT separately grid-snap X & Y so exact 45° slope is preserved!
+                    const origin = inter.waypointIndex > 0 ? wps[inter.waypointIndex - 1] : geom.startPoint;
+                    const locked = snapAngleTo45Degrees(origin, world);
+                    nx = locked.x;
+                    ny = locked.y;
+                    this.angleHint = { x: locked.x, y: locked.y, deg: locked.angleDeg };
+                } else {
+                    this.angleHint = null;
+                    nx = snapValue(world.x, d.gridSize, d.gridSnapEnabled, e.ctrlKey);
+                    ny = snapValue(world.y, d.gridSize, d.gridSnapEnabled, e.ctrlKey);
+                }
+            }
+
+            wps[inter.waypointIndex] = { x: nx, y: ny };
             edge.waypointsJson = serializeWaypoints(wps);
             inter.changed = true;
             this.renderDiagramLayers();
@@ -808,18 +1115,29 @@ export class CanvasEngine {
         }
 
         if (inter.type === 'drawEdge') {
-            inter.currX = world.x;
-            inter.currY = world.y;
             const hit = this.findTopmostNodeAt(world.x, world.y);
             const srcNode = d.nodes.find(n => n.id === inter.sourceNodeId);
             if (hit && srcNode) {
+                inter.currX = world.x;
+                inter.currY = world.y;
                 inter.hoverTargetId = hit.id;
                 inter.hoverTargetAnchor = this.resolvePerimeterAnchor(hit, world.x, world.y);
                 inter.forbidden = (srcNode.parentNodeId || null) !== (hit.parentNodeId || null);
+                this.angleHint = null;
             } else {
                 inter.hoverTargetId = null;
                 inter.hoverTargetAnchor = null;
                 inter.forbidden = false;
+                if (e.shiftKey) {
+                    const locked = snapAngleTo45Degrees(inter.sourceAnchor, world);
+                    inter.currX = locked.x;
+                    inter.currY = locked.y;
+                    this.angleHint = { x: locked.x, y: locked.y, deg: locked.angleDeg };
+                } else {
+                    inter.currX = world.x;
+                    inter.currY = world.y;
+                    this.angleHint = null;
+                }
             }
             this.renderOverlayLayer();
             return;
@@ -864,6 +1182,8 @@ export class CanvasEngine {
         const inter = this.interaction;
         const d = this.store.diagram;
         this.interaction = null;
+        this.alignmentGuides = [];
+        this.angleHint = null;
 
         if (inter.type === 'pan') {
             this.updateCursorClass();
@@ -878,7 +1198,24 @@ export class CanvasEngine {
             return;
         }
 
-        if (inter.type === 'resize' || inter.type === 'dragEdgeEnd' || inter.type === 'dragWaypoint' || inter.type === 'dragEdgeLabel') {
+        if (inter.type === 'dragWaypoint') {
+            if (inter.changed) {
+                const edge = d.edges.find(ed => ed.id === inter.edgeId);
+                const geom = this.edgeGeomCache.get(inter.edgeId);
+                if (edge && edge.curveType === 'orthogonal' && geom) {
+                    const wps = parseWaypoints(edge);
+                    const simplified = simplifyOrthogonalWaypoints([geom.startPoint, ...wps, geom.endPoint], 3);
+                    edge.waypointsJson = simplified.length > 0 ? serializeWaypoints(simplified) : null;
+                    this.renderDiagramLayers();
+                    this.renderHtmlOverlay();
+                }
+                this.store.commitDeferredUndo(inter.beforeSnapshot);
+            }
+            this.renderOverlayLayer();
+            return;
+        }
+
+        if (inter.type === 'resize' || inter.type === 'dragEdgeEnd' || inter.type === 'dragEdgeLabel') {
             if (inter.changed) {
                 this.store.commitDeferredUndo(inter.beforeSnapshot);
             }
@@ -1100,8 +1437,9 @@ export class CanvasEngine {
         }
 
         // 2. All nodes & containers in active scope (fixed outer bounds; zIndex order)
+        const vpZoom = this.store.getCurrentViewport().zoom || 1;
         for (const n of scopeNodes) {
-            this.layerNodes.appendChild(this.buildNodeSvgElement(n, 0));
+            this.layerNodes.appendChild(this.buildNodeSvgElement(n, 0, vpZoom, new Set(), 'full'));
         }
     }
 
@@ -1125,7 +1463,7 @@ export class CanvasEngine {
         return svgEl('rect', { x: b.x, y: b.y, width: b.w, height: b.h, rx: r, ry: r, ...shapeAttrs });
     }
 
-    buildNodeSvgElement(node, depth = 0) {
+    buildNodeSvgElement(node, depth = 0, effectiveScale = 1, visitedIds = new Set(), lodDetail = 'full') {
         const d = this.store.diagram;
         const b = getEffectiveBox(node);
         const isPreview = depth > 0;
@@ -1148,17 +1486,32 @@ export class CanvasEngine {
             'stroke-dasharray': dash
         };
 
+        const screenW = b.w * effectiveScale;
+        const screenH = b.h * effectiveScale;
+        const minScreenDim = Math.min(screenW, screenH);
+        const effectiveDetail = (lodDetail === 'simple' || (isPreview && minScreenDim < 28)) ? 'simple' : 'full';
+
         // ---------------------------------------------------------------------
-        // CONTAINER NODE (v2 Refactor):
+        // CONTAINER NODE (v3 Screen-Pixel LOD + Unlimited Safe Nesting):
         // - Collapsed: IDENTICAL appearance to a normal node + refined corner child badge
         // - Expanded: SAME fixed outer Width/Height + Scaled nested <svg viewBox> inside!
+        //   LOD thresholds by rendered screen pixel size:
+        //     < 40px  -> compact badge only
+        //     40-119px -> simplified outlines & primary edges (no unreadable tiny text)
+        //     >= 120px -> full vector rendering + recurse into inner containers
         // ---------------------------------------------------------------------
         if (node.nodeType === 'container') {
             const directKids = getDirectChildren(d.nodes, node.id);
             const totalDesc = getDescendantIds(d.nodes, node.id).size;
 
-            // Expanded Preview Mode (only if depth < MAX_PREVIEW_DEPTH and !isCollapsed)
-            if (!node.isCollapsed && depth < MAX_PREVIEW_DEPTH) {
+            const allowPreview = !node.isCollapsed &&
+                depth < MAX_LOD_DEPTH &&
+                !visitedIds.has(node.id) &&
+                (!isPreview || minScreenDim >= LOD_MIN_PREVIEW_PX);
+
+            if (allowPreview) {
+                const nextVisited = new Set(visitedIds);
+                nextVisited.add(node.id);
                 const r = Math.min(node.borderRadius ?? 8, b.w / 2, b.h / 2);
                 g.appendChild(svgEl('rect', { x: b.x, y: b.y, width: b.w, height: b.h, rx: r, ry: r, ...shapeAttrs }));
 
@@ -1201,19 +1554,21 @@ export class CanvasEngine {
                     g.appendChild(enterG);
                 }
 
-                // Header title (clipped neatly)
-                const titleEl = svgEl('text', {
-                    x: titleLeft,
-                    y: b.y + headerH / 2 + 4.5,
-                    fill: node.textColor || '#f1f5f9',
-                    'font-size': Math.min(node.fontSize || 14, 14),
-                    'font-weight': '600',
-                    'pointer-events': 'none'
-                });
-                const maxChars = Math.max(4, Math.floor((b.w - (isPreview ? 20 : 62)) / 8.5));
-                const rawTitle = node.title || t('node.defaultContainerTitle');
-                titleEl.textContent = rawTitle.length > maxChars ? rawTitle.slice(0, maxChars - 1) + '…' : rawTitle;
-                g.appendChild(titleEl);
+                // Header title (skip unreadable header text when LOD is simplified)
+                if (!isPreview || minScreenDim >= LOD_FULL_DETAIL_PX) {
+                    const titleEl = svgEl('text', {
+                        x: titleLeft,
+                        y: b.y + headerH / 2 + 4.5,
+                        fill: node.textColor || '#f1f5f9',
+                        'font-size': Math.min(node.fontSize || 14, 14),
+                        'font-weight': '600',
+                        'pointer-events': 'none'
+                    });
+                    const maxChars = Math.max(4, Math.floor((b.w - (isPreview ? 20 : 62)) / 8.5));
+                    const rawTitle = node.title || t('node.defaultContainerTitle');
+                    titleEl.textContent = rawTitle.length > maxChars ? rawTitle.slice(0, maxChars - 1) + '…' : rawTitle;
+                    g.appendChild(titleEl);
+                }
 
                 // Inner Scaled SVG Viewport (vector proportional fit!)
                 const innerX = b.x + 6;
@@ -1229,20 +1584,25 @@ export class CanvasEngine {
                 }));
 
                 if (directKids.length === 0) {
-                    const emptyTxt = svgEl('text', {
-                        x: innerX + innerW / 2,
-                        y: innerY + innerH / 2 + 4,
-                        'text-anchor': 'middle',
-                        fill: this.getThemeVar('--text-muted') || '#64748b',
-                        'font-size': 11,
-                        'pointer-events': 'none'
-                    });
-                    emptyTxt.textContent = t('container.emptyHint');
-                    g.appendChild(emptyTxt);
+                    if (!isPreview || minScreenDim >= LOD_FULL_DETAIL_PX) {
+                        const emptyTxt = svgEl('text', {
+                            x: innerX + innerW / 2,
+                            y: innerY + innerH / 2 + 4,
+                            'text-anchor': 'middle',
+                            fill: this.getThemeVar('--text-muted') || '#64748b',
+                            'font-size': 11,
+                            'pointer-events': 'none'
+                        });
+                        emptyTxt.textContent = t('container.emptyHint');
+                        g.appendChild(emptyTxt);
+                    }
                 } else {
                     const childIds = new Set(directKids.map(c => c.id));
                     const childEdges = d.edges.filter(e => childIds.has(e.sourceNodeId) && childIds.has(e.targetNodeId));
                     const bbox = computeNodesBoundingBox(directKids, childEdges);
+                    const vbScale = Math.min(innerW / bbox.w, innerH / bbox.h);
+                    const childEffectiveScale = effectiveScale * vbScale;
+                    const childLodDetail = (!isPreview || minScreenDim >= LOD_FULL_DETAIL_PX) ? 'full' : 'simple';
 
                     const nestedSvg = svgEl('svg', {
                         x: innerX,
@@ -1261,12 +1621,12 @@ export class CanvasEngine {
                         const ct = childById.get(ce.targetNodeId);
                         if (!cs || !ct) continue;
                         const cGeom = computeEdgeGeometry(ce, cs, ct, childPar.get(ce.id));
-                        nestedSvg.appendChild(this.buildEdgeSvgElement(ce, cGeom, true));
+                        nestedSvg.appendChild(this.buildEdgeSvgElement(ce, cGeom, true, childLodDetail));
                     }
 
                     const sortedKids = directKids.slice().sort((a, c) => (a.zIndex || 0) - (c.zIndex || 0));
                     for (const kid of sortedKids) {
-                        nestedSvg.appendChild(this.buildNodeSvgElement(kid, depth + 1));
+                        nestedSvg.appendChild(this.buildNodeSvgElement(kid, depth + 1, childEffectiveScale, nextVisited, childLodDetail));
                     }
 
                     g.appendChild(nestedSvg);
@@ -1275,11 +1635,13 @@ export class CanvasEngine {
                 return g;
             }
 
-            // Collapsed Container (or depth >= MAX_PREVIEW_DEPTH): Normal Node Appearance + Refined Corner Badge
+            // Collapsed Container (or screen-pixel LOD < 40px): Normal Node Appearance + Refined Corner Badge
             g.appendChild(this.buildShapeElement(node, b, shapeAttrs));
-            this.appendNodeText(g, node, b, b.y, b.h);
+            if (effectiveDetail === 'full') {
+                this.appendNodeText(g, node, b, b.y, b.h);
+            }
 
-            if (node.showChildBadge !== false) {
+            if (node.showChildBadge !== false && (!isPreview || minScreenDim >= 22)) {
                 const badgeTextStr = `▣ ${totalDesc}`;
                 const badgeW = Math.max(36, measureTextWidth(badgeTextStr, 10.5) + 12);
                 const badgeH = 18;
@@ -1314,6 +1676,11 @@ export class CanvasEngine {
 
         // Regular Node & Image Node
         g.appendChild(this.buildShapeElement(node, b, shapeAttrs));
+
+        // Simplified LOD (40..119px container preview or tiny child): keep crisp vector outline only
+        if (effectiveDetail === 'simple') {
+            return g;
+        }
 
         const imgUrl = this.getImageUrl(node);
         const hasTitle = Boolean(node.title && node.title.trim().length > 0);
@@ -1396,7 +1763,7 @@ export class CanvasEngine {
         g.appendChild(textEl);
     }
 
-    buildEdgeSvgElement(edge, geom, isPreview = false) {
+    buildEdgeSvgElement(edge, geom, isPreview = false, lodDetail = 'full') {
         const g = svgEl('g', isPreview ? {} : { 'data-edge-id': edge.id });
 
         const color = edge.color || '#94a3b8';
@@ -1437,17 +1804,19 @@ export class CanvasEngine {
             'pointer-events': 'none'
         };
 
-        if (edge.arrowType === 'forward' || edge.arrowType === 'both') {
-            pathAttrs['marker-end'] = `url(#nm-arrow-end-${key})`;
-        }
-        if (edge.arrowType === 'backward' || edge.arrowType === 'both') {
-            pathAttrs['marker-start'] = `url(#nm-arrow-start-${key})`;
+        if (lodDetail !== 'simple') {
+            if (edge.arrowType === 'forward' || edge.arrowType === 'both') {
+                pathAttrs['marker-end'] = `url(#nm-arrow-end-${key})`;
+            }
+            if (edge.arrowType === 'backward' || edge.arrowType === 'both') {
+                pathAttrs['marker-start'] = `url(#nm-arrow-start-${key})`;
+            }
         }
 
         g.appendChild(svgEl('path', pathAttrs));
 
-        // Edge Label Badge (draggable along curve when edge is selected in Edit Mode!)
-        if (edge.label && edge.label.trim().length > 0) {
+        // Edge Label Badge (skip tiny labels when LOD is simplified; draggable in Edit Mode)
+        if (lodDetail !== 'simple' && edge.label && edge.label.trim().length > 0) {
             const fontSize = 12;
             const textW = measureTextWidth(edge.label, fontSize);
             const boxW = textW + 16;
@@ -1683,6 +2052,52 @@ export class CanvasEngine {
                 'pointer-events': 'none'
             }));
         }
+
+        // 5. Orthogonal Magnetic Alignment Guides (hidden when Ctrl disables snap)
+        if (this.alignmentGuides && this.alignmentGuides.length > 0) {
+            for (const gLine of this.alignmentGuides) {
+                const lineAttrs = gLine.orientation === 'v'
+                    ? { x1: gLine.coord, y1: gLine.from, x2: gLine.coord, y2: gLine.to }
+                    : { x1: gLine.from, y1: gLine.coord, x2: gLine.to, y2: gLine.coord };
+                this.layerOverlay.appendChild(svgEl('line', {
+                    ...lineAttrs,
+                    stroke: '#38bdf8',
+                    'stroke-width': 1.25 / zoom,
+                    'stroke-dasharray': `${5 / zoom} ${4 / zoom}`,
+                    opacity: 0.8,
+                    'pointer-events': 'none'
+                }));
+            }
+        }
+
+        // 6. Shift 45° Angle Lock Pill Hint
+        if (this.angleHint) {
+            const label = `${this.angleHint.deg}°`;
+            const fs = 11 / zoom;
+            const bw = (label.length * 7 + 14) / zoom;
+            const bh = 20 / zoom;
+            const bx = this.angleHint.x + 12 / zoom;
+            const by = this.angleHint.y - 26 / zoom;
+            const hintG = svgEl('g', { 'pointer-events': 'none' });
+            hintG.appendChild(svgEl('rect', {
+                x: bx, y: by, width: bw, height: bh, rx: 10 / zoom,
+                fill: this.getThemeVar('--bg-surface') || '#0f172a',
+                stroke: '#38bdf8',
+                'stroke-width': 1.2 / zoom,
+                opacity: 0.94
+            }));
+            const txt = svgEl('text', {
+                x: bx + bw / 2,
+                y: by + 14 / zoom,
+                'text-anchor': 'middle',
+                fill: '#38bdf8',
+                'font-size': fs,
+                'font-weight': '700'
+            });
+            txt.textContent = label;
+            hintG.appendChild(txt);
+            this.layerOverlay.appendChild(hintG);
+        }
     }
 
     renderHtmlOverlay() {
@@ -1713,11 +2128,11 @@ export class CanvasEngine {
             };
 
             if (node.nodeType === 'container') {
-                addBtn(topBar, t('ring.enterScope'), () => this.enterScopeAndFitIfNeeded(node.id));
+                addBtn(topBar, t('ring.focusEditContainer'), () => this.enterScopeAndFitIfNeeded(node.id, { animate: true }));
                 addBtn(topBar, node.isCollapsed ? t('ring.expandPreview') : t('ring.collapsePreview'), () => this.toggleContainerCollapse(node.id));
                 addBtn(topBar, t('ring.addChild'), () => this.addChildToContainer(node.id));
             }
-            addBtn(topBar, t('ring.edit'), () => this.callbacks.openNodeModal?.(node.id));
+            addBtn(topBar, node.nodeType === 'container' ? t('ring.containerSettings') : t('ring.edit'), () => this.callbacks.openNodeModal?.(node.id));
             addBtn(topBar, t('ring.connect'), () => this.startEdgeFromNode(node.id));
             if (node.parentNodeId) {
                 addBtn(topBar, t('ring.moveUpScope'), () => this.moveNodeToParentScope(node.id));

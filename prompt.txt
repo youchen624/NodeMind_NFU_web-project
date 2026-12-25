@@ -475,4 +475,202 @@ table: users 圖s 圖_節點 圖_節點關係線
 
 
 
+"""""""
+目前系統同時存在兩個阻礙使用的問題，請一併排查、修正並回報驗證結果。
+
+---
+
+## 問題一：前端 ES Module 連結錯誤導致整個畫面卡死
+
+開啟頁面執行時 Console 出現：
+
+```text
+contextmenu.js:5 Uncaught SyntaxError: The requested module './geometry.js' does not provide an export named 'findInsertIndexForPoint' (at contextmenu.js:5:10)
 ```
+
+*(另有 `browserLink:21 [Violation] Permissions policy violation: unload is not allowed in this document.`，研判來自 VS 2022 Browser Link 偵錯注入，但仍請確認專案自身程式碼沒有註冊 `unload` 監聽。)*
+
+### 修復要求
+1. 檢查 `NodeMind/wwwroot/js/contextmenu.js`（第 5 行匯入處與所有呼叫點，確認參數與回傳值介面）、`NodeMind/wwwroot/js/geometry.js` 與 `NodeMind/wwwroot/js/canvas.js`。
+2. 確認 `geometry.js` 是否已有同功能但異名／漏加 `export` 的函式，或尚未實作 `findInsertIndexForPoint`；若缺失請補齊並 `export`（計算滑鼠點到各折線段 `[source, ...waypoints, target]` 的最短距離，回傳應插入 `waypoints` 的索引，並與 `canvas.js` 的插入邏輯保持共用一致）。
+3. **全域跨檔靜態檢查：** 掃描 `NodeMind/wwwroot/js/*.js` 內**所有**相對路徑 `import { ... } from './...'`、default import 與 namespace import，逐一核對目標檔案確實存在對應的 `export`（單檔 `node --check` 抓不到這類錯誤，請實際撰寫／執行跨檔檢查腳本確認 0 錯誤）。
+4. 檢查 `Views` 中載入 JS 模組是否容易發生快取混用（視需要補上版本查詢參數 `asp-append-version="true"`，並留意 ES Module 內部相對 `import` 的一致性）。
+
+---
+
+## 問題二：非預期的「此帳號已在其他裝置登入，請先登出或等候逾時自動釋放」
+
+實際使用時會非預期卡住，且其他帳號似乎沒有正確登出；即使手動清除瀏覽器 Cookie 後重新登入仍持續出現此訊息。
+
+### 必查與必修正項目
+1. **確認資料庫與登入／登出實作 (`AuthController.cs`、`SessionTokenService.cs`、`SessionAuthenticationHandler.cs`)：**
+   - **完整登出清除：** 檢查 `POST /api/auth/logout` 是否確實透過目前有效 Session（或 Cookie 解析出的帳號）將資料庫 `Users.ActiveSessionTokenHash` 與 `Users.SessionLastSeenAt` 設為 `null` 並確實呼叫 `SaveChangesAsync()`，再以相同的 `Path` / `SameSite` / `Secure` 屬性刪除瀏覽器 Cookie。**確認登出請求沒有被 CSRF / Anti-Forgery 靜默擋掉，或因前端未帶 Token 導致 400 而未清 DB。**
+   - **切換帳號 / 登入或註冊另一帳號：** 若瀏覽器目前仍持有帳號 A 的有效 Session Cookie，使用者直接執行 `POST /api/auth/login`（改登帳號 B）或 `POST /api/auth/register`（註冊新帳號）時，**必須先在後端同步清空帳號 A 的 `ActiveSessionTokenHash` 與 `SessionLastSeenAt`**，避免帳號 A 變成孤兒鎖死狀態。
+   - **時區一致性檢查：** 全面檢查 `SessionLastSeenAt` 的寫入、更新與逾時判斷是否**統一使用 `DateTime.UtcNow` / UTC**，避免 SQL Server / .NET 混用 `DateTime.Now`（UTC+8 台灣時區會導致誤判鎖定超過 8 小時）。
+   - **Cookie `Secure` / 協議一致性：** 檢查 `Program.cs` 與 `launchSettings.json`（`http://localhost:5280` vs `https`）。若在 HTTP 本機開發下誤設 `CookieSecurePolicy.Always`，瀏覽器可能拒存或拒送 Cookie，造成登出與驗證異常。
+   - **Heartbeat 競態與權限：** 確認 `POST /api/auth/heartbeat` 只在請求內 Cookie Token **與資料庫 `ActiveSessionTokenHash` 確實相符**時才更新 `SessionLastSeenAt`；若不符或已登出，回傳 `401` 並要求前端停止定時器，避免舊分頁或殘留計時器持續把過期 Session 續命。
+   - **確保無權限失效殘留：** 若 `SessionAuthenticationHandler` 驗證到無效或過期 Cookie，請確實回傳未驗證狀態並清除該無效 Cookie（不可因 `context` 缺失而在 UI 上卡在看似已登入卻無法登出的狀態）。
+2. **解耦前端認證與畫布模組：**
+   - 確保 `_Layout.cshtml` 中的「登出」按鈕事件與 `heartbeat` 機制**獨立載入**（不要綁死在會被 `canvas.js` / `contextmenu.js` 錯誤連帶拖垮的模組依賴鏈裡），確保即使編輯器前端發生例外，使用者仍可正常點擊登出釋放 Session。
+   - **切勿**使用 `beforeunload` / `unload` 自動呼叫登出 API（否則按 `F5` 重新整理或關閉單一分頁會誤把帳號登出）。
+3. **改善策略 B 在清除 Cookie / 誤關分頁下的開發與 UX 復原：**
+   - 維持策略 B 作為正式預設，但在回傳 `409 AUTH_ALREADY_LOGGED_IN_OTHER_DEVICE` 時，額外回傳準確的**剩餘自動釋放分鐘數／到期 UTC 時間**，讓前端顯示更明確（例如「約 X 分鐘後自動釋放」）。
+   - 於 `SecurityOptions` 與 `appsettings.json` / `appsettings.Development.json` 新增清楚的組態開關（不寫死、不削弱正式環境預設防護）：
+     - 確認並清楚文件化 `SessionIdleTimeoutMinutes`（例如正式環境維持 `30`，開發環境可調短或保持易測試值，並在 `README.md` 註明）。
+     - 可選配 `Security:AllowForceTakeoverWithPassword`（正式預設 `false` 以保留嚴格策略 B；若設為 `true`，僅在 `409` 時允許使用者在再次確認帳密後點擊「強制登出舊裝置並登入」以處理誤清 Cookie 狀況）。
+   - **不要**以「直接清除資料庫」覆蓋使用者資料，但在修復報告中附上安全的 LocalDB SQL 指令方便手動釋放單一卡住的測試帳號。
+
+---
+
+## 三、驗證與回報要求
+
+完成修改後請實際執行並回報：
+1. 問題一的修改檔案、`findInsertIndexForPoint` 實作摘要，以及全專案 `wwwroot/js/*.js` 跨檔 import/export 靜態檢查結果（確認 0 錯誤，並確認專案自身程式碼無 `unload` 監聽）。
+2. 問題二找到的**確切根因**（登出未清 DB、切換帳號漏清、UTC 時區、CSRF、Cookie `Secure`、Heartbeat 續命、或被前端報錯拖垮，逐項說明）。
+3. `dotnet build` 結果（需 0 錯誤、0 警告）與端對端驗證測試結果：
+   - 登入帳號 A → 正常點擊登出 → 資料庫 `ActiveSessionTokenHash` 確實為 `NULL` → 立刻可重新登入 A。
+   - 登入帳號 A → 模擬「瀏覽器仍持 A 的 Cookie 但直接改登帳號 B」→ 帳號 A 的 DB Session 確實被同步清空，B 正常登入。
+   - 登入帳號 A → 不登出、改用無 Cookie 的新請求登入 A → 正確回傳 `409` 且附帶剩餘釋放分鐘數；確認 `SessionLastSeenAt` 採 UTC 且逾時後確實自動釋放。
+   - `heartbeat` 僅在有效相符 Token 下續命，登出後舊 Token 發心跳回 `401` 且不會更新時間。
+"""""""
+
+
+
+
+```
+1. shift要能夠左右平移
+2. 群組容器應該要能夠在編輯模式直接編輯 我覺得可以設計成 編輯容器時 進入專注模式(放大到該群組容器 )
+3. 群組容器應該要能夠直接檢視 透過雙點擊展開 且可以不斷放大(往內層看 否則層數一多 就看不到了)
+4. 把儲存下載 編輯檢視 放在同一區塊整理 減少空間使用(已經過長了)
+5. 直角折線 在新增點被平化後點應該消失 避免越來越多 且可以有與ctrl反致能控制距離夠近自動貼齊
+6. 線的擺放可以透過按住shift鍵 快速只轉45度的倍數
+7. 把圖設定按紐放在圖正右邊 新增放在正左邊 相貼整理
+```
+""""""
+# 增量調整指令：圖網 NodeMind（第 3 版互動與版面優化）
+
+請在**現有** `NodeMind` 專案上完成以下 7 項前端互動、幾何演算與導覽列版面優化。
+
+> **執行原則：**
+> 1. **先檢視再動手：** 動工前請先完整讀取以下檔案的現有實作：`NodeMind/Views/Home/Index.cshtml`、`NodeMind/Views/Home/Share.cshtml`、`NodeMind/wwwroot/css/theme.css`、`NodeMind/wwwroot/js/app.js`、`NodeMind/wwwroot/js/canvas.js`、`NodeMind/wwwroot/js/geometry.js`、`NodeMind/wwwroot/js/state.js`、`NodeMind/wwwroot/js/contextmenu.js`、`NodeMind/wwwroot/js/outline.js`、`NodeMind/wwwroot/js/modals.js`、`NodeMind/wwwroot/js/exporter.js`、`NodeMind/wwwroot/js/i18n.js`。輸出精簡的修改計畫與受影響函式清單後再開始編輯。
+> 2. **不更動資料庫結構：** 此輪 7 項改動原則上皆無需新增 EF Core Migration，請保留既有 `InitialCreate` 與 `AddRoutingNestedViewportAndProfile` 及現有後端安全防護機制（Argon2id、策略 B 單裝置登入、單裝置註冊、防 XSS/CSRF）。
+> 3. **保持模組一致性：** 所有新增/異動文字同步寫入 `i18n.js`（`zh-TW` 與 `en-US`）並支援深/亮色 CSS 變數；修改完成後**必須執行全專案 `wwwroot/js/*.js` 跨檔 `import`/`export` 靜態檢查**，確保 0 缺失匯出錯誤。
+> 4. **不破壞既有行為：** 維持不自動儲存（僅手動儲存 + 離開提醒）、Undo/Redo 歷史紀錄、自訂右鍵選單與 `Revision` 樂觀鎖。
+
+---
+
+## 一、7 項改動規格明細
+
+### 1. `Shift` + 滾輪左右平移畫布
+- 在 `canvas.js` 的 `wheel` 事件處理中加入明確分支：
+  - `e.ctrlKey`（或 `e.metaKey`）：維持既有以游標為中心的畫布縮放（`e.preventDefault()`）。
+  - `e.shiftKey`（且未按 `Ctrl`）：執行**水平左右平移畫布**（`e.preventDefault()`，避免瀏覽器觸發原生橫向捲動或返回上一頁）。
+  - **跨瀏覽器 Delta 處理：** 部分 Windows/Chromium 環境按住 `Shift` 滾輪時會自動把垂直值移入 `e.deltaX`，部分環境仍留在 `e.deltaY`。請統一取主軸增量：`const delta = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY;`，並依專案現行滾輪方向慣例平移 `viewport.x`（同步支援觸控板原生橫向滾動 `deltaX`）。
+- 檢查並確保 `Shift` 左右平移在**編輯模式、檢視模式與公開分享頁 (`/share/{shareToken}`)** 皆可使用。
+
+---
+
+### 2. 編輯模式「群組容器專注模式」（平滑放大直接編輯）
+- 目標：在編輯模式下能順暢直接編輯容器內部，而非生硬切換或只能看小圖。
+- **操作入口：**
+  - 選取群組容器時的環繞動作列、右鍵選單，提供明確的「**專注編輯容器（進入內部）**」按鈕（與「**容器屬性設定**」開啟 Modal 區分清楚；雙擊容器在編輯模式下預設直接進入專注編輯）。
+- **專注模式行為與視覺：**
+  - **平滑放大轉場：** 啟動時透過短暫 CSS/RAF 緩動（約 180–260ms，尊重 `prefers-reduced-motion`）將視角平滑放大對齊該容器範圍，並切換 `currentScopeParentId = container.id` 至該容器的獨立本地座標系。
+  - **專注視覺框與退出機制：**
+    - 畫布上方麵包屑列切換為清楚的專注狀態指示（例如：`專注編輯中：根畫布 / 外層 / 目標容器`），並提供醒目的「**退出專注 / 返回上一層**」按鈕（同時支援 `Alt + ←`；當目前沒有進行新增/連線工具且無彈窗開啟時，`Esc` 亦可返回上一層）。
+    - 專注模式內可使用完整 1:1 編輯工具：格線吸附、鼠標預覽新增節點/容器/圖片、彈性連線、右鍵選單、Undo/Redo、縮放與 `Shift` 平移。
+    - 記住每一層的 `viewport`（進入時復原上次位置/縮放，初次進入自動 Fit View 至子節點包圍盒或置中留白；退出回到父層時，容器外部尺寸不變，且框內縮圖立即更新反映最新內容）。
+    - 專注模式下可於外圍邊框顯示柔和的專注標示框，或顯示「容器設定」快捷鈕以便直接修改此容器本身的標題/配色/邊框/內部備註，而不必先退出再點開 Modal。
+
+---
+
+### 3. 群組容器直接檢視（雙擊展開）與無限制放大穿透（解決多層看不到）
+- 目標：層數很多時，使用者仍能透過「雙擊展開」與「不斷放大」一路清楚往內層看，不會因為寫死 2 層深度上限而變空白或模糊。
+- **雙擊展開規則：**
+  - **檢視模式與公開分享頁 (`/share/{shareToken}`)：**
+    - 雙擊**收起中**的容器（`IsCollapsed == true`）：直接原地展開（`IsCollapsed = false`），在**不改變容器外部 `Width`/`Height`** 的前提下，框內以純 SVG 向量顯示子流程縮圖。
+    - 雙擊**已展開**的容器：進一步放大專注進入該層內部（或顯示清晰提示與角標可一鍵收合回普通節點外觀）；此檢視展開狀態於檢視模式下僅影響前端顯示，不標記 `isDirty` 亦不觸發存檔提醒。
+  - **編輯模式：** 單擊容器右上/角落的層級徽章切換「原地展開/收起縮圖」（會影響 `IsCollapsed` 並標記 `isDirty`）；雙擊容器進入第 2 點的「專注編輯模式」（並視需要提供選項或保持「雙擊進入、點角標開關縮圖」不衝突）。
+- **取消寫死 2 層限制 → 改用「螢幕像素大小 LOD（Level-of-Detail）」：**
+  - 在 `canvas.js` 的嵌套縮圖渲染中，將原本寫死的固定深度上限（例如 `depth >= 2`）改為**動態螢幕像素門檻**（搭配安全防爆上限如 `depth <= 12` 與循環偵測）：
+    - 計算該容器在**當前所有外層縮放與畫布 `zoom` 乘積後的實際螢幕寬高 `(screenW, screenH)`**：
+      - 任一邊小於 `40px`：僅顯示精簡層級徽章/子節點數量。
+      - `40px` 至 `119px`：繪製簡化子節點輪廓與主要連線（略過微小文字與標籤避免糊成一團與拖慢效能）。
+      - `120px` 以上：完整向量渲染子節點文字、邊框、圖片、連線與箭頭，並繼續遞迴評估更內層的子容器。
+- **連續放大自動升格（Seamless Zoom Dive-In，避免浮點數失真）：**
+  - 在檢視模式、公開頁（以及編輯模式選擇性或純靠放大時）使用 `Ctrl + 滾輪` 持續放大，當某個**游標下的已展開容器**佔據視窗寬或高超過門檻（例如約 `80%` 以上且 `viewport.zoom` 明顯偏高，如 `> 3.5`）時，**自動將畫布 Scope 順暢推進該容器內部**（重新以該容器為本地座標基準、將 `zoom` 正規化回約 `1.0` 左右，維持視覺畫面連續不跳動），即可一層層不斷往內放大檢視！
+  - 反之，在子層持續縮小至 `viewport.zoom` 低於門檻（如 `< 0.35`）且父層存在時，自動平滑退回上一層並對齊該容器畫面。
+  - *防誤觸保護：* 加入短暫冷卻（cooldown，約 250ms）避免在邊界反覆跳層，且編輯模式若正在拖曳物件/拉線期間暫停自動換層，確保拖曳穩定。
+
+---
+
+### 4. 頂部 `nav` 整併：把「儲存、下載、編輯/檢視」放在同一區塊
+- 檢查 `Views/Home/Index.cshtml`（及 `Share.cshtml` 保持一致風格）與 `wwwroot/css/theme.css`，目前頂部導覽列過長。
+- 請將 **編輯 / 檢視模式切換、手動儲存（含未儲存圓點與 `Ctrl+S`）、下載複合按鈕（含下拉箭頭 JSON / SVG）** 整合成**單一緊湊的工具群組區塊**（例如 `.nav-work-cluster`，使用圓角外框、相鄰 `gap: 0` 或極小內距與 `1px` 細分隔線）：
+  - 建議順序（同一區塊內）：`[ 編輯 / 檢視分段切換 | 儲存 | 下載 ▾ ]`（視覺上清楚歸類為「工作區狀態與輸出」）。
+  - 縮減冗餘文字與寬大內距（padding），`儲存` 在未修改時維持低調icon+短字，有未儲存變更 (`isDirty == true`) 時高亮並顯示未儲存圓點；`下載 ▾` 整合為單一緊湊下拉分裂按鈕。
+  - 在較窄螢幕寬度（例如 `< 1280px` 或 `< 1024px`）自動收合次要按鈕文字僅保留圖示（仍保有 `title` / `aria-label` i18n 提示），確保頂部 `nav` 單列不換行、不爆版、不遮蔽右側帳號與大綱開關。
+  - `Share.cshtml` 僅呈現唯讀可用的「下載 ▾」區塊，維持視覺一致。
+
+---
+
+### 5. 直角折線（`orthogonal`）：冗餘控制點平化自動消失 + 距離貼齊（`Ctrl` 反致能）
+- 修改 `geometry.js` 與 `canvas.js` 針對 `CurveType === 'orthogonal'` 的路徑邏輯：
+  1. **共線 / 重疊控制點自動簡化（`simplifyOrthogonalWaypoints`）：**
+     - 撰寫並匯出共用函式 `simplifyOrthogonalWaypoints(points, tolerance = 3)`（`points` 包含 `[startPoint, ...waypoints, endPoint]`），處理流程：
+       - 移除距離相鄰點小於 `tolerance` 的重複/幾乎重疊點。
+       - 連續三點 `(A, B, C)` 若幾乎垂直共線（`|A.x - B.x| <= tolerance && |B.x - C.x| <= tolerance`）或幾乎水平共線（`|A.y - B.y| <= tolerance && |B.y - C.y| <= tolerance`），**自動移除中間冗餘點 `B`**，避免使用者每次微調或拉直折線後控制點無限累積！
+       - 同步支援正交折線由「單點拖曳產生的 0 長度階梯」或「兩點拉平後變成一直線」的情境；重覆迭代直到無可簡化點，只回傳精簡後的內部 `waypoints` 陣列。
+     - **互動時機：** 拖曳中先以輔助線/預覽呈現被拉平的效果（**不要在 `pointermove` 當下刪掉使用者正抓著的把手**以免游標失焦跳掉）；於 **`pointerup` 釋放時**執行 `simplifyOrthogonalWaypoints` 清理冗餘點、更新 `edge.waypoints`、寫入一次 Undo/Redo 快照並標記 `isDirty = true`。
+     - 若某條連線簡化後 `waypoints` 變為空陣列，存回 `null` 或 `[]`，自然回到乾淨的預設正交自動繞線（若與原本路徑一致）。
+  2. **距離夠近自動貼齊（與 `Ctrl` 反致能）：**
+     - **預設（未按住 `Ctrl`）：** 拖曳直角折線控制點（或正交線段）時，啟用**磁吸共線對齊**。以**螢幕空間固定容差**換算為畫布座標（例如 `snapThreshold = 10 / viewport.zoom`，避免放大太難貼或縮小吸太遠）：
+       - 檢查當前拖曳點是否接近前一點、後一點、來源錨點或目標錨點的 `x` 或 `y` 軸（亦可考慮與相鄰轉折平行）。
+       - 若距離在門檻內，自動將 `x` 及/或 `y` **精準吸附至完全相等的軸線座標**，並繪製一條低調的虛線對齊輔助線（Alignment Guide）；放開後該冗餘點就會被上述簡化邏輯乾淨消除！
+     - **按住 `Ctrl` 時（反致能）：** **暫停**格線吸附與磁吸共線對齊，允許像素級自由微調偏移（若使用者刻意要拉出小階梯轉折，按住 `Ctrl` 就不會被強制貼齊吸平）。
+
+---
+
+### 6. 按住 `Shift` 鍵快速以 45° 倍數擺放連線
+- 修改 `geometry.js` 與 `canvas.js`，新增並匯出共用函式 `snapAngleTo45Degrees(origin, target)`：
+  - 計算向量 `(dx, dy) = (target.x - origin.x, target.y - origin.y)` 與長度 `r = Math.hypot(dx, dy)`。
+  - 若 `r > 0`，將角度 `Math.atan2(dy, dx)` 四捨五入至最近的 `Math.PI / 4`（`0°, 45°, 90°, 135°, 180°, -135°, -90°, -45°`），回傳 `(origin.x + r * Math.cos(snapped), origin.y + r * Math.sin(snapped))` 及角度數值（供顯示小提示）。
+- **套用場景（拖曳中按住 `Shift` 即生效）：**
+  1. **拉出新連線預覽時：** 固定來源錨點為 `origin`，游標連線方向鎖定為 45° 倍數（若游標吸附進目標節點邊界錨點時，保留目標錨點吸附優先或標示清楚）。
+  2. **拖曳 `straight`（多段直線）或 `bezier` 控制點 / 自由端點時：** 以相鄰的前一固定點（或來源錨點）作為 `origin`，將控制點鎖定於 45° 倍數射線上。
+  3. **視覺回饋：** 按住 `Shift` 角度鎖定期間，在游標附近顯示小型角度膠囊提示（如 `45°`、`90°`、`135°`）。
+- **重要避坑：** 啟用 `Shift` 45° 鎖定期間，**切勿再分別對 `x` 與 `y` 獨立執行格線四捨五入**（否則在 `20px` 等矩形格線上容易破壞精準 45° 斜率）；若需要量化距離，應沿著鎖定方向量化半徑 `r`，或直接保留游標射線長度。
+- 對於 `orthogonal`（直角折線），因本身受限於 90° 正交規則，維持 0°/90° 即可。
+
+---
+
+### 7. 頂部 `nav` 圖表區塊重排：「新增」放圖正左邊、「圖設定」放圖正右邊，相貼整理
+- 修改 `Views/Home/Index.cshtml` 與 `wwwroot/css/theme.css`：
+  - 將圖表選擇器區域改造成**緊密相貼的一體化群組容器**（`.nav-diagram-cluster`，`display: inline-flex; align-items: stretch; gap: 0;`）：
+    - **正左邊：** **新增圖** 按鈕（外框僅左側圓角，右側平直與選擇器相貼）。
+    - **中間：** **圖選擇器下拉選單**（左右皆平直，共用 `1px` 內分隔邊線不出現雙倍粗框）。
+    - **正右邊：** **圖設定（重新命名 / 格線 / 背景）** 按鈕（外框僅右側圓角，左側平直與選擇器相貼）。
+  - 其餘圖表相關次要操作（複製圖、權限與公開分享、刪除圖）請緊湊排列在該群組旁，或整理成單顆「更多 `⋯`」下拉按鈕以配合第 4 點縮減整個頂部 `nav` 長度（若保留於外側，請確認寬度足夠且在 1280px 螢幕下不換行）。
+  - 確保在無任何圖表或權限為 `Viewer` 時：新增仍可依權限操作，圖設定正確 disabled 或轉為唯讀圖資訊檢視，且整個群組的邊框與圓角視覺不斷裂。
+
+---
+
+## 二、驗證與自檢清單
+
+完成後請實際執行測試並逐項回報：
+- [ ] 全專案 `wwwroot/js/*.js` 跨檔 `import` / `export` 靜態檢查通過（0 錯誤），`dotnet build` 無錯誤與警告。
+- [ ] `Shift + 滾輪` 在編輯、檢視與公開分享頁皆能順暢左右平移，不觸發瀏覽器原生捲動；`Ctrl + 滾輪` 縮放依舊正常。
+- [ ] 編輯模式進入群組容器「專注模式」平滑放大至 1:1 獨立座標編輯，麵包屑與退出按鈕 / `Alt+←` / `Esc` 正常返回，退出後外部容器尺寸不變且縮圖即時更新。
+- [ ] 檢視模式與公開分享頁雙擊容器可展開/收起，且連續 `Ctrl + 滾輪` 放大多層嵌套（實測至少 4 層）能依螢幕像素 LOD 逐層清晰顯示並無縫推進 Scope，縮小可退回父層，不會卡頓或失真。
+- [ ] 頂部 `nav` 成功精簡為單列不換行：左側緊湊呈現 `[新增圖 | 圖選擇器 ▾ | 圖設定]` 相貼群組，另一區整合呈現 `[編輯/檢視 | 儲存 | 下載 ▾]` 同區塊群組，並在 1280px / 1440px 寬度下視覺乾淨不爆版。
+- [ ] 直角折線新增點被拖到共線或重疊處，**於放開滑鼠後自動消除冗餘點**；預設靠近軸線有磁吸貼齊與虛線對齊輔助，**按住 `Ctrl` 時確實反致能取消貼齊與格線吸附**。
+- [ ] 拉新連線預覽與拖曳直線/曲線控制點時，按住 `Shift` 確實鎖定為 45° 倍數並顯示角度提示，且與 `Shift + 滾輪` 平移互不干擾。
+- [ ] `zh-TW` / `en-US` 雙語系與深/亮色主題下所有新 UI（專注列、角度提示、相貼群組、精簡 nav）樣式皆正常。
+""""""
+
+
+
+
+
+
+

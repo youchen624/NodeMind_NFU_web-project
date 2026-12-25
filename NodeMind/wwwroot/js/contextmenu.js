@@ -219,7 +219,7 @@ export class ContextMenuManager {
         const items = [];
         if (isContainer) {
             items.push(
-                { icon: '↗', label: t('ctx.enterContainer'), shortcut: 'DblClick', action: () => this.canvas.enterScopeAndFitIfNeeded(nodeId) },
+                { icon: '↗', label: t('ctx.focusEditContainer'), shortcut: 'DblClick', action: () => this.canvas.enterScopeAndFitIfNeeded(nodeId, { animate: true }) },
                 { icon: '▣', label: node.isCollapsed ? t('ring.expandPreview') : t('ring.collapsePreview'), action: () => this.canvas.toggleContainerCollapse(nodeId) },
                 { icon: '+', label: t('ctx.addChildInside'), action: () => this.canvas.addChildToContainer(nodeId) },
                 { sep: true }
@@ -227,7 +227,7 @@ export class ContextMenuManager {
         }
 
         items.push(
-            { icon: '✎', label: t('ctx.editProps'), action: () => this.actions.openNodeModal(nodeId) },
+            { icon: '✎', label: isContainer ? t('ctx.containerSettings') : t('ctx.editProps'), action: () => this.actions.openNodeModal(nodeId) },
             { icon: '📝', label: t('ctx.editContent'), action: () => this.actions.openNodeModal(nodeId, { focusContent: true }) },
             { icon: '⤤', label: t('ctx.connectFromHere'), action: () => this.canvas.startEdgeFromNode(nodeId) },
             { sep: true },
