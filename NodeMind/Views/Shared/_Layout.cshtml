@@ -3,6 +3,7 @@
 @{
     var tokens = Antiforgery.GetAndStoreTokens(Context);
     var pageTitle = ViewData["Title"] as string ?? "圖網 NodeMind";
+    var bodyClass = ViewData["BodyClass"] as string ?? "nm-scroll-page";
     var isAuthenticated = User.Identity?.IsAuthenticated == true;
     var jsModules = new[]
     {
@@ -45,7 +46,7 @@
         })();
     </script>
 </head>
-<body data-authenticated="@(isAuthenticated ? "true" : "false")">
+<body class="@bodyClass" data-authenticated="@(isAuthenticated ? "true" : "false")">
     @RenderBody()
     <div id="toast-container" class="nm-toast-container" aria-live="polite"></div>
     @if (isAuthenticated)

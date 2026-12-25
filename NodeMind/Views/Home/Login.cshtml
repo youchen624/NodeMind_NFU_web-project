@@ -41,20 +41,25 @@
         <!-- Legacy Password Login (only shown when Auth:AllowLegacyPasswordLogin == true) -->
         <div id="legacy-login-wrap" hidden>
             <div class="nm-auth-divider"><span data-i18n="auth.legacyOr">或使用舊版帳密登入</span></div>
-            <div id="auth-takeover-box" style="margin-bottom:14px;" hidden>
-                <button type="button" class="nm-btn nm-btn-danger nm-btn-block" id="btn-force-takeover" data-i18n="auth.forceTakeoverBtn">強制登出舊裝置並登入</button>
-            </div>
-            <form id="login-form" class="nm-form" novalidate>
-                <div class="nm-field">
-                    <label for="login-identifier" data-i18n="auth.identifier">帳號或電子郵件</label>
-                    <input id="login-identifier" name="identifier" type="text" class="nm-input" required autocomplete="username" />
+            <details class="nm-legacy-details" id="legacy-login-details">
+                <summary class="nm-legacy-summary" data-i18n="auth.legacySummary">使用既有本地帳號登入（供綁定 Google 使用）</summary>
+                <div class="nm-legacy-body">
+                    <div id="auth-takeover-box" style="margin-bottom:14px;" hidden>
+                        <button type="button" class="nm-btn nm-btn-danger nm-btn-block" id="btn-force-takeover" data-i18n="auth.forceTakeoverBtn">強制登出舊裝置並登入</button>
+                    </div>
+                    <form id="login-form" class="nm-form" novalidate>
+                        <div class="nm-field">
+                            <label for="login-identifier" data-i18n="auth.identifier">帳號或電子郵件</label>
+                            <input id="login-identifier" name="identifier" type="text" class="nm-input" required autocomplete="username" />
+                        </div>
+                        <div class="nm-field">
+                            <label for="login-password" data-i18n="auth.password">密碼</label>
+                            <input id="login-password" name="password" type="password" class="nm-input" required autocomplete="current-password" />
+                        </div>
+                        <button type="submit" class="nm-btn nm-btn-primary nm-btn-block" id="btn-login-submit" data-i18n="auth.loginBtn">登入</button>
+                    </form>
                 </div>
-                <div class="nm-field">
-                    <label for="login-password" data-i18n="auth.password">密碼</label>
-                    <input id="login-password" name="password" type="password" class="nm-input" required autocomplete="current-password" />
-                </div>
-                <button type="submit" class="nm-btn nm-btn-primary nm-btn-block" id="btn-login-submit" data-i18n="auth.loginBtn">登入</button>
-            </form>
+            </details>
         </div>
 
         <div class="nm-auth-footer">

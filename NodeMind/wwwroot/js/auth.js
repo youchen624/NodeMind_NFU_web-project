@@ -39,6 +39,8 @@ function clearError() {
     if (takeoverBox) takeoverBox.hidden = true;
 }
 
+let authConfig = { googleConfigured: true, allowLegacyPasswordLogin: false };
+
 function renderUrlErrorBanner() {
     const params = new URLSearchParams(window.location.search);
     const err = params.get('error');
@@ -53,7 +55,12 @@ function renderUrlErrorBanner() {
     } else if (err === 'google_not_configured') {
         showError(t('auth.googleNotConfigured'));
     } else if (err === 'google_email_conflict') {
-        showError(t('auth.googleEmailConflict'));
+        const legacyEnabled = Boolean(authConfig.allowLegacyPasswordLogin);
+        showError(legacyEnabled ? t('auth.googleEmailConflictLegacy') : t('auth.googleEmailConflictNoLegacy'));
+        if (legacyEnabled) {
+            const details = document.getElementById('legacy-login-details');
+            if (details) details.open = true;
+        }
     } else if (err === 'google_auth_failed') {
         showError(t('auth.googleAuthFailed'));
     }
@@ -63,9 +70,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     applyI18n(document);
     initThemeToggle();
     initLangToggle();
-    renderUrlErrorBanner();
 
-    onLangChange(() => renderUrlErrorBanner());
+    onLangChange(() => {
+        renderUrlErrorBanner();
+        const warnBox = document.getElementById('auth-config-warn');
+        if (warnBox && !warnBox.hidden) {
+            warnBox.textContent = t('auth.googleNotConfigured');
+        }
+    });
 
     // Preserve returnUrl on Google login button
     const params = new URLSearchParams(window.location.search);
@@ -75,11 +87,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         googleBtn.href = `/api/auth/google/login?returnUrl=${encodeURIComponent(ret)}`;
     }
 
-    // Fetch backend auth configuration (never crashes when Google ClientId/Secret not set)
+    // Fetch backend auth configuration FIRST so conflict messages match real legacy-login availability
     try {
         const cfg = await apiRequest('/api/auth/config', { skipAuthRedirect: true });
+        if (cfg) {
+            authConfig = {
+                googleConfigured: Boolean(cfg.googleConfigured),
+                allowLegacyPasswordLogin: Boolean(cfg.allowLegacyPasswordLogin)
+            };
+        }
         const warnBox = document.getElementById('auth-config-warn');
-        if (cfg && !cfg.googleConfigured) {
+        if (!authConfig.googleConfigured) {
             if (warnBox) {
                 warnBox.textContent = t('auth.googleNotConfigured');
                 warnBox.hidden = false;
@@ -93,11 +111,13 @@ document.addEventListener('DOMContentLoaded', async () => {
                 });
             }
         }
-        if (cfg?.allowLegacyPasswordLogin) {
+        if (authConfig.allowLegacyPasswordLogin) {
             const legacyWrap = document.getElementById('legacy-login-wrap');
             if (legacyWrap) legacyWrap.hidden = false;
         }
     } catch {}
+
+    renderUrlErrorBanner();
 
     const loginForm = document.getElementById('login-form');
     if (loginForm) {

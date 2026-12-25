@@ -51,7 +51,15 @@
   AUTHENTICATION__GOOGLE__CLIENTSECRET=your-google-client-secret
   AUTH__ALLOWLEGACYPASSWORDLOGIN=false
   ```
-- **舊帳號過渡開關：** `Auth:AllowLegacyPasswordLogin` 預設為 `false`；若需讓既有本地帳號登入並於 `/profile` 手動點擊「立即綁定 Google 帳戶」，可暫時設為 `true`。
+- **舊帳號過渡開關：** `Auth:AllowLegacyPasswordLogin` 預設為 `false`；若既有未綁定本地帳號需遷移至 Google 綁定，管理員可暫時設為 `true`，使用者即可於 `/login` 展開「使用既有本地帳號登入（供綁定 Google 使用）」完成登入後至 `/profile` 綁定 Google。
+- **測試階段重置舊本地測試帳號：** 若本機測試時遇到 Email 與舊本地測試帳號衝突，且不需保留舊測試資料，可依外鍵順序於 LocalDB 清空測試資料表後再重新以 Google 首次登入建立帳號：
+  ```sql
+  DELETE FROM DiagramPermissions;
+  DELETE FROM DiagramEdges;
+  DELETE FROM DiagramNodes;
+  DELETE FROM Diagrams;
+  DELETE FROM Users;
+  ```
 
 ---
 

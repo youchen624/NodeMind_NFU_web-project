@@ -3,6 +3,16 @@ import { t } from './i18n.js';
 
 const STORAGE_KEY = 'nodemind.hintsCollapsed';
 
+function isValidDomElement(el) {
+    return Boolean(
+        el &&
+        typeof el === 'object' &&
+        el.nodeType === 1 &&
+        el.classList &&
+        typeof el.classList.add === 'function'
+    );
+}
+
 function readCollapseMap() {
     try {
         const raw = localStorage.getItem(STORAGE_KEY);
@@ -36,25 +46,40 @@ export function setHintCollapsed(hintId = 'global', collapsed = true) {
  * "Collapse" button and collapses into a compact corner circular `i` button persisted in localStorage.
  */
 export class CollapsibleHintController {
-    constructor(pillEl, { hintId = 'workspace-status' } = {}) {
-        this.pillEl = pillEl;
-        this.hintId = hintId;
+    constructor(pillElOrOptions, options = {}) {
+        let targetEl = pillElOrOptions;
+        let opts = options || {};
+
+        // Accept both (pillEl, { hintId, mountParent }) and ({ container, hintId, mountParent })
+        if (!isValidDomElement(targetEl) && targetEl && typeof targetEl === 'object' && 'container' in targetEl) {
+            opts = { ...targetEl, ...opts };
+            targetEl = targetEl.container;
+        }
+
+        this.pillEl = isValidDomElement(targetEl) ? targetEl : null;
+        this.mountParent = isValidDomElement(opts.mountParent) ? opts.mountParent : null;
+        this.hintId = opts.hintId || 'workspace-status';
         this.textSpan = null;
         this.collapseBtn = null;
         this.infoBtn = null;
-        this.collapsed = isHintCollapsed(hintId);
+        this.collapsed = isHintCollapsed(this.hintId);
 
-        if (this.pillEl) {
-            this.build();
+        if (!this.pillEl) {
+            console.warn('[NodeMind] CollapsibleHintController: invalid target element, skipping initialization.', pillElOrOptions);
+            return;
         }
+
+        this.build();
     }
 
     build() {
+        if (!isValidDomElement(this.pillEl)) return;
+
         this.pillEl.classList.add('nm-hint-pill-enhanced');
         this.pillEl.replaceChildren();
 
         this.textSpan = document.createElement('span');
-        this.textSpan.className = 'nm-hint-pill-text';
+        this.textSpan.className = 'nm-hint-text nm-hint-pill-text';
 
         this.collapseBtn = document.createElement('button');
         this.collapseBtn.type = 'button';
@@ -67,7 +92,7 @@ export class CollapsibleHintController {
 
         this.pillEl.append(this.textSpan, this.collapseBtn);
 
-        // Compact corner circular 'i' trigger button placed right beside the pill in the workspace
+        // Compact corner circular 'i' trigger button placed in mountParent or pill's parentElement
         this.infoBtn = document.createElement('button');
         this.infoBtn.type = 'button';
         this.infoBtn.className = 'nm-hint-info-fab';
@@ -78,7 +103,8 @@ export class CollapsibleHintController {
             this.setCollapsed(false);
         });
 
-        this.pillEl.parentElement?.appendChild(this.infoBtn);
+        const host = this.mountParent || this.pillEl.parentElement;
+        host?.appendChild(this.infoBtn);
         this.refreshLabels();
         this.applyState();
     }
@@ -97,6 +123,8 @@ export class CollapsibleHintController {
     setText(text) {
         if (this.textSpan) {
             this.textSpan.textContent = text;
+        } else if (this.pillEl) {
+            this.pillEl.textContent = text;
         }
         this.refreshLabels();
     }

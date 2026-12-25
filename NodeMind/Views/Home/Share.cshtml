@@ -2,6 +2,7 @@
     var shareToken = ViewData["ShareToken"] as string ?? "";
     var found = (bool)(ViewData["ShareFound"] ?? false);
     ViewData["Title"] = $"{ViewData["DiagramTitle"]} - 圖網 NodeMind";
+    ViewData["BodyClass"] = found ? "nm-canvas-page" : "nm-scroll-page";
 }
 
 <div id="app-shell" class="nm-app-shell" data-page="share" data-share-token="@shareToken">

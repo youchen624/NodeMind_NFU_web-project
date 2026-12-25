@@ -106,7 +106,8 @@ public class AuthController : ControllerBase
             bool emailExists = await _db.Users.AnyAsync(u => u.Email == googleEmail);
             if (emailExists)
             {
-                return Redirect("/login?error=google_email_conflict");
+                string legacyFlag = _googleOptions.AllowLegacyPasswordLogin ? "1" : "0";
+                return Redirect($"/login?error=google_email_conflict&legacy={legacyFlag}");
             }
 
             string generatedUsername = await GenerateUniqueUsernameAsync(googleEmail, googleName);

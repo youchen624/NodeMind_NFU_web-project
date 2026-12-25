@@ -821,3 +821,145 @@ contextmenu.js:5 Uncaught SyntaxError: The requested module './geometry.js' does
 - 說明太長時隱藏後續 避免過長導致排版亂掉(目前在列表有遇到此問題)
 17. 全域 建立副本的功能文本 不再寫"複製" 而是"建立副本" Duplicate
 18. 登入改成透過Google登入 每一帳號需要綁定Google 透過此方式避免多重註冊
+```
+
+
+
+
+
+
+
+
+
+
+
+
+```
+1. 首頁需要可以向下滑動/滾動
+2. 展示功能左上角三顏色異常 內容(固定劇本)可以更詳細 更細緻
+3. 已有帳號之使用者無法使用問題""此 Google 帳戶的電子郵件已對應既有本地帳號。請先使用原帳號登入並至個人資料頁手動綁定 Google。"" 但只有Google登入
+我覺得可以清除資料庫 讓我可以重新註冊 因為現在只是測試過程
+```
+""""""
+# 修復與強化指令：圖網 NodeMind（首頁滾動、演示劇本細化、Google 登入提示矛盾）
+
+請在**現有** `NodeMind` 專案上完成以下 3 項修正與體驗升級。
+
+> **執行原則：**
+> 1. **先讀檔確認確切根因再修改：** 動工前請先完整讀取 `NodeMind/Views/Shared/_Layout.cshtml`、`NodeMind/Views/Home/Landing.cshtml`、`NodeMind/Views/Home/Login.cshtml`、`NodeMind/wwwroot/css/theme.css`、`NodeMind/wwwroot/js/landing.js`、`NodeMind/wwwroot/js/auth.js`、`NodeMind/wwwroot/js/i18n.js`、`NodeMind/Controllers/AuthController.cs`、`NodeMind/Options/SecurityOptions.cs` 與 `NodeMind/appsettings*.json`，輸出精簡的「根因分析與修改清單」後再開始改檔。
+> 2. **不更動資料庫 Schema：** 不新增或修改既有 EF Core Migration；維持現有安全機制（Google `sub` 唯一綁定、策略 B 單裝置登入、CSRF/XSS 防護、圖片 Magic Bytes 驗證與禁傳 SVG）。
+> 3. **雙語系與雙主題：** 所有新增文字、劇本旁白字幕、按鈕提示與錯誤訊息皆須寫入 `wwwroot/js/i18n.js`（`zh-TW` / `en-US`）並完整相容深/亮色 CSS Variables。
+
+---
+
+## 一、修復首頁 `/` 無法向下滑動 / 滾動
+
+1. **排查滾動鎖死來源：**
+   - 檢查 `theme.css` 與 `_Layout.cshtml` 中是否有全域的 `html, body { height: 100%; overflow: hidden; }`、`position: fixed` 外層容器，或 `Landing.cshtml` 內的 `overflow: hidden` / `height: 100vh` / `touch-action: none` 阻止了垂直滾動。
+2. **將「鎖定全螢幕畫布」嚴格限定於編輯器與分享頁：**
+   - 改以頁面專屬 class 區分（例如 `body.nm-canvas-page` 套用 `height: 100dvh; overflow: hidden;`；`body.nm-scroll-page` 套用於 `/` 首頁、`/diagrams`、`/profile`、`/login`，設定 `min-height: 100dvh; height: auto; overflow-x: hidden; overflow-y: auto;`）。
+   - 確認 `html` 本身不要設定 `overflow: hidden` 或寫死 `height: 100%`（或僅在有 `body.nm-canvas-page` 時用 `:has()` 或對應 class 鎖定）。
+3. **驗證細節：**
+   - 確認桌機（滑鼠滾輪 / 捲軸 / `PageDown`）與手機觸控（`360px` / `390px` / `430px`）皆能從 Hero 一路順暢滑到底部頁尾。
+   - 若頂部 `nav` 為 `sticky` 或 `fixed`，錨點跳轉（例如「預覽互動演示」）須加上 `scroll-margin-top` 避免區塊標題被 `nav` 遮住；確認頁尾不被截斷且沒有產生多餘的水平捲軸。
+
+---
+
+## 二、修復演示窗左上角三顏色異常，並全面細化固定劇本演示動畫
+
+### A. 修復展示窗左上角三個視窗圓點顏色異常
+- 檢查 `Landing.cshtml` 與 `theme.css`（及 `landing.js`）中演示視窗標題列左上角三個圓點的 HTML/SVG 結構與 CSS 規則，確認並回報確切異常原因（例如：未定義變數、深/亮主題覆蓋、通用選擇器污染或尺寸壓縮變形）。
+- 以明確且穩定的樣式修正：
+  - 固定正圓尺寸（例如 `width: 11px; height: 11px; flex: 0 0 11px; border-radius: 50%; display: inline-block; padding: 0; border: 1px solid rgba(0,0,0,0.12);`），不可受外部 `span` / `button` 樣式干擾。
+  - 明確指定標準色彩（紅 `#ff5f57`、黃 `#febc2e`、綠 `#28c840`），深色與亮色模式下皆保持清晰飽滿、辨識度一致。
+  - 確認這三個裝飾圓點加上 `aria-hidden="true"`，不會被誤判成可點擊按鈕。
+
+### B. 大幅細化 `landing.js` 固定劇本演示動畫（純 SVG + 精緻微互動）
+目前 `landing.js` 體積較小、步驟偏簡略，請升級為**更具真實產品感的 6 幕固定劇本循環演示**（範例主題：「**電商結帳系統規劃**」，所有節點文字、標籤、便利貼與字幕皆走 `i18n.js` 支援繁中 / EN）：
+
+- **模擬真實編輯器外框：** 包含精簡頂部工具條示意（模式文字大小變化、一體化 `下載 | ▾` 按鈕、深/亮主題指示、大綱鈕）、左側浮動工具圖示高亮指示（選取 `V`、節點 `N`、容器 `G`、連線 `L`、便利貼 `S`）、下方麵包屑路徑列與底部**精緻字幕說明 + 進度條**。
+- **平滑模擬游標與點擊回饋：** 自訂向量鼠標沿平滑貝茲路徑移動、懸停按鈕或錨點時觸發微高亮，點擊時產生淡出波紋圈（Ripple）。
+- **建議 6 幕劇本（節奏清楚、每幕約 3.5–5 秒，支援手動點擊切換與播放/暫停）：**
+  1. **第 1 幕 — 格線吸附與建立節點：** 點亮左側「新增節點」工具 → 鼠標帶出**半透明虛線幽靈預覽框**與小座標膠囊（如 `160, 120`）吸附格線 → 連續放置「前端商店」「API 閘道」「訂單資料庫」等節點（微彈跳進場動畫）。
+  2. **第 2 幕 — 彈性連線、正交邊段拖曳與箭頭法線對齊：** 切換至連線工具 → 游標移過節點顯示上/下/左/右錨點 → 繪製平滑貝茲曲線（`HTTPS`）與 90° 直角折線（`寫入訂單`），接著模擬游標**直接抓起直角折線的水平邊段向下拉動**，呈現**虛線對齊輔助線**與俐落垂直進場的箭頭，並加上一條輕巧的平行/自環示意。
+  3. **第 3 幕 — 群組容器與雙狀態（收起 / 展開）：** 框入「金流與驗證」容器，先以**收起狀態（等同普通節點 + 右下角子數量角標 `3`）**呈現 → 點擊展開角標後，容器**外部尺寸完全固定不變**、移除多餘「群組容器」標籤、框內以向量等比 SVG 縮圖即時顯示 3 個內部子節點與連線。
+  4. **第 4 幕 — 放大鑽取進入子層：** 模擬 `Ctrl + 滾輪` 放大進入容器內部，畫面平滑 Zoom-in 切換至該容器本地座標系，**麵包屑更新為 `根畫布 / 金流與驗證`**，清楚呈現放大的「權杖驗證」「扣款服務」「交易回寫」細節流程與連線，稍停展示後平滑退回根層級。
+  5. **第 5 幕 — 便利貼標記與字級放大：** 切換便利貼工具貼上帶折角的暖黃色便利貼（標註提醒事項，如「標記：須測逾時重試」），接著對重點節點示範 **`A+` 放大標題字級**（節點文字清楚變大且不裁切）。
+  6. **第 6 幕 — 主題切換、大綱高亮與匯出預覽：** 演示右鍵/大綱抽屜滑出顯示 **節點 / 連線** 雙分頁並懸停高亮對應連線；切換一次**深色 ↔ 亮色模式**預覽；最後點擊合一型 **`下載 | ▾`** 展開 `PNG（預設）/ SVG / JSON` 選單，動畫中讓**便利貼短暫半透明淡出並浮現徽章「PNG/SVG 自動排除便利貼，JSON 完整保留」**。
+- **互動控制與無障礙：**
+  - 標題列/下方提供：**上一步、播放/暫停、下一步**、6 個可點擊幕次標籤與每幕平滑進度條；使用者手動切換幕次時重置該幕計時。
+  - 若系統啟用 `prefers-reduced-motion: reduce`，預設停留在內容完整的靜態架構幕（第 3 或第 6 幕），使用者仍可手動點擊切換每一幕。
+  - 所有 SVG `<text>` 必須注意中英文寬度，避免文字超出節點框或壓到箭頭；手機寬度（`<= 768px`）下演示容器等比縮放且字幕與控制列自動換行不爆版。
+
+---
+
+## 三、修正 Google 登入與既有本地帳號衝突的提示與操作死胡同
+
+目前當 `Auth:AllowLegacyPasswordLogin` 為 `false` 且 `/login` 僅提供 Google 登入時，若遇到既有未綁定 Email，系統回傳：
+> 「此 Google 帳戶的電子郵件已對應既有本地帳號。請先使用原帳號登入並至個人資料頁手動綁定 Google。」
+
+這會造成使用者「**沒有地方能輸入原帳號密碼**」的邏輯死胡同。請保留原本防止未驗證帳號劫持的安全底線，並依設定開關調整為正確、無矛盾的流程：
+
+1. **檢查 `AuthController.cs` 與 `Login.cshtml` / `auth.js` / `i18n.js`：**
+   - **當 `Auth:AllowLegacyPasswordLogin == false`（正式預設）：**
+     - 更新錯誤訊息文字（中英文），**不要**要求使用者在畫面上不存在的表單登入；改為清楚說明：「此 Google 帳戶的電子郵件已對應既有本地帳號，但目前未開放傳統密碼登入。請聯繫管理員暫時啟用過渡登入以完成綁定，或於測試環境清除舊帳號資料後再重新以 Google 登入。」
+   - **當 `Auth:AllowLegacyPasswordLogin == true`（管理員/過渡期啟用）：**
+     - 確保 `/login` 頁除了 Google 主按鈕外，有明確且可展開的「使用既有本地帳號登入（供綁定 Google 使用）」折疊區塊，讓使用者確實能夠登入後至 `/profile` 完成綁定（避免 UI 隱藏入口卻要求使用者登入）。
+   - **不破壞既有防護：** 保留「絕不未經確認就以 Email 自動覆蓋綁定未綁定本地帳號」之預設安全原則（禁止直接移除衝突檢查）。
+2. **附註說明：** 在 `README.md` 的「Google OAuth 2.0 登入與唯一綁定設定指南」簡短補一段：若測試階段需要重置舊本地測試帳號以便重新走 Google 註冊流程，可依外鍵順序清空測試資料表。
+
+---
+
+## 四、驗證與自檢清單
+
+完成後請實際執行並逐項回報：
+- [ ] 全專案 `wwwroot/js/*.js` 跨檔 `import`/`export` 靜態檢查 0 錯誤；`i18n.js` 中英 Key 完全同步無缺失；`dotnet build` 0 錯誤、0 警告。
+- [ ] 回報首頁無法滾動的**確切根因**，並確認桌面與手機（`360px` / `390px` / `430px`）下 `/` 皆可順暢向下滑動至頁尾且不產生水平捲軸；同時確認 `/editor` 與 `/share` 畫布全螢幕鎖定未受影響。
+- [ ] 回報演示窗左上角三圓點異常的**確切根因**，並確認深/亮色模式下皆為清晰正圓（紅 `#ff5f57`、黃 `#febc2e`、綠 `#28c840`）。
+- [ ] 確認 6 幕固定劇本演示動畫流暢運行（含播放/暫停、上下幕切換、雙語系切換、中英文文字不溢出框線、`prefers-reduced-motion` 可正常檢視）。
+- [ ] 確認 `Auth:AllowLegacyPasswordLogin = false` 與 `true` 兩種狀態下，遇到既有未綁定 Email 時的提示與 `/login` 畫面皆邏輯一致、不再出現操作死胡同。
+""""""
+
+
+
+
+
+
+
+""""""
+開啟 `/editor` 頁面時發生執行期錯誤，導致 `bootstrap()` 中斷、整個編輯器完全卡死無法操作：
+
+```text
+Uncaught (in promise) TypeError: Cannot read properties of undefined (reading 'add')
+    at CollapsibleHintController.build (hints.js?v=oeX6zsTsPM3VZSvh2Y4CXjLzKXwMn6dlF-TkLEO7nj0:53:31)
+    at new CollapsibleHintController (hints.js?v=oeX6zsTsPM3VZSvh2Y4CXjLzKXwMn6dlF-TkLEO7nj0:48:18)
+    at HTMLDocument.bootstrap (app.js?v=yKbeIVbKb7wFeKCU12MlVnDHxIscj3Z8G6YkiaqntOY:1119:26)
+```
+
+*(另有 `browserLink:21 [Violation] Permissions policy violation: unload is not allowed in this document.`，屬 VS 2022 Browser Link 偵錯警告，請順手確認專案自身程式碼無註冊 `unload` 監聽即可。)*
+
+請排查並修復，確保不再發生同類執行期崩潰：
+
+1. **定位確切根因：**
+   - 完整讀取 `NodeMind/wwwroot/js/hints.js`（特別是第 48–53 行 `constructor` 與 `build()`）、`NodeMind/wwwroot/js/app.js`（第 1119 行及整個 `bootstrap()` 函式），以及**全專案搜尋所有 `CollapsibleHintController` 或 `hints.js` 的引用點**（包含 `Index.cshtml`、`Share.cshtml`、`Diagrams.cshtml`、`Landing.cshtml`、`Profile.cshtml` 與所有 `wwwroot/js/*.js`）。
+   - 確認 `build()` 第 53 行第 31 字元是對哪個 `undefined` 物件呼叫 `.add(...)`（例如傳入的目標不是單一 `Element` 而導致 `.classList` 為 `undefined`、參數物件欄位名稱/順序不符、元素尚未存在、或是某個集合屬性未初始化），並回報確切根因。
+
+2. **根治修正 + 防禦隔離：**
+   - 修正 `CollapsibleHintController` 與所有呼叫端的參數介面與邏輯（若 `Share.cshtml` 等其他頁面也以相同方式呼叫，一併修好）。
+   - 在 `hints.js` 加入防禦檢查：確認目標為有效的 `Element` 且具備 `classList`（若不存在或型別不符，安全 no-op 並 `console.warn` 記錄明確訊息，不可拋出致命例外）。確認 `localStorage` 收合/展開狀態、收起成角落 `i` 按鈕與重整持久化功能皆維持正常。
+   - 在 `app.js`（及任何其他頁面入口）的 `bootstrap()` 中，將提示條這類**非核心輔助 UI** 初始化以獨立 `try / catch` 包裹，確保未來即使輔助元件異常，也不會中斷畫布、按鈕、載入圖表與登出等核心功能。
+
+3. **全面排查類似寫法與實際驗證：**
+   - 掃描 `app.js` 與其他 JS 模組內在 `bootstrap()` 呼叫的 `new ...(...)` 建構子與 DOM helper 傳參，確認沒有第二處類似的參數型別／名稱不匹配。
+   - **補充執行期驗證（光靠 `node --check` 和 import/export 檢查抓不到此 Bug）：** 請用簡單 Mock DOM 的 Node 腳本或實際開啟執行中網站的 `/editor`（以及 `/share`），驗證 `CollapsibleHintController` 建構、收起、展開、重整持久化與 `/editor` 的 `bootstrap()` 全程 **0 個 Uncaught Error / Unhandled Promise Rejection**。
+   - 同時確認 `wwwroot/js/*.js` 跨檔 `import`/`export` 靜態檢查 0 錯誤、`dotnet build NodeMind.sln --no-restore` 0 錯誤 0 警告。
+
+4. **回報內容：** 說明確切根因、修改檔案與行號、提示欄收合/展開實測結果，以及 `bootstrap()` 是否有發現其他潛在初始化地雷。
+""""""
+
+
+
+
+
+
+

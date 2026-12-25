@@ -1,5 +1,6 @@
 @{
     ViewData["Title"] = "圖網 NodeMind — SVG 規劃與心智圖工作區";
+    ViewData["BodyClass"] = "nm-scroll-page";
     var isAuthenticated = User.Identity?.IsAuthenticated == true;
 }
 
@@ -48,11 +49,11 @@
         <!-- Hero Section -->
         <section class="nm-hero">
             <div class="nm-hero-badge">
-                <span class="nm-hero-dot"></span>
-                <span data-i18n="landing.badge">純 SVG 向量引擎 · 巢狀群組鑽取 · 安全協作</span>
+                <span class="nm-hero-dot" aria-hidden="true"></span>
+                <span data-i18n="landing.badge">純向量 SVG · 分層規劃與心智圖</span>
             </div>
-            <h1 class="nm-hero-title" data-i18n="landing.heroTitle">用圖網 NodeMind，將複雜架構化繁為簡</h1>
-            <p class="nm-hero-subtitle" data-i18n="landing.heroSubtitle">專為系統架構規劃、流程設計與心智圖打造的純向量 Web 工具：支援多層容器無限放大鑽取、直角邊段自由拖曳、標記型便利貼與 PNG / SVG / JSON 一鍵輸出。</p>
+            <h1 class="nm-hero-title" data-i18n="landing.heroTitle">用結構化圖網，把複雜系統一目了然</h1>
+            <p class="nm-hero-subtitle" data-i18n="landing.heroSubtitle">無限層級群組容器鑽取、精準直角折線邊段編輯、便利貼標記與高解析 PNG / SVG / JSON 匯出，打造專注流暢的視覺化思考工作區。</p>
 
             <div class="nm-hero-cta">
                 @if (isAuthenticated)
@@ -68,147 +69,352 @@
             </div>
         </section>
 
-        <!-- Scripted Looping Pure-SVG Demo Showcase -->
+        <!-- 6-Act Scripted Interactive SVG Demo Showcase -->
         <section class="nm-demo-section" id="demo-showcase">
-            <div class="nm-demo-card">
+            <div class="nm-demo-card" id="demo-card">
+                <!-- Window Topbar with Crisp Traffic-Light Dots, Mini Editor Chrome & Playback Controls -->
                 <div class="nm-demo-topbar">
-                    <div class="nm-demo-dots">
-                        <span></span><span></span><span></span>
+                    <div class="nm-demo-window-left">
+                        <div class="nm-demo-dots" aria-hidden="true">
+                            <span class="nm-demo-dot nm-demo-dot-red"></span>
+                            <span class="nm-demo-dot nm-demo-dot-yellow"></span>
+                            <span class="nm-demo-dot nm-demo-dot-green"></span>
+                        </div>
+                        <span class="nm-demo-doc-title" id="demo-doc-title" data-i18n="landing.demoDocTitle">電商結帳系統規劃</span>
                     </div>
-                    <div class="nm-demo-caption" id="demo-step-caption" data-i18n="landing.demoStep1">幕次 1：格線吸附建立系統節點</div>
+
+                    <!-- Simulated Mini Editor Toolbar Strip -->
+                    <div class="nm-demo-mini-chrome" aria-hidden="true">
+                        <span class="nm-demo-chrome-pill" id="demo-chrome-mode">
+                            <strong data-i18n="nav.editMode">編輯</strong>
+                            <small data-i18n="nav.viewMode">檢視</small>
+                        </span>
+                        <span class="nm-demo-chrome-pill nm-demo-chrome-outline" id="demo-chrome-outline">☰</span>
+                        <span class="nm-demo-chrome-pill nm-demo-chrome-theme" id="demo-chrome-theme">☾</span>
+                        <span class="nm-demo-chrome-split" id="demo-chrome-dl">
+                            <span data-i18n="nav.download">下載</span>
+                            <span class="nm-demo-chrome-caret">▾</span>
+                        </span>
+                    </div>
+
                     <div class="nm-demo-controls">
+                        <button type="button" class="nm-icon-btn nm-demo-ctrl-btn" id="btn-demo-prev" data-i18n-title="landing.demoPrev" title="上一幕" aria-label="上一幕">
+                            <svg viewBox="0 0 16 16" width="13" height="13"><path d="M10 3.5L5.5 8 10 12.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                        </button>
                         <button type="button" class="nm-btn nm-btn-sm" id="btn-demo-toggle" data-i18n="landing.demoPause">暫停</button>
+                        <button type="button" class="nm-icon-btn nm-demo-ctrl-btn" id="btn-demo-next" data-i18n-title="landing.demoNext" title="下一幕" aria-label="下一幕">
+                            <svg viewBox="0 0 16 16" width="13" height="13"><path d="M6 3.5L10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                        </button>
                     </div>
                 </div>
 
+                <!-- Simulated Scope Breadcrumb Strip -->
+                <div class="nm-demo-crumbbar" id="demo-crumbbar" aria-hidden="true">
+                    <span class="nm-demo-crumb-root" id="demo-crumb-root" data-i18n="breadcrumb.root">根畫布</span>
+                    <span class="nm-demo-crumb-sub" id="demo-crumb-sub" hidden>
+                        <span class="nm-demo-crumb-sep">/</span>
+                        <span class="nm-demo-crumb-active" id="demo-crumb-container">金流與驗證</span>
+                    </span>
+                    <span class="nm-demo-crumb-badge" id="demo-crumb-badge" hidden>Ctrl + Wheel · 340%</span>
+                </div>
+
+                <!-- Pure SVG Canvas Stage + Simulated Mini Popovers -->
                 <div class="nm-demo-stage" id="demo-stage">
-                    <svg id="landing-demo-svg" class="nm-demo-svg" viewBox="0 0 860 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="NodeMind interactive SVG workflow preview">
+                    <svg id="landing-demo-svg" class="nm-demo-svg" viewBox="0 0 920 450" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="NodeMind 6-act interactive SVG workflow demonstration">
                         <defs>
                             <pattern id="demo-grid" width="20" height="20" patternUnits="userSpaceOnUse">
                                 <circle cx="1" cy="1" r="1.15" class="nm-grid-dot" />
                             </pattern>
-                            <marker id="demo-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                            <marker id="demo-arrow-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
                                 <path d="M 0 1.2 L 9.2 5 L 0 8.8 z" fill="var(--accent)" />
                             </marker>
-                            <marker id="demo-arrow-2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                            <marker id="demo-arrow-indigo" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
                                 <path d="M 0 1.2 L 9.2 5 L 0 8.8 z" fill="#818cf8" />
+                            </marker>
+                            <marker id="demo-arrow-emerald" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                                <path d="M 0 1.2 L 9.2 5 L 0 8.8 z" fill="#10b981" />
+                            </marker>
+                            <marker id="demo-arrow-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+                                <path d="M 0 1.2 L 9.2 5 L 0 8.8 z" fill="#94a3b8" />
                             </marker>
                         </defs>
 
-                        <rect x="0" y="0" width="860" height="420" fill="url(#demo-grid)" />
+                        <rect x="0" y="0" width="920" height="450" fill="var(--bg-canvas)" />
+                        <rect x="0" y="0" width="920" height="450" fill="url(#demo-grid)" />
 
-                        <!-- Act 2 Edges -->
-                        <g id="demo-edges" class="demo-layer">
-                            <path d="M 220 140 L 290 140 L 290 140 L 340 140" fill="none" stroke="var(--accent)" stroke-width="2.4" marker-end="url(#demo-arrow)" class="demo-edge-path" />
-                            <rect x="248" y="128" width="64" height="20" rx="5" fill="var(--edge-label-bg)" stroke="var(--accent)" stroke-width="1" />
-                            <text x="280" y="142" text-anchor="middle" fill="var(--text-primary)" font-size="11" font-weight="600">HTTPS</text>
-
-                            <path d="M 520 140 L 570 140 L 570 140 L 610 140" fill="none" stroke="#818cf8" stroke-width="2.4" marker-end="url(#demo-arrow-2)" class="demo-edge-path" />
-                            <path d="M 430 185 C 430 235, 430 245, 430 276" fill="none" stroke="var(--accent)" stroke-width="2.4" stroke-dasharray="6 4" marker-end="url(#demo-arrow)" class="demo-edge-path" />
-                        </g>
-
-                        <!-- Act 1 Core Nodes -->
-                        <g id="demo-nodes" class="demo-layer">
-                            <g id="demo-node-1" class="demo-node">
-                                <rect x="60" y="102" width="160" height="76" rx="10" fill="var(--node-default-fill)" stroke="var(--accent)" stroke-width="2.2" />
-                                <text x="140" y="145" text-anchor="middle" fill="var(--text-primary)" font-size="14" font-weight="600" id="demo-txt-1">Web 前端介面</text>
+                        <!-- Left Simulated Floating Toolbar Rail -->
+                        <g id="demo-tool-rail" transform="translate(16, 48)">
+                            <rect x="0" y="0" width="38" height="194" rx="10" fill="var(--bg-surface)" stroke="var(--border-strong)" stroke-width="1.2" />
+                            <rect id="demo-tool-highlight" x="4" y="6" width="30" height="30" rx="7" fill="var(--bg-active)" stroke="var(--accent)" stroke-width="1.2" />
+                            <!-- Select V -->
+                            <g transform="translate(10, 12)" fill="none" stroke="var(--text-primary)" stroke-width="1.5">
+                                <path d="M2 1.5l10 6-4.5 1.2-2.2 4.5-3.3-11.7z" stroke-linejoin="round" />
                             </g>
-                            <g id="demo-node-2" class="demo-node">
-                                <rect x="340" y="102" width="180" height="76" rx="10" fill="var(--node-default-fill)" stroke="var(--accent)" stroke-width="2.2" />
-                                <text x="430" y="145" text-anchor="middle" fill="var(--text-primary)" font-size="14" font-weight="600" id="demo-txt-2">API 閘道與授權</text>
+                            <!-- Add Node N -->
+                            <g transform="translate(10, 48)" fill="none" stroke="var(--text-secondary)" stroke-width="1.5">
+                                <rect x="1" y="3" width="16" height="11" rx="2.5" />
+                                <path d="M9 6.2v4.6M6.7 8.5h4.6" stroke-linecap="round" />
                             </g>
-                            <g id="demo-node-3" class="demo-node">
-                                <rect x="340" y="276" width="180" height="72" rx="36" fill="var(--node-default-fill)" stroke="#10b981" stroke-width="2.2" />
-                                <text x="430" y="317" text-anchor="middle" fill="var(--text-primary)" font-size="14" font-weight="600" id="demo-txt-3">SQL Server 資料層</text>
+                            <!-- Container G -->
+                            <g transform="translate(10, 84)" fill="none" stroke="var(--text-secondary)" stroke-width="1.4">
+                                <rect x="1" y="2" width="16" height="13" rx="2" />
+                                <path d="M1 6h16" />
+                                <rect x="3.5" y="8.5" width="4" height="4" rx="0.8" fill="var(--text-secondary)" stroke="none" />
+                                <rect x="10.5" y="8.5" width="4" height="4" rx="0.8" fill="var(--text-secondary)" stroke="none" />
                             </g>
-                        </g>
-
-                        <!-- Act 3 Nested Group Container (Collapsed -> Expanded Scaled SVG Preview) -->
-                        <g id="demo-container" class="demo-layer">
-                            <rect x="610" y="82" width="210" height="196" rx="12" fill="var(--node-default-fill)" stroke="#818cf8" stroke-width="2.2" />
-                            <text x="626" y="106" fill="var(--text-primary)" font-size="13" font-weight="700" id="demo-txt-4">結帳微服務</text>
-                            <!-- Corner Enter / Collapse icons -->
-                            <rect x="774" y="90" width="18" height="18" rx="4" fill="rgba(129,140,248,0.22)" />
-                            <path d="M 779 102 L 787 94 M 782 94 H 787 V 99" fill="none" stroke="var(--text-primary)" stroke-width="1.5" stroke-linecap="round" />
-                            <rect x="796" y="90" width="18" height="18" rx="4" fill="rgba(148,163,184,0.2)" />
-                            <path d="M 801 97 L 805 101 L 809 97" fill="none" stroke="var(--text-primary)" stroke-width="1.5" stroke-linecap="round" />
-                            <!-- Inner Scaled SVG Subflow -->
-                            <rect x="618" y="116" width="194" height="154" rx="8" fill="rgba(15,23,42,0.22)" />
-                            <g id="demo-container-inner">
-                                <rect x="634" y="136" width="70" height="40" rx="6" fill="var(--bg-elevated)" stroke="#38bdf8" stroke-width="1.6" />
-                                <text x="669" y="160" text-anchor="middle" fill="var(--text-primary)" font-size="10" font-weight="600">訂單驗證</text>
-                                <path d="M 704 156 L 730 156" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#demo-arrow)" />
-                                <rect x="730" y="136" width="70" height="40" rx="6" fill="var(--bg-elevated)" stroke="#10b981" stroke-width="1.6" />
-                                <text x="765" y="160" text-anchor="middle" fill="var(--text-primary)" font-size="10" font-weight="600">金流扣款</text>
-                                <path d="M 765 176 L 765 206" stroke="#818cf8" stroke-width="1.8" marker-end="url(#demo-arrow-2)" />
-                                <rect x="680" y="206" width="114" height="42" rx="6" fill="var(--bg-elevated)" stroke="#818cf8" stroke-width="1.6" />
-                                <text x="737" y="231" text-anchor="middle" fill="var(--text-primary)" font-size="10" font-weight="600">通知與寫入紀錄</text>
+                            <!-- Edge L -->
+                            <g transform="translate(10, 120)" fill="none" stroke="var(--text-secondary)" stroke-width="1.6">
+                                <path d="M2 14C6 14 12 4 16 4" stroke-linecap="round" />
+                                <path d="M12.5 2.5L16.5 4 15 8" stroke-linecap="round" stroke-linejoin="round" />
+                            </g>
+                            <!-- Sticky S -->
+                            <g transform="translate(10, 156)" fill="none" stroke="#eab308" stroke-width="1.5">
+                                <path d="M2 2h10l4 4v10H2V2z" stroke-linejoin="round" />
+                                <path d="M12 2v4h4" stroke-linejoin="round" />
                             </g>
                         </g>
 
-                        <!-- Act 4 Sticky Note Marker & Export Badge -->
-                        <g id="demo-sticky" class="demo-layer">
-                            <path d="M 74 238 H 246 V 342 L 228 360 H 74 Z" fill="#fef08a" stroke="#eab308" stroke-width="1.8" />
-                            <path d="M 228 342 H 246 L 228 360 Z" fill="#fde047" stroke="#eab308" stroke-width="1.2" />
-                            <text x="90" y="264" fill="#713f12" font-size="11" font-weight="700" id="demo-sticky-badge">📌 便利貼標記</text>
-                            <text x="90" y="290" fill="#422006" font-size="12" font-weight="600" id="demo-sticky-line1">待確認：金流逾時重試</text>
-                            <text x="90" y="312" fill="#713f12" font-size="10.5" id="demo-sticky-line2">（不輸出至 PNG / SVG）</text>
+                        <!-- ================= ROOT CANVAS SCENE ================= -->
+                        <g id="demo-scene-root" class="demo-scene is-active">
+                            <!-- Act 1: Ghost Preview & Snap Coordinate Capsule -->
+                            <g id="demo-ghost" class="demo-layer">
+                                <rect id="demo-ghost-rect" x="96" y="106" width="168" height="74" rx="10" fill="rgba(56, 189, 248, 0.14)" stroke="var(--accent)" stroke-width="2" stroke-dasharray="6 4" />
+                                <g id="demo-ghost-coord" transform="translate(174, 188)">
+                                    <rect x="0" y="0" width="90" height="20" rx="5" fill="var(--bg-surface)" stroke="var(--accent)" stroke-width="1" />
+                                    <text id="demo-ghost-coord-txt" x="45" y="13.5" text-anchor="middle" fill="var(--accent)" font-size="10.5" font-weight="700">120, 120</text>
+                                </g>
+                            </g>
+
+                            <!-- Act 2: Alignment Guide Line (shown while dragging orthogonal segment) -->
+                            <line id="demo-align-guide" x1="250" y1="252" x2="620" y2="252" stroke="var(--accent)" stroke-width="1.4" stroke-dasharray="5 4" class="demo-layer" />
+
+                            <!-- Act 2 & 3: Edges -->
+                            <g id="demo-edges" class="demo-layer">
+                                <!-- Outline Hover Glow on HTTPS edge (Act 6) -->
+                                <path id="demo-edge-https-glow" d="M 264 143 C 298 143, 314 143, 348 143" fill="none" stroke="var(--accent)" stroke-width="8" opacity="0" stroke-linecap="round" />
+
+                                <!-- Smooth Bezier: Frontend -> API Gateway -->
+                                <path id="demo-edge-https" d="M 264 143 C 298 143, 314 143, 348 143" fill="none" stroke="var(--accent)" stroke-width="2.4" marker-end="url(#demo-arrow-accent)" />
+                                <g id="demo-edge-https-label">
+                                    <rect x="278" y="114" width="56" height="20" rx="5" fill="var(--edge-label-bg)" stroke="var(--accent)" stroke-width="1" />
+                                    <text x="306" y="128" text-anchor="middle" fill="var(--text-primary)" font-size="10.5" font-weight="700">HTTPS</text>
+                                </g>
+
+                                <!-- 90° Orthogonal Edge with Direct Segment Dragging: API Gateway -> Orders DB -->
+                                <path id="demo-edge-order" d="M 438 180 L 438 226 L 486 226 L 486 312" fill="none" stroke="#10b981" stroke-width="2.4" stroke-linejoin="round" marker-end="url(#demo-arrow-emerald)" />
+                                <g id="demo-edge-order-label" transform="translate(462, 226)">
+                                    <rect x="-36" y="-11" width="72" height="20" rx="5" fill="var(--edge-label-bg)" stroke="#10b981" stroke-width="1" />
+                                    <text id="demo-lbl-order" x="0" y="3" text-anchor="middle" fill="var(--text-primary)" font-size="10.5" font-weight="600">寫入訂單</text>
+                                </g>
+
+                                <!-- Orthogonal Horizontal Segment Drag Capsule Handle -->
+                                <g id="demo-ortho-handle" class="demo-layer" transform="translate(462, 226)">
+                                    <rect x="-14" y="-5" width="28" height="10" rx="5" fill="var(--bg-surface)" stroke="var(--accent)" stroke-width="1.6" />
+                                    <line x1="-6" y1="0" x2="6" y2="0" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" />
+                                </g>
+
+                                <!-- Self-loop Retry Curve on API Gateway -->
+                                <path id="demo-edge-retry" d="M 412 106 C 412 66, 464 66, 464 106" fill="none" stroke="#94a3b8" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#demo-arrow-muted)" />
+                                <text id="demo-lbl-retry" x="438" y="64" text-anchor="middle" fill="var(--text-secondary)" font-size="10" font-weight="600">重試</text>
+
+                                <!-- Edge to Container (Act 3+) -->
+                                <path id="demo-edge-pay" class="demo-layer" d="M 528 143 C 562 143, 578 143, 610 143" fill="none" stroke="#818cf8" stroke-width="2.4" marker-end="url(#demo-arrow-indigo)" />
+                            </g>
+
+                            <!-- Act 1: Core Nodes -->
+                            <g id="demo-node-shop" class="demo-layer demo-pop">
+                                <rect x="96" y="106" width="168" height="74" rx="10" fill="var(--node-default-fill)" stroke="var(--accent)" stroke-width="2.2" />
+                                <text id="demo-txt-shop" x="180" y="148" text-anchor="middle" fill="var(--text-primary)" font-size="14" font-weight="600">前端商店</text>
+                            </g>
+
+                            <g id="demo-node-api" class="demo-layer demo-pop">
+                                <rect x="348" y="106" width="180" height="74" rx="10" fill="var(--node-default-fill)" stroke="var(--accent)" stroke-width="2.2" />
+                                <text id="demo-txt-api" x="438" y="148" text-anchor="middle" fill="var(--text-primary)" font-size="14" font-weight="600">API 閘道</text>
+                            </g>
+
+                            <g id="demo-node-db" class="demo-layer demo-pop">
+                                <rect x="392" y="312" width="188" height="68" rx="34" fill="var(--node-default-fill)" stroke="#10b981" stroke-width="2.2" />
+                                <text id="demo-txt-db" x="486" y="351" text-anchor="middle" fill="var(--text-primary)" font-size="14" font-weight="600">訂單資料庫</text>
+                            </g>
+
+                            <!-- Act 2: Perimeter Port Handles on API Gateway -->
+                            <g id="demo-ports" class="demo-layer">
+                                <circle cx="438" cy="96" r="4.8" fill="var(--bg-surface)" stroke="var(--accent)" stroke-width="2" />
+                                <circle cx="538" cy="143" r="4.8" fill="var(--bg-surface)" stroke="var(--accent)" stroke-width="2" />
+                                <circle cx="438" cy="190" r="4.8" fill="var(--bg-surface)" stroke="var(--accent)" stroke-width="2" />
+                                <circle cx="338" cy="143" r="4.8" fill="var(--bg-surface)" stroke="var(--accent)" stroke-width="2" />
+                            </g>
+
+                            <!-- Act 3: Group Container (EXACT SAME OUTER DIMENSIONS Collapsed vs Expanded!) -->
+                            <g id="demo-container" class="demo-layer">
+                                <!-- Shared Fixed Outer Box: x=612, y=88, w=234, h=198 -->
+                                <rect x="612" y="88" width="234" height="198" rx="12" fill="var(--node-default-fill)" stroke="#818cf8" stroke-width="2.2" />
+
+                                <!-- State A: Collapsed = Identical to Normal Node + Corner Child Count Badge -->
+                                <g id="demo-container-collapsed">
+                                    <text id="demo-txt-container-col" x="729" y="191" text-anchor="middle" fill="var(--text-primary)" font-size="15" font-weight="700">金流與驗證</text>
+                                    <g id="demo-container-badge">
+                                        <rect x="794" y="258" width="42" height="20" rx="10" fill="rgba(129,140,248,0.22)" stroke="#818cf8" stroke-width="1.2" />
+                                        <text x="815" y="272" text-anchor="middle" fill="var(--text-primary)" font-size="10.5" font-weight="700">▣ 3</text>
+                                    </g>
+                                </g>
+
+                                <!-- State B: Expanded = Same Fixed Box + No Redundant Placeholder Header + Scaled Inner Vector SVG -->
+                                <g id="demo-container-expanded" class="demo-layer">
+                                    <text id="demo-txt-container-exp" x="624" y="109" fill="var(--text-primary)" font-size="12.5" font-weight="700">金流與驗證</text>
+                                    <line x1="612" y1="118" x2="846" y2="118" stroke="#818cf8" stroke-width="1" opacity="0.4" />
+                                    <!-- Top-right compact Collapse & Enter icons -->
+                                    <rect x="798" y="94" width="18" height="18" rx="4" fill="rgba(148,163,184,0.2)" />
+                                    <path d="M 803 101 L 807 105 L 811 101" fill="none" stroke="var(--text-primary)" stroke-width="1.5" stroke-linecap="round" />
+                                    <rect x="820" y="94" width="18" height="18" rx="4" fill="rgba(56,189,248,0.26)" />
+                                    <path d="M 825 106 L 833 98 M 828 98 H 833 V 103" fill="none" stroke="var(--text-primary)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+
+                                    <!-- Scaled Vector Subflow Preview -->
+                                    <rect x="620" y="125" width="218" height="153" rx="8" fill="rgba(15,23,42,0.22)" />
+                                    <svg x="620" y="125" width="218" height="153" viewBox="0 0 370 220" preserveAspectRatio="xMidYMid meet">
+                                        <path d="M 136 68 L 172 68" stroke="#38bdf8" stroke-width="3" marker-end="url(#demo-arrow-accent)" />
+                                        <path d="M 262 94 L 262 134" stroke="#818cf8" stroke-width="3" marker-end="url(#demo-arrow-indigo)" />
+                                        <rect x="14" y="42" width="122" height="52" rx="10" fill="var(--bg-elevated)" stroke="#38bdf8" stroke-width="2.4" />
+                                        <text id="demo-mini-sub1" x="75" y="73" text-anchor="middle" fill="var(--text-primary)" font-size="13.5" font-weight="600">權杖驗證</text>
+                                        <rect x="176" y="42" width="174" height="52" rx="10" fill="var(--bg-elevated)" stroke="#10b981" stroke-width="2.4" />
+                                        <text id="demo-mini-sub2" x="263" y="73" text-anchor="middle" fill="var(--text-primary)" font-size="13.5" font-weight="600">扣款服務</text>
+                                        <rect x="164" y="138" width="190" height="54" rx="10" fill="var(--bg-elevated)" stroke="#818cf8" stroke-width="2.4" />
+                                        <text id="demo-mini-sub3" x="259" y="170" text-anchor="middle" fill="var(--text-primary)" font-size="13.5" font-weight="600">交易回寫</text>
+                                    </svg>
+                                </g>
+                            </g>
+
+                            <!-- Act 5: Font Size A+ Live Indicator -->
+                            <g id="demo-font-badge" class="demo-layer" transform="translate(384, 72)">
+                                <rect x="0" y="0" width="108" height="24" rx="12" fill="var(--bg-surface)" stroke="var(--accent)" stroke-width="1.3" />
+                                <text x="54" y="15.5" text-anchor="middle" fill="var(--accent)" font-size="11" font-weight="700">A- · 20px · A+</text>
+                            </g>
+
+                            <!-- Act 5: Sticky Note Marker (Excluded from PNG / SVG) -->
+                            <g id="demo-sticky" class="demo-layer">
+                                <path d="M 96 244 H 284 V 342 L 266 360 H 96 Z" fill="#fef08a" stroke="#eab308" stroke-width="1.8" stroke-linejoin="round" />
+                                <path d="M 266 342 H 284 L 266 360 Z" fill="#fde047" stroke="#eab308" stroke-width="1.2" stroke-linejoin="round" />
+                                <text id="demo-sticky-tag" x="112" y="268" fill="#713f12" font-size="11" font-weight="700">📌 標記型便利貼</text>
+                                <text id="demo-sticky-line1" x="112" y="296" fill="#422006" font-size="12.5" font-weight="700">標記：須測逾時重試</text>
+                                <text id="demo-sticky-line2" x="112" y="320" fill="#713f12" font-size="10.5">僅存 DB / JSON，不輸出圖檔</text>
+                            </g>
+
+                            <!-- Act 6: Export Exclusion Badge -->
+                            <g id="demo-export-notice" class="demo-layer" transform="translate(96, 378)">
+                                <rect x="0" y="0" width="388" height="28" rx="14" fill="var(--bg-surface)" stroke="#eab308" stroke-width="1.3" />
+                                <text id="demo-export-notice-txt" x="194" y="18" text-anchor="middle" fill="var(--text-primary)" font-size="11.5" font-weight="600">PNG / SVG 自動排除便利貼，JSON 完整保留</text>
+                            </g>
                         </g>
 
-                        <g id="demo-export-pill" class="demo-layer">
-                            <rect x="610" y="302" width="210" height="44" rx="10" fill="var(--bg-surface)" stroke="var(--accent)" stroke-width="1.6" />
-                            <text x="715" y="329" text-anchor="middle" fill="var(--accent)" font-size="12.5" font-weight="700" id="demo-export-txt">⬇ PNG · SVG · JSON</text>
+                        <!-- ================= DRILLED-IN SUBFLOW SCENE (ACT 4) ================= -->
+                        <g id="demo-scene-subflow" class="demo-scene">
+                            <!-- Focus Scope Border -->
+                            <rect x="68" y="36" width="826" height="378" rx="14" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-dasharray="7 5" opacity="0.55" />
+                            <text id="demo-subflow-heading" x="88" y="66" fill="var(--accent)" font-size="13" font-weight="700">專注檢視：金流與驗證（獨立本地座標系）</text>
+
+                            <!-- Subflow Edges -->
+                            <path d="M 294 218 L 372 218" fill="none" stroke="var(--accent)" stroke-width="2.6" marker-end="url(#demo-arrow-accent)" />
+                            <rect x="307" y="191" width="52" height="20" rx="5" fill="var(--edge-label-bg)" stroke="var(--accent)" stroke-width="1" />
+                            <text x="333" y="205" text-anchor="middle" fill="var(--text-primary)" font-size="10.5" font-weight="700">JWT</text>
+
+                            <path d="M 556 218 L 634 218" fill="none" stroke="#10b981" stroke-width="2.6" marker-end="url(#demo-arrow-emerald)" />
+                            <rect x="562" y="191" width="66" height="20" rx="5" fill="var(--edge-label-bg)" stroke="#10b981" stroke-width="1" />
+                            <text x="595" y="205" text-anchor="middle" fill="var(--text-primary)" font-size="10.5" font-weight="700">Webhook</text>
+
+                            <!-- Subflow Child Nodes (1:1 Full Scale) -->
+                            <g>
+                                <rect x="114" y="176" width="180" height="84" rx="12" fill="var(--node-default-fill)" stroke="var(--accent)" stroke-width="2.4" />
+                                <text id="demo-sub-n1" x="204" y="224" text-anchor="middle" fill="var(--text-primary)" font-size="15.5" font-weight="700">權杖驗證</text>
+                            </g>
+                            <g>
+                                <rect x="376" y="176" width="180" height="84" rx="12" fill="var(--node-default-fill)" stroke="#10b981" stroke-width="2.4" />
+                                <text id="demo-sub-n2" x="466" y="224" text-anchor="middle" fill="var(--text-primary)" font-size="15.5" font-weight="700">扣款服務</text>
+                            </g>
+                            <g>
+                                <rect x="638" y="176" width="194" height="84" rx="12" fill="var(--node-default-fill)" stroke="#818cf8" stroke-width="2.4" />
+                                <text id="demo-sub-n3" x="735" y="224" text-anchor="middle" fill="var(--text-primary)" font-size="15.5" font-weight="700">交易回寫</text>
+                            </g>
                         </g>
 
-                        <!-- Animated Simulated Pointer -->
-                        <g id="demo-cursor" transform="translate(140, 140)">
+                        <!-- Click Ripple Ring + Simulated Vector Pointer -->
+                        <circle id="demo-ripple" cx="180" cy="142" r="4" fill="none" stroke="var(--accent)" stroke-width="2" opacity="0" pointer-events="none" />
+                        <g id="demo-cursor" transform="translate(180, 142)" pointer-events="none">
                             <path d="M 0 0 L 0 18 L 5 13.5 L 8.5 21 L 11 19.8 L 7.5 12.2 L 14 12.2 Z" fill="#ffffff" stroke="#0f172a" stroke-width="1.4" stroke-linejoin="round" />
                         </g>
                     </svg>
+
+                    <!-- Act 6: Mini Dual-Tab Outline Overlay (Nodes / Edges) -->
+                    <div class="nm-demo-outline-pop" id="demo-outline-pop" aria-hidden="true">
+                        <div class="nm-demo-outline-tabs">
+                            <span id="demo-out-tab-nodes">節點 (6)</span>
+                            <span class="is-active" id="demo-out-tab-edges">連線 (4)</span>
+                        </div>
+                        <div class="nm-demo-outline-row is-hover" id="demo-out-edge-1">前端商店 → API 閘道 · HTTPS</div>
+                        <div class="nm-demo-outline-row" id="demo-out-edge-2">API 閘道 → 訂單資料庫</div>
+                        <div class="nm-demo-outline-row" id="demo-out-edge-3">API 閘道 → 金流與驗證</div>
+                    </div>
+
+                    <!-- Act 6: Unified Download Split Menu Popover -->
+                    <div class="nm-demo-dl-pop" id="demo-dl-pop" aria-hidden="true">
+                        <div class="nm-demo-dl-item is-default" id="demo-dl-png">PNG（預設）</div>
+                        <div class="nm-demo-dl-item" id="demo-dl-svg">SVG</div>
+                        <div class="nm-demo-dl-item" id="demo-dl-json">JSON</div>
+                    </div>
                 </div>
 
-                <div class="nm-demo-steps" id="demo-step-dots" role="tablist">
+                <!-- Subtitle + Smooth Progress Bar -->
+                <div class="nm-demo-subtitle-bar">
+                    <div class="nm-demo-caption" id="demo-step-caption" data-i18n="landing.demoStep1">第 1 幕：格線吸附與幽靈預覽建立節點</div>
+                    <div class="nm-demo-progress-track" aria-hidden="true">
+                        <div class="nm-demo-progress-fill" id="demo-progress-fill"></div>
+                    </div>
+                </div>
+
+                <!-- 6 Clickable Act Tabs -->
+                <div class="nm-demo-steps nm-demo-steps-6" id="demo-step-dots" role="tablist">
                     <button type="button" class="nm-demo-step-btn active" data-step="0" data-i18n="landing.stepShort1">1. 格線建點</button>
-                    <button type="button" class="nm-demo-step-btn" data-step="1" data-i18n="landing.stepShort2">2. 智慧連線</button>
-                    <button type="button" class="nm-demo-step-btn" data-step="2" data-i18n="landing.stepShort3">3. 容器鑽取</button>
-                    <button type="button" class="nm-demo-step-btn" data-step="3" data-i18n="landing.stepShort4">4. 便利貼與匯出</button>
+                    <button type="button" class="nm-demo-step-btn" data-step="1" data-i18n="landing.stepShort2">2. 邊段拖曳</button>
+                    <button type="button" class="nm-demo-step-btn" data-step="2" data-i18n="landing.stepShort3">3. 容器預覽</button>
+                    <button type="button" class="nm-demo-step-btn" data-step="3" data-i18n="landing.stepShort4">4. 鑽取子層</button>
+                    <button type="button" class="nm-demo-step-btn" data-step="4" data-i18n="landing.stepShort5">5. 便利貼與字級</button>
+                    <button type="button" class="nm-demo-step-btn" data-step="5" data-i18n="landing.stepShort6">6. 大綱與匯出</button>
                 </div>
             </div>
         </section>
 
         <!-- 6 Core Feature Cards -->
         <section class="nm-features-section">
-            <h2 class="nm-section-heading" data-i18n="landing.featuresTitle">專為清晰規劃打造的核心能力</h2>
+            <h2 class="nm-section-heading" data-i18n="landing.featuresTitle">專為系統架構與專案規劃打造的六大核心</h2>
             <div class="nm-features-grid">
                 <article class="nm-feature-card">
-                    <div class="nm-feature-icon">▣</div>
-                    <h3 data-i18n="landing.feat1Title">多層群組容器與無限放大鑽取</h3>
-                    <p data-i18n="landing.feat1Desc">容器外部尺寸固定不撐版，內部以純 SVG 等比向量預覽，持續放大即可逐層進入子畫布獨立編輯。</p>
+                    <div class="nm-feature-icon" aria-hidden="true">▣</div>
+                    <h3 data-i18n="landing.feat1Title">嵌套容器與無限放大鑽取</h3>
+                    <p data-i18n="landing.feat1Desc">容器收起如普通節點、展開不影響外部大小，Ctrl+滾輪即可一路無縫放大穿透至深層子流程。</p>
                 </article>
                 <article class="nm-feature-card">
-                    <div class="nm-feature-icon">⤤</div>
+                    <div class="nm-feature-icon" aria-hidden="true">⤤</div>
                     <h3 data-i18n="landing.feat2Title">彈性連線與直角邊段拖曳</h3>
-                    <p data-i18n="landing.feat2Desc">支援直線、平滑曲線與直角折線；直接拉動正交邊段、Shift 45° 鎖定與自動法線進場箭頭。</p>
+                    <p data-i18n="landing.feat2Desc">支援貝茲、直線與 90° 直角折線，直接拖曳邊段並自動平化冗餘控制點，按住 Shift 鎖定 45°。</p>
                 </article>
                 <article class="nm-feature-card">
-                    <div class="nm-feature-icon">📌</div>
+                    <div class="nm-feature-icon" aria-hidden="true">📌</div>
                     <h3 data-i18n="landing.feat3Title">格線吸附與標記型便利貼</h3>
-                    <p data-i18n="landing.feat3Desc">即時鼠標預覽對位、Ctrl 暫停吸附，搭配僅存資料庫與 JSON 的黃色便利貼，匯出主圖依然乾淨。</p>
+                    <p data-i18n="landing.feat3Desc">精準格線與磁吸對齊，搭配不影響匯出圖檔的標記型便利貼，隨手記錄討論與待辦提醒。</p>
                 </article>
                 <article class="nm-feature-card">
-                    <div class="nm-feature-icon">🛡</div>
+                    <div class="nm-feature-icon" aria-hidden="true">🛡</div>
                     <h3 data-i18n="landing.feat4Title">Google 唯一綁定與單裝置防護</h3>
-                    <p data-i18n="landing.feat4Desc">單一 Google 帳號對應唯一系統帳號，搭配策略 B 單裝置工作階段、心跳逾時與全站 CSRF 防護。</p>
+                    <p data-i18n="landing.feat4Desc">一個 Google 帳戶僅綁定單一工作區帳號，結合策略 B 單裝置工作階段與心跳逾時保護資料安全。</p>
                 </article>
                 <article class="nm-feature-card">
-                    <div class="nm-feature-icon">🔗</div>
-                    <h3 data-i18n="landing.feat5Title">細緻權限分享與公開唯讀連結</h3>
-                    <p data-i18n="landing.feat5Desc">依帳號授權編輯者或檢視者，並可一鍵產生免登入公開唯讀分享連結與可控下載權限。</p>
+                    <div class="nm-feature-icon" aria-hidden="true">🔗</div>
+                    <h3 data-i18n="landing.feat5Title">權限協作與公開分享連結</h3>
+                    <p data-i18n="landing.feat5Desc">精細設定檢視者 / 編輯者權限，或開啟唯讀公開連結讓團隊免登入瀏覽與下載。</p>
                 </article>
                 <article class="nm-feature-card">
-                    <div class="nm-feature-icon">⬇</div>
+                    <div class="nm-feature-icon" aria-hidden="true">⬇</div>
                     <h3 data-i18n="landing.feat6Title">PNG / SVG / JSON 多格式輸出</h3>
-                    <p data-i18n="landing.feat6Desc">高解析 PNG 圖檔、離線獨立向量 SVG（內嵌 Base64 圖片）與完整 JSON 備份匯入一次搞定。</p>
+                    <p data-i18n="landing.feat6Desc">高解析度 PNG、純向量巢狀 SVG（零失真）與完整 JSON 備份，支援一鍵匯出與再次匯入。</p>
                 </article>
             </div>
         </section>
@@ -216,11 +422,11 @@
 
     <footer class="nm-landing-footer">
         <div class="nm-landing-footer-inner">
-            <div class="nm-logo">
+            <div class="nm-landing-footer-brand">
                 <img src="~/favicon.svg" asp-append-version="true" alt="" width="20" height="20" class="nm-brand-mark" />
                 <span data-i18n="app.brand">圖網 NodeMind</span>
             </div>
-            <span class="nm-footer-note" data-i18n="landing.footerNote">純 SVG 向量規劃與心智圖 Web 工作區</span>
+            <span class="nm-footer-note" data-i18n="landing.footerNote">純 SVG 互動規劃與心智圖工具</span>
         </div>
     </footer>
 </div>

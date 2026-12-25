@@ -1113,10 +1113,18 @@ function bindWorkspaceEvents() {
 
 async function bootstrap() {
     applyI18n(document);
-    const pillEl = document.getElementById('canvas-status-pill');
-    const wsEl = document.getElementById('workspace-main');
-    if (pillEl && wsEl) {
-        hintController = new CollapsibleHintController({ container: pillEl, mountParent: wsEl });
+    try {
+        const pillEl = document.getElementById('canvas-status-pill');
+        const wsEl = document.getElementById('workspace-main');
+        if (pillEl) {
+            hintController = new CollapsibleHintController(pillEl, {
+                hintId: isSharePage ? 'share-status' : 'workspace-status',
+                mountParent: wsEl
+            });
+        }
+    } catch (err) {
+        console.warn('[NodeMind] Hint controller init failed:', err);
+        hintController = null;
     }
     bindWorkspaceEvents();
 
