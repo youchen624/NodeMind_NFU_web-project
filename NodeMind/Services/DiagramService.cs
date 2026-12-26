@@ -107,7 +107,12 @@ public class DiagramService
                                (!requirePublicDownload || d.AllowPublicDownload));
         }
 
-        return false;
+        // Gallery-listed diagrams are publicly viewable without requiring a shareToken query parameter
+        return await _db.Diagrams.AsNoTracking()
+            .AnyAsync(d => d.Id == diagramId &&
+                           d.IsPublic &&
+                           d.IsListedInGallery &&
+                           (!requirePublicDownload || d.AllowPublicDownload));
     }
 
     public async Task<bool> IsImageReferencedInDiagramAsync(Guid diagramId, string fileName)
@@ -136,6 +141,8 @@ public class DiagramService
                 Role = "owner",
                 OwnerUsername = d.Owner.Username,
                 IsPublic = d.IsPublic,
+                IsListedInGallery = d.IsListedInGallery,
+                PublishedAt = d.PublishedAt,
                 ShareToken = d.ShareToken,
                 NodeCount = d.Nodes.Count(),
                 EdgeCount = d.Edges.Count(),
@@ -156,6 +163,8 @@ public class DiagramService
                 Role = p.Role,
                 OwnerUsername = p.Diagram.Owner.Username,
                 IsPublic = p.Diagram.IsPublic,
+                IsListedInGallery = p.Diagram.IsListedInGallery,
+                PublishedAt = p.Diagram.PublishedAt,
                 ShareToken = null,
                 NodeCount = p.Diagram.Nodes.Count(),
                 EdgeCount = p.Diagram.Edges.Count(),
@@ -292,6 +301,8 @@ public class DiagramService
             ViewportY = 0,
             ViewportZoom = 1.0,
             IsPublic = false,
+            IsListedInGallery = false,
+            PublishedAt = null,
             AllowPublicDownload = true,
             Revision = 1,
             CreatedAt = now,
@@ -506,6 +517,8 @@ public class DiagramService
                 ViewportY = source.ViewportY,
                 ViewportZoom = source.ViewportZoom,
                 IsPublic = false,
+                IsListedInGallery = false,
+                PublishedAt = null,
                 ShareToken = null,
                 AllowPublicDownload = source.AllowPublicDownload,
                 Revision = 1,
@@ -610,6 +623,159 @@ public class DiagramService
         _imageService.CopyDiagramImages(sourceDiagramId, newDiagramId);
 
         return await GetDetailAsync(newDiagramId, "owner");
+    }
+
+    /// <summary>
+    /// Forks a gallery-listed diagram into the caller's own account inside a single DB transaction + independent image copy.
+    /// Strictly refuses non-gallery or non-public diagrams.
+    /// </summary>
+    public async Task<DiagramDetailDto?> ForkGalleryDiagramAsync(Guid sourceDiagramId, Guid newOwnerId, string copySuffix)
+    {
+        bool isEligible = await _db.Diagrams.AsNoTracking()
+            .AnyAsync(d => d.Id == sourceDiagramId && d.IsPublic && d.IsListedInGallery);
+        if (!isEligible)
+        {
+            return null;
+        }
+
+        return await DuplicateDiagramAsync(sourceDiagramId, newOwnerId, copySuffix);
+    }
+
+    /// <summary>
+    /// Server-side paginated public gallery query projecting strictly lightweight public card DTOs.
+    /// </summary>
+    public async Task<PagedPublicDiagramsResponse> GetPublicGalleryAsync(
+        string? query,
+        string? sort,
+        int page,
+        int pageSize,
+        Guid? currentUserId,
+        Guid? filterOwnerId = null)
+    {
+        int clampedPageSize = Math.Clamp(pageSize <= 0 ? 12 : pageSize, 1, 24);
+        string normalizedSort = (sort ?? "published").Trim().ToLowerInvariant() switch
+        {
+            "updated" => "updated",
+            "title" => "title",
+            _ => "published"
+        };
+
+        string? trimmedQuery = string.IsNullOrWhiteSpace(query) ? null : query.Trim();
+        if (trimmedQuery is not null && trimmedQuery.Length > 100)
+        {
+            trimmedQuery = trimmedQuery[..100];
+        }
+
+        IQueryable<Diagram> baseQuery = _db.Diagrams.AsNoTracking()
+            .Where(d => d.IsPublic && d.IsListedInGallery && d.ShareToken != null);
+
+        if (filterOwnerId.HasValue)
+        {
+            Guid ownerId = filterOwnerId.Value;
+            baseQuery = baseQuery.Where(d => d.OwnerId == ownerId);
+        }
+
+        if (!string.IsNullOrEmpty(trimmedQuery))
+        {
+            string q = trimmedQuery;
+            // Search only diagram title & public author display name (NEVER Email)
+            baseQuery = baseQuery.Where(d =>
+                d.Title.Contains(q) ||
+                (d.Owner.DisplayName != null && d.Owner.DisplayName.Contains(q)) ||
+                ((d.Owner.DisplayName == null || d.Owner.DisplayName == "") && d.Owner.Username.Contains(q)));
+        }
+
+        int totalCount = await baseQuery.CountAsync();
+        int totalPages = totalCount == 0 ? 1 : (int)Math.Ceiling(totalCount / (double)clampedPageSize);
+        int clampedPage = Math.Clamp(page <= 0 ? 1 : page, 1, totalPages);
+
+        IOrderedQueryable<Diagram> ordered = normalizedSort switch
+        {
+            "updated" => baseQuery.OrderByDescending(d => d.UpdatedAt).ThenByDescending(d => d.PublishedAt),
+            "title" => baseQuery.OrderBy(d => d.Title).ThenByDescending(d => d.UpdatedAt),
+            _ => baseQuery.OrderByDescending(d => d.PublishedAt).ThenByDescending(d => d.UpdatedAt)
+        };
+
+        var rows = await ordered
+            .Skip((clampedPage - 1) * clampedPageSize)
+            .Take(clampedPageSize)
+            .Select(d => new
+            {
+                d.Id,
+                d.OwnerId,
+                d.Title,
+                d.Description,
+                NodeCount = d.Nodes.Count(),
+                EdgeCount = d.Edges.Count(),
+                ShareToken = d.ShareToken!,
+                d.AllowPublicDownload,
+                d.PublishedAt,
+                d.UpdatedAt,
+                OwnerDisplayName = d.Owner.DisplayName,
+                OwnerUsername = d.Owner.Username,
+                OwnerSlug = d.Owner.PublicProfileSlug,
+                OwnerAvatarFileName = d.Owner.AvatarFileName,
+                OwnerGooglePictureUrl = d.Owner.GooglePictureUrl
+            })
+            .ToListAsync();
+
+        var items = rows.Select(r => new PublicDiagramCardDto
+        {
+            Id = r.Id,
+            Title = r.Title,
+            Description = r.Description,
+            NodeCount = r.NodeCount,
+            EdgeCount = r.EdgeCount,
+            ShareToken = r.ShareToken,
+            AllowPublicDownload = r.AllowPublicDownload,
+            PublishedAt = r.PublishedAt,
+            UpdatedAt = SessionTokenService.EnsureUtc(r.UpdatedAt),
+            IsOwner = currentUserId.HasValue && r.OwnerId == currentUserId.Value,
+            Author = new PublicAuthorSummaryDto
+            {
+                DisplayName = BuildPublicDisplayName(r.OwnerDisplayName, r.OwnerUsername),
+                Slug = r.OwnerSlug,
+                AvatarUrl = BuildPublicAvatarUrl(r.OwnerSlug, r.OwnerAvatarFileName, r.OwnerGooglePictureUrl)
+            }
+        }).ToList();
+
+        return new PagedPublicDiagramsResponse
+        {
+            Items = items,
+            Page = clampedPage,
+            PageSize = clampedPageSize,
+            TotalCount = totalCount,
+            TotalPages = totalPages,
+            Query = trimmedQuery,
+            Sort = normalizedSort
+        };
+    }
+
+    public static string BuildPublicDisplayName(string? displayName, string? username)
+    {
+        if (!string.IsNullOrWhiteSpace(displayName))
+        {
+            return displayName.Trim();
+        }
+        if (!string.IsNullOrWhiteSpace(username))
+        {
+            return username.Trim();
+        }
+        return "NodeMind User";
+    }
+
+    public static string? BuildPublicAvatarUrl(string? slug, string? avatarFileName, string? googlePictureUrl)
+    {
+        if (!string.IsNullOrWhiteSpace(avatarFileName) && !string.IsNullOrWhiteSpace(slug))
+        {
+            string version = avatarFileName.Length >= 8 ? avatarFileName[..8] : avatarFileName;
+            return $"/api/public/users/{Uri.EscapeDataString(slug)}/avatar?v={Uri.EscapeDataString(version)}";
+        }
+        if (!string.IsNullOrWhiteSpace(googlePictureUrl))
+        {
+            return googlePictureUrl;
+        }
+        return null;
     }
 
     public async Task<(bool Ok, string? ErrorCode, DiagramDetailDto? Diagram)> ImportDiagramAsync(
@@ -1015,11 +1181,15 @@ public class DiagramService
 
     private static DiagramDetailDto MapToDetailDto(Diagram d, string role)
     {
+        string publicDisplayName = BuildPublicDisplayName(d.Owner?.DisplayName, d.Owner?.Username);
+        string? authorSlug = string.IsNullOrWhiteSpace(d.Owner?.PublicProfileSlug) ? null : d.Owner.PublicProfileSlug;
+        string? authorAvatar = BuildPublicAvatarUrl(authorSlug, d.Owner?.AvatarFileName, d.Owner?.GooglePictureUrl);
+
         return new DiagramDetailDto
         {
             Id = d.Id,
             OwnerId = role == "public" ? Guid.Empty : d.OwnerId,
-            OwnerUsername = d.Owner?.Username ?? string.Empty,
+            OwnerUsername = role == "public" ? publicDisplayName : (d.Owner?.Username ?? string.Empty),
             Role = role,
             Title = d.Title,
             Description = d.Description,
@@ -1035,8 +1205,13 @@ public class DiagramService
             ViewportY = d.ViewportY,
             ViewportZoom = d.ViewportZoom,
             IsPublic = d.IsPublic,
+            IsListedInGallery = d.IsListedInGallery,
+            PublishedAt = d.PublishedAt,
             ShareToken = role == "owner" || role == "public" ? d.ShareToken : null,
             AllowPublicDownload = d.AllowPublicDownload,
+            AuthorDisplayName = publicDisplayName,
+            AuthorSlug = authorSlug,
+            AuthorAvatarUrl = authorAvatar,
             Revision = d.Revision,
             CreatedAt = d.CreatedAt,
             UpdatedAt = d.UpdatedAt,

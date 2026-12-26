@@ -53,6 +53,8 @@ public class PermissionsController : ControllerBase
         {
             DiagramId = diagram.Id,
             IsPublic = diagram.IsPublic,
+            IsListedInGallery = diagram.IsListedInGallery,
+            PublishedAt = diagram.PublishedAt,
             ShareToken = diagram.ShareToken,
             AllowPublicDownload = diagram.AllowPublicDownload,
             Permissions = diagram.Permissions
@@ -179,8 +181,34 @@ public class PermissionsController : ControllerBase
             return NotFound(new { errorCode = "DIAGRAM_NOT_FOUND" });
         }
 
-        diagram.IsPublic = request.IsPublic;
+        // Bidirectional 2-tier public sync rules:
+        // 1) Enabling gallery showcase automatically enables read-only link & generates token if missing
+        // 2) Disabling read-only link forces gallery showcase off
+        bool isPublic = request.IsPublic;
+        bool isListed = request.IsListedInGallery;
+
+        if (isListed && !isPublic)
+        {
+            isPublic = true;
+        }
+        if (!isPublic)
+        {
+            isListed = false;
+        }
+
+        bool wasListed = diagram.IsListedInGallery;
+        diagram.IsPublic = isPublic;
+        diagram.IsListedInGallery = isListed;
         diagram.AllowPublicDownload = request.AllowPublicDownload;
+
+        if (isListed && (!wasListed || diagram.PublishedAt is null))
+        {
+            diagram.PublishedAt = DateTimeOffset.UtcNow;
+        }
+        else if (!isListed)
+        {
+            diagram.PublishedAt = null;
+        }
 
         if ((diagram.IsPublic && string.IsNullOrEmpty(diagram.ShareToken)) || request.RegenerateToken)
         {
@@ -193,6 +221,8 @@ public class PermissionsController : ControllerBase
         return Ok(new
         {
             isPublic = diagram.IsPublic,
+            isListedInGallery = diagram.IsListedInGallery,
+            publishedAt = diagram.PublishedAt,
             shareToken = diagram.ShareToken,
             allowPublicDownload = diagram.AllowPublicDownload
         });

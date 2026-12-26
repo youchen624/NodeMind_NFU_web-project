@@ -5,7 +5,7 @@
     ViewData["DisableHeartbeat"] = true;
     var operatorName = string.IsNullOrWhiteSpace(Model.OperatorName) ? "圖網 NodeMind" : Model.OperatorName.Trim();
     var contactEmail = Model.ContactEmail?.Trim() ?? string.Empty;
-    var effectiveDate = string.IsNullOrWhiteSpace(Model.EffectiveDate) ? "2026-12-25" : Model.EffectiveDate.Trim();
+    var effectiveDate = string.IsNullOrWhiteSpace(Model.EffectiveDate) ? "2026-12-26" : Model.EffectiveDate.Trim();
 }
 
 <div class="nm-legal-shell" data-page="legal-privacy">
@@ -60,8 +60,8 @@
 
                 <h3>1.2 使用者主動提供之個人資料與工作區內容</h3>
                 <ul>
-                    <li><strong>個人資料（<code>Users</code> 資料表）：</strong>使用者名稱（<code>Username</code>）、顯示名稱（<code>DisplayName</code>）、個人簡介（<code>Bio</code>）、自訂上傳頭像檔名（<code>AvatarFileName</code>）、介面主題偏好（<code>PreferredTheme</code>）、語系偏好（<code>PreferredLanguage</code>）與建立時間（<code>CreatedAt</code>）。</li>
-                    <li><strong>圖表與節點內容（<code>Diagrams</code>、<code>DiagramNodes</code>、<code>DiagramEdges</code>、<code>DiagramPermissions</code> 資料表）：</strong>圖表標題、說明、格線與視角設定、公開分享設定與隨機 <code>ShareToken</code>、節點標題、詳細內部內容、標記型便利貼文字、待辦勾選狀態（<code>IsChecked</code>）、節點圖片檔名或外部圖片網址、座標尺寸樣式、連線標籤與自訂控制點，以及協作授權角色（<code>viewer</code> / <code>editor</code>）。</li>
+                    <li><strong>個人資料（<code>Users</code> 資料表）：</strong>使用者名稱（<code>Username</code>）、顯示名稱（<code>DisplayName</code>）、公開個人檔案代碼（<code>PublicProfileSlug</code>，不含電子郵件與流水編號）、個人簡介（<code>Bio</code>，上限 500 字純文字）、自訂上傳頭像檔名（<code>AvatarFileName</code>）、介面主題偏好（<code>PreferredTheme</code>）、語系偏好（<code>PreferredLanguage</code>）與建立時間（<code>CreatedAt</code>）。</li>
+                    <li><strong>圖表與節點內容（<code>Diagrams</code>、<code>DiagramNodes</code>、<code>DiagramEdges</code>、<code>DiagramPermissions</code> 資料表）：</strong>圖表標題、說明、格線與視角設定、唯讀連結設定（<code>IsPublic</code>）與隨機 <code>ShareToken</code>、公開展示狀態（<code>IsListedInGallery</code>）與發布時間（<code>PublishedAt</code>）、節點標題、詳細內部內容、標記型便利貼文字、待辦勾選狀態（<code>IsChecked</code>）、節點圖片檔名或外部圖片網址、座標尺寸樣式、連線標籤與自訂控制點，以及協作授權角色（<code>viewer</code> / <code>editor</code>）。</li>
                     <li><strong>上傳檔案（伺服器磁碟目錄）：</strong>您上傳的節點圖片與個人頭像（限 <code>.png</code> / <code>.jpg</code> / <code>.jpeg</code> / <code>.webp</code> / <code>.gif</code>，上限 10 MB，禁止 <code>.svg</code>），存放於獨立設定之儲存目錄（本機為 <code>App_Data/uploads/</code>，Docker 部署為 <code>/data/uploads</code>），並透過驗證權限之 API 串流存取。</li>
                 </ul>
 
@@ -134,7 +134,8 @@
 
             <section>
                 <h2>2. 資料使用目的與不使用範圍</h2>
-                <p>我們僅將上述資料用於：驗證身分與綁定單一帳號、維護單裝置工作階段安全、提供圖表編輯／儲存／縮圖／匯出功能、執行您主動設定之協作權限與公開分享，以及記憶深亮色與語系偏好。</p>
+                <p>我們僅將上述資料用於：驗證身分與綁定單一帳號、維護單裝置工作階段安全、提供圖表編輯／儲存／縮圖／匯出功能、執行您主動設定之協作權限、唯讀連結、公開區展示與個人檔案瀏覽頁，以及記憶深亮色與語系偏好。</p>
+                <p><strong>首頁總使用人數（去識別化統計）：</strong>本服務首頁會顯示經伺服器端快取（每 5 分鐘更新）之已註冊帳號總數，該數值為完全去識別化之總量統計，不包含亦不會揭露任何個別帳號資訊。</p>
                 <p><strong>無第三方廣告與追蹤：</strong>本服務程式碼中<strong>不包含</strong> Google Analytics、廣告 SDK、跨站追蹤像素或外部 JavaScript / 字型 CDN（所有前端腳本、樣式與圖示皆由本服務自行託管）。</p>
             </section>
 
@@ -158,10 +159,18 @@
             </section>
 
             <section>
-                <h2>5. 公開分享與外部圖片之隱私提醒</h2>
+                <h2>5. 公開個人檔案、公開分享層級、副本獨立性與外部圖片提醒</h2>
                 <ul>
-                    <li>若您主動將某張圖表設為公開（<code>IsPublic = true</code>），任何持有 <code>/share/{shareToken}</code> 連結者無須登入即可瀏覽該圖表之所有節點、容器與連線內容（及公開下載設定允許時之匯出檔）。</li>
-                    <li>若您在節點中輸入外部圖片網址（<code>ImageExternalUrl</code>），您與其他檢視者（含公開訪客）的瀏覽器在顯示該節點時將直接向該外部主機發出 HTTP/HTTPS 請求，並受該外部網站自身隱私權政策規範。同樣地，未上傳自訂頭像時，瀏覽器將向 Google 圖片主機請求 <code>GooglePictureUrl</code>（已加上 <code>referrerpolicy="no-referrer"</code> 以避免傳送來源網址）。</li>
+                    <li><strong>公開個人檔案瀏覽區（<code>/u/{slug}</code>）之揭露邊界：</strong>本服務為每位使用者配置不含電子郵件與流水編號之公開網址代碼（<code>PublicProfileSlug</code>）。公開個人檔案頁<strong>僅顯示</strong>您的「頭像、顯示名稱、個人簡介（純文字跳脫顯示）」與您主動勾選「公開展示」的圖表清單，<strong>絕不揭露</strong>您的電子郵件、Google 識別碼、登入紀錄、私人圖表或僅開啟唯讀連結（未列入公開展示）的圖表。為降低被外部搜尋引擎直接收錄之風險，<code>/u/{slug}</code> 頁面預設輸出 <code>&lt;meta name="robots" content="noindex, nofollow"&gt;</code>；惟連結仍可免登入開啟，請勿於個人簡介填寫電話、住址、證件號碼或其他敏感個資。</li>
+                    <li><strong>「產生唯讀連結」與「公開展示」之曝光差異：</strong>
+                        <ul>
+                            <li><em>產生唯讀連結（<code>IsPublic = true</code>、<code>IsListedInGallery = false</code>）：</em>不會出現在公開區（<code>/explore</code>）或您的個人檔案瀏覽區列表中；僅持有隨機 <code>/share/{shareToken}</code> 網址者可免登入唯讀檢視（及於允許下載時匯出）。</li>
+                            <li><em>公開展示（<code>IsPublic = true</code>、<code>IsListedInGallery = true</code>）：</em>將同步啟用唯讀連結，並刊登於公開區（<code>/explore</code>）與您的個人檔案瀏覽區（<code>/u/{slug}</code>），供所有訪客免登入檢視、下載（當允許公開下載時），以及供已登入使用者於平台內建立獨立副本（Fork）。</li>
+                        </ul>
+                    </li>
+                    <li><strong>下載與建立副本（Fork）後之資料獨立性：</strong>一旦其他使用者依上述設定下載圖表檔案（PNG / SVG / JSON）或於平台內對您公開展示的圖表執行「建立副本（Fork）」，該副本即成為獨立歸屬於該使用者之資料（含獨立複製之節點圖片）。您日後若將原圖下架公開展示、改為私人、重置 <code>ShareToken</code> 或刪除帳號，<strong>無法自動撤回或刪除</strong>他人已下載至本機或已複製至其帳號內之副本。</li>
+                    <li><strong>隨時調整或撤回公開資料：</strong>您可隨時前往「<a href="/profile">個人資料與帳號設定（/profile）</a>」修改或清空個人簡介與調整公開代碼；並可隨時在圖表的分享設定視窗或公開區卡片選單中關閉「公開展示」或關閉「產生唯讀連結」。</li>
+                    <li><strong>外部圖片網址與 Google 頭像：</strong>若您在節點中輸入外部圖片網址（<code>ImageExternalUrl</code>），您與其他檢視者（含公開訪客）的瀏覽器在顯示該節點時將直接向該外部主機發出 HTTP/HTTPS 請求，並受該外部網站自身隱私權政策規範。同樣地，未上傳自訂頭像時，瀏覽器將向 Google 圖片主機請求 <code>GooglePictureUrl</code>（已加上 <code>referrerpolicy="no-referrer"</code> 以避免傳送來源網址）。</li>
                 </ul>
             </section>
 
@@ -171,7 +180,7 @@
                     <li><strong>保留期間：</strong>您的帳號與圖表資料將保留至您主動刪除該圖表或刪除整個帳號為止；工作階段雜湊與心跳時間會於您點擊「登出」時立即清空，或於下次新裝置於逾時後登入時覆寫。</li>
                     <li><strong>撤銷 Google 存取權：</strong>您可隨時前往 Google 帳戶安全性設定頁面（<a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">myaccount.google.com/permissions</a>）移除本服務之第三方存取權。撤銷 Google 存取權會阻止後續以 Google 登入，但不會自動刪除您在本服務資料庫中既有的圖表內容。</li>
                     <li><strong>站內永久刪除帳號與資料：</strong>若您希望完整移除本服務中的資料，請登入後前往「<a href="/profile">個人資料與帳號設定（/profile）</a>」最下方之危險區執行「永久刪除我的帳號」。系統會於資料庫交易內刪除您的使用者紀錄、您擁有的所有圖表／節點／連線／相關權限，並清除伺服器磁碟上對應之個人頭像與圖表圖片資料夾。</li>
-                    <li><strong>刪除邊界提醒：</strong>您先前自行下載至本機的 JSON / SVG / PNG 檔案、曾公開分享而被他人下載之副本，以及主機維運者依系統層級保留的資料庫備份檔案（若有），不在站內即時刪除功能的自動撤回範圍內。</li>
+                    <li><strong>刪除邊界提醒：</strong>您先前自行下載至本機的 JSON / SVG / PNG 檔案、曾公開分享或公開展示而被他人下載或建立副本（Fork）之獨立資料，以及主機維運者依系統層級保留的資料庫備份檔案（若有），不在站內即時刪除功能的自動撤回範圍內。</li>
                 </ul>
             </section>
 
@@ -218,8 +227,8 @@
 
                 <h3>1.2 Profile Information &amp; Workspace Content</h3>
                 <ul>
-                    <li><strong>Account Profile (<code>Users</code> table):</strong> Username, display name, bio, custom avatar filename, UI theme preference, language preference, and creation timestamp.</li>
-                    <li><strong>Diagrams &amp; Annotations (<code>Diagrams</code>, <code>DiagramNodes</code>, <code>DiagramEdges</code>, <code>DiagramPermissions</code> tables):</strong> Diagram titles, descriptions, grid/viewport settings, public sharing toggle and random <code>ShareToken</code>, node titles, detailed node contents, marker sticky notes, checklist state (<code>IsChecked</code>), image filenames or external URLs, layout/styling attributes, edge labels/waypoints, and collaborator roles (<code>viewer</code> / <code>editor</code>).</li>
+                    <li><strong>Account Profile (<code>Users</code> table):</strong> Username, display name, public profile slug (<code>PublicProfileSlug</code>, non-email and non-sequential), plain-text bio (up to 500 characters), custom avatar filename, UI theme preference, language preference, and creation timestamp.</li>
+                    <li><strong>Diagrams &amp; Annotations (<code>Diagrams</code>, <code>DiagramNodes</code>, <code>DiagramEdges</code>, <code>DiagramPermissions</code> tables):</strong> Diagram titles, descriptions, grid/viewport settings, read-only link toggle (<code>IsPublic</code>) and random <code>ShareToken</code>, public gallery listing flag (<code>IsListedInGallery</code>) and publish timestamp (<code>PublishedAt</code>), node titles, detailed node contents, marker sticky notes, checklist state (<code>IsChecked</code>), image filenames or external URLs, layout/styling attributes, edge labels/waypoints, and collaborator roles (<code>viewer</code> / <code>editor</code>).</li>
                     <li><strong>Uploaded Files (Server Storage):</strong> Uploaded node images and avatars (<code>.png</code>, <code>.jpg</code>, <code>.jpeg</code>, <code>.webp</code>, <code>.gif</code> up to 10 MB; <code>.svg</code> forbidden), stored under the configured upload directory (<code>App_Data/uploads/</code> locally or <code>/data/uploads</code> in Docker) and served only through permission-checked API endpoints.</li>
                 </ul>
 
@@ -292,7 +301,8 @@
 
             <section>
                 <h2>2. How We Use Data &amp; No Tracking</h2>
-                <p>We use the data above strictly to authenticate accounts, enforce single-device session security, store/render/export diagrams, support collaborator permissions and public sharing that you enable, and remember UI preferences.</p>
+                <p>We use the data above strictly to authenticate accounts, enforce single-device session security, store/render/export diagrams, support collaborator permissions, read-only links, public gallery listings, and public creator profiles that you configure, and remember UI preferences.</p>
+                <p><strong>Anonymized Homepage User Count:</strong> The homepage displays a server-cached (5-minute TTL) aggregate count of registered accounts. This figure is strictly anonymized and never exposes individual user identities.</p>
                 <p><strong>No Analytics or Advertising SDKs:</strong> The Service contains <strong>no</strong> Google Analytics, advertising networks, tracking pixels, or external JavaScript/font CDNs. All scripts, styles, and brand icons are self-hosted.</p>
             </section>
 
@@ -316,10 +326,18 @@
             </section>
 
             <section>
-                <h2>5. Public Sharing &amp; External Image Requests</h2>
+                <h2>5. Public Profiles, Sharing Tiers, Fork Independence &amp; External Images</h2>
                 <ul>
-                    <li>If you enable public sharing (<code>IsPublic = true</code>), anyone with the <code>/share/{shareToken}</code> link can view the diagram's nodes, nested containers, and edges without signing in (and download copies if <code>AllowPublicDownload</code> is enabled).</li>
-                    <li>If you include an external image URL (<code>ImageExternalUrl</code>) in a node, viewers' browsers load that URL directly from the third-party host, subject to that host's own privacy practices. Likewise, when no custom avatar is uploaded, the browser requests your <code>GooglePictureUrl</code> from Google's image host with <code>referrerpolicy="no-referrer"</code>.</li>
+                    <li><strong>Public Profile Page (<code>/u/{slug}</code>) Scope:</strong> Each user receives a non-email, non-sequential public slug (<code>PublicProfileSlug</code>). The public profile page displays <strong>only</strong> your avatar, display name, HTML-escaped plain-text bio, and diagrams you explicitly marked for Public Showcase (<code>IsListedInGallery = true</code>). It <strong>never</strong> exposes your email address, Google identifier, session activity, private diagrams, or unlisted link-only diagrams. To reduce search-engine indexing of personal bios, <code>/u/{slug}</code> includes <code>&lt;meta name="robots" content="noindex, nofollow"&gt;</code> by default; however, the URL remains viewable without sign-in, so please do not enter sensitive personal data in your bio.</li>
+                    <li><strong>Read-Only Link vs. Public Showcase:</strong>
+                        <ul>
+                            <li><em>Generate Read-Only Link (<code>IsPublic = true</code>, <code>IsListedInGallery = false</code>):</em> Unlisted from <code>/explore</code> and <code>/u/{slug}</code>; accessible only to visitors who hold the random <code>/share/{shareToken}</code> URL.</li>
+                            <li><em>Public Showcase (<code>IsPublic = true</code>, <code>IsListedInGallery = true</code>):</em> Automatically enables the read-only link and lists the diagram on <code>/explore</code> and your public profile page, allowing visitors to view, download (when allowed), and signed-in users to create independent copies (Fork).</li>
+                        </ul>
+                    </li>
+                    <li><strong>Independence of Downloaded &amp; Forked Copies:</strong> Once another user downloads an exported file (PNG / SVG / JSON) or forks a gallery-listed diagram into their own account (including independently copied node images), those copies belong independently to that user. Later unlisting the original diagram, making it private, resetting its token, or deleting your account <strong>cannot automatically recall or delete</strong> copies already downloaded or forked by others.</li>
+                    <li><strong>Managing &amp; Revoking Public Exposure:</strong> You may edit or clear your bio and customize your slug at any time via <a href="/profile">/profile</a>, and you may disable Public Showcase or Read-Only Link access at any time from a diagram's share modal or the Explore card menu.</li>
+                    <li><strong>External Image URLs &amp; Google Avatars:</strong> If you include an external image URL (<code>ImageExternalUrl</code>) in a node, viewers' browsers load that URL directly from the third-party host, subject to that host's own privacy practices. Likewise, when no custom avatar is uploaded, the browser requests your <code>GooglePictureUrl</code> from Google's image host with <code>referrerpolicy="no-referrer"</code>.</li>
                 </ul>
             </section>
 
@@ -329,7 +347,7 @@
                     <li><strong>Retention:</strong> Account and diagram records remain stored until you delete individual diagrams or delete your account. Active session hashes are cleared immediately upon Sign Out or overwritten upon a new post-timeout login.</li>
                     <li><strong>Revoking Google Access:</strong> You may revoke NodeMind's access to your Google account at any time via <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">Google Account Third-Party Access Settings</a>. Revoking Google access stops future Google sign-ins but does not automatically delete diagrams already stored in this Service.</li>
                     <li><strong>In-App Permanent Account Deletion:</strong> To permanently delete your stored data, sign in and open the Danger Zone at <a href="/profile">/profile</a>. The backend executes a database transaction deleting your user row, owned diagrams, nodes, edges, and related permissions, then removes your uploaded avatar and diagram image folders from disk.</li>
-                    <li><strong>Deletion Scope Limits:</strong> Locally exported JSON/SVG/PNG files, copies downloaded by others from public share links, and any infrastructure-level database backups maintained by the host operator are outside automatic in-app deletion.</li>
+                    <li><strong>Deletion Scope Limits:</strong> Locally exported JSON/SVG/PNG files, copies previously downloaded or forked into other accounts from public share or showcase diagrams, and any infrastructure-level database backups maintained by the host operator are outside automatic in-app deletion.</li>
                 </ul>
             </section>
 

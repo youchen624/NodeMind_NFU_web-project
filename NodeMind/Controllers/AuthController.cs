@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
@@ -20,6 +21,16 @@ namespace NodeMind.Controllers;
 public class AuthController : ControllerBase
 {
     private static readonly Regex UsernameRegex = new(@"^[a-zA-Z0-9_.\-\u4e00-\u9fff]{3,50}$", RegexOptions.Compiled);
+    private static readonly Regex SlugRegex = new(@"^[a-zA-Z0-9_-]{3,32}$", RegexOptions.Compiled);
+    private static readonly HashSet<string> ReservedSlugs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "admin", "administrator", "api", "auth", "login", "logout", "register", "signin", "signup",
+        "explore", "gallery", "diagrams", "editor", "profile", "share", "terms", "privacy",
+        "healthz", "home", "u", "user", "users", "public", "static", "assets", "js", "css",
+        "images", "avatar", "avatars", "system", "support", "help", "about", "nodemind",
+        "root", "me", "settings", "account", "accounts", "security", "oauth", "google"
+    };
+    private const string SlugAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
     private const string ExternalGoogleCookieScheme = "NodeMindGoogleExternal";
 
     private readonly NodeMindDbContext _db;
@@ -136,6 +147,7 @@ public class AuthController : ControllerBase
                 }
 
                 string generatedUsername = await GenerateUniqueUsernameAsync(googleEmail, googleName);
+                string generatedSlug = await GenerateUniquePublicProfileSlugAsync();
                 string? displayName = string.IsNullOrWhiteSpace(googleName)
                     ? generatedUsername
                     : (googleName.Length > 60 ? googleName[..60] : googleName);
@@ -146,6 +158,7 @@ public class AuthController : ControllerBase
                     Username = generatedUsername,
                     Email = googleEmail,
                     DisplayName = displayName,
+                    PublicProfileSlug = generatedSlug,
                     GoogleSubjectId = googleSub,
                     GoogleEmail = googleEmail,
                     GooglePictureUrl = googlePic,
@@ -353,11 +366,14 @@ public class AuthController : ControllerBase
         // If browser currently holds another account's active session cookie, release that old account cleanly
         await ClearExistingCookieSessionOwnerAsync(excludeUserId: null);
 
+        string generatedSlug = await GenerateUniquePublicProfileSlugAsync();
+
         var user = new User
         {
             Id = Guid.NewGuid(),
             Username = username,
             Email = email,
+            PublicProfileSlug = generatedSlug,
             PasswordHash = passwordHash,
             PasswordSalt = passwordSalt,
             ActiveSessionTokenHash = sessionTokenHash,
@@ -607,6 +623,7 @@ public class AuthController : ControllerBase
             Username = user.Username,
             Email = user.Email,
             DisplayName = user.DisplayName,
+            PublicProfileSlug = user.PublicProfileSlug,
             Bio = user.Bio,
             AvatarFileName = user.AvatarFileName,
             GoogleEmail = user.GoogleEmail,
@@ -683,6 +700,26 @@ public class AuthController : ControllerBase
             }
 
             user.Email = newEmail;
+        }
+
+        if (request.PublicProfileSlug is not null)
+        {
+            string requestedSlug = request.PublicProfileSlug.Trim();
+            if (!string.IsNullOrEmpty(requestedSlug))
+            {
+                if (!SlugRegex.IsMatch(requestedSlug) || ReservedSlugs.Contains(requestedSlug))
+                {
+                    return BadRequest(new { errorCode = "AUTH_SLUG_INVALID" });
+                }
+
+                if (!string.Equals(user.PublicProfileSlug, requestedSlug, StringComparison.OrdinalIgnoreCase) &&
+                    await _db.Users.AnyAsync(u => u.PublicProfileSlug == requestedSlug && u.Id != userId))
+                {
+                    return Conflict(new { errorCode = "AUTH_SLUG_TAKEN" });
+                }
+
+                user.PublicProfileSlug = requestedSlug;
+            }
         }
 
         user.Username = newUsername;
@@ -1035,6 +1072,29 @@ public class AuthController : ControllerBase
         return candidate;
     }
 
+    private async Task<string> GenerateUniquePublicProfileSlugAsync()
+    {
+        byte[] randomBytes = new byte[10];
+        char[] chars = new char[11];
+        for (int attempt = 0; attempt < 20; attempt++)
+        {
+            RandomNumberGenerator.Fill(randomBytes);
+            chars[0] = 'u';
+            for (int i = 0; i < 10; i++)
+            {
+                chars[i + 1] = SlugAlphabet[randomBytes[i] % SlugAlphabet.Length];
+            }
+            string candidate = new string(chars);
+            if (!ReservedSlugs.Contains(candidate) &&
+                !await _db.Users.AnyAsync(u => u.PublicProfileSlug == candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return $"u{Guid.NewGuid():N}"[..15];
+    }
+
     private static string SanitizeLocalReturnUrl(string? returnUrl, string fallback)
     {
         if (!string.IsNullOrWhiteSpace(returnUrl) &&
@@ -1064,6 +1124,7 @@ public class AuthController : ControllerBase
         Username = user.Username,
         Email = user.Email,
         DisplayName = user.DisplayName,
+        PublicProfileSlug = user.PublicProfileSlug,
         Bio = user.Bio,
         AvatarFileName = user.AvatarFileName,
         GoogleEmail = user.GoogleEmail,

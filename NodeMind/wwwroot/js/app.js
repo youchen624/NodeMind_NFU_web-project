@@ -922,13 +922,52 @@ function bindWorkspaceEvents() {
         modals.openSharePermissions(store.diagram.id, {
             onUpdated: (res) => {
                 store.diagram.isPublic = res.isPublic;
+                store.diagram.isListedInGallery = res.isListedInGallery;
+                store.diagram.publishedAt = res.publishedAt;
                 store.diagram.shareToken = res.shareToken;
                 store.diagram.allowPublicDownload = res.allowPublicDownload;
                 const item = store.diagramList.find(x => x.id === store.diagram.id);
-                if (item) item.isPublic = res.isPublic;
+                if (item) {
+                    item.isPublic = res.isPublic;
+                    item.isListedInGallery = res.isListedInGallery;
+                    item.publishedAt = res.publishedAt;
+                }
                 renderDiagramSelectorList(searchInput?.value || '');
             }
         });
+    });
+
+    // Share page: Fork button ("建立副本") — authenticated forks directly, guest redirects to login with returnUrl
+    document.getElementById('btn-share-fork')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        const shell = document.getElementById('app-shell');
+        const diagId = shell?.dataset.diagramId || store.diagram?.id;
+        if (!diagId) return;
+
+        const isAuth = document.body.dataset.authenticated === 'true';
+        if (!isAuth) {
+            const ret = encodeURIComponent(window.location.pathname + window.location.search);
+            window.location.href = `/login?returnUrl=${ret}`;
+            return;
+        }
+
+        btn.disabled = true;
+        try {
+            const copySuffix = t('diagram.copySuffix');
+            const created = await apiRequest(`/api/public/diagrams/${diagId}/fork?copySuffix=${encodeURIComponent(copySuffix)}`, {
+                method: 'POST'
+            });
+            showToast(t('explore.forkSuccess'), 'success');
+            window.location.href = `/editor/${created.id}`;
+        } catch (err) {
+            if (err.status === 401) {
+                const ret = encodeURIComponent(window.location.pathname + window.location.search);
+                window.location.href = `/login?returnUrl=${ret}`;
+                return;
+            }
+            showToast(err.message || t('err.UNKNOWN'), 'error');
+            btn.disabled = false;
+        }
     });
 
     document.getElementById('btn-delete-diagram')?.addEventListener('click', () => {

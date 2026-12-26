@@ -1,25 +1,58 @@
 @{
     var shareToken = ViewData["ShareToken"] as string ?? "";
     var found = (bool)(ViewData["ShareFound"] ?? false);
+    var diagramId = ViewData["DiagramId"] as string ?? "";
+    var isListedInGallery = (bool)(ViewData["IsListedInGallery"] ?? false);
+    var authorDisplayName = ViewData["AuthorDisplayName"] as string ?? "";
+    var authorSlug = ViewData["AuthorSlug"] as string ?? "";
+    var authorAvatarUrl = ViewData["AuthorAvatarUrl"] as string ?? "";
+    var authorInitial = string.IsNullOrWhiteSpace(authorDisplayName) ? "?" : authorDisplayName.Trim()[0].ToString().ToUpperInvariant();
     ViewData["Title"] = $"{ViewData["DiagramTitle"]} - 圖網 NodeMind";
     ViewData["BodyClass"] = found ? "nm-canvas-page" : "nm-scroll-page";
 }
 
-<div id="app-shell" class="nm-app-shell" data-page="share" data-share-token="@shareToken">
-    <nav class="nm-nav" aria-label="Public Share">
+<div id="app-shell"
+     class="nm-app-shell"
+     data-page="share"
+     data-share-token="@shareToken"
+     data-diagram-id="@diagramId"
+     data-is-listed="@(isListedInGallery ? "true" : "false")">
+    <nav class="nm-nav nm-share-nav" aria-label="Public Share">
         <div class="nm-nav-left">
             <a href="/" class="nm-logo">
                 <img src="~/favicon.svg" asp-append-version="true" class="nm-brand-mark" width="26" height="26" alt="" aria-hidden="true" />
                 <span class="nm-logo-text" data-i18n="app.brand">圖網 NodeMind</span>
             </a>
+            <a href="/explore" class="nm-btn nm-btn-ghost nm-nav-link" data-i18n="nav.explore">公開區</a>
         </div>
 
-        <div class="nm-nav-center">
+        <div class="nm-nav-center nm-share-nav-center">
             <span class="nm-share-title" id="current-diagram-title">@ViewData["DiagramTitle"]</span>
-            <span class="nm-role-badge nm-role-public" data-i18n="share.readOnlyBadge">公開唯讀檢視</span>
+            <span class="nm-role-badge nm-role-public" data-i18n="share.readOnlyBadge">唯讀檢視</span>
+            @if (found && !string.IsNullOrWhiteSpace(authorSlug))
+            {
+                <a href="/u/@Uri.EscapeDataString(authorSlug)" class="nm-author-chip nm-share-author-btn" title="@authorDisplayName">
+                    <span class="nm-avatar nm-avatar-xs">
+                        @if (!string.IsNullOrWhiteSpace(authorAvatarUrl))
+                        {
+                            <img src="@authorAvatarUrl" alt="@authorDisplayName" class="nm-avatar-img" referrerpolicy="no-referrer" />
+                        }
+                        else
+                        {
+                            @authorInitial
+                        }
+                    </span>
+                    <span class="nm-author-chip-name">@authorDisplayName</span>
+                </a>
+            }
         </div>
 
         <div class="nm-nav-right">
+            @if (found && isListedInGallery)
+            {
+                <button type="button" class="nm-btn nm-btn-primary nm-share-fork-btn" id="btn-share-fork" data-i18n="share.forkBtn">建立副本</button>
+            }
+
             <div class="nm-split-wrap" id="download-split-wrap" hidden>
                 <div class="nm-split-face">
                     <button type="button" class="nm-split-main nm-btn" id="btn-download-main" data-i18n-title="nav.downloadPng" title="下載 PNG">
@@ -52,9 +85,12 @@
                 </div>
             </div>
 
-            <button type="button" class="nm-icon-btn" id="btn-toggle-outline" data-i18n-title="nav.toggleOutline" title="大綱面板">
-                <svg viewBox="0 0 20 20" width="16" height="16"><path d="M3 5h14M7 10h10M10 15h7M3 10h1.5M6 15h1.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-            </button>
+            @if (found)
+            {
+                <button type="button" class="nm-icon-btn" id="btn-toggle-outline" data-i18n-title="nav.toggleOutline" title="大綱面板">
+                    <svg viewBox="0 0 20 20" width="16" height="16"><path d="M3 5h14M7 10h10M10 15h7M3 10h1.5M6 15h1.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                </button>
+            }
 
             <div class="nm-theme-lang-stack">
                 <button type="button" class="nm-icon-btn nm-theme-btn" id="btn-toggle-theme" data-i18n-title="nav.toggleTheme">
@@ -62,16 +98,15 @@
                 </button>
                 <button type="button" class="nm-btn nm-btn-lang nm-lang-square" id="btn-toggle-lang">中</button>
             </div>
-            <a href="/login" class="nm-btn nm-btn-primary nm-share-login-btn" data-i18n="auth.loginBtn">登入</a>
         </div>
     </nav>
 
     @if (!found)
     {
         <main class="nm-empty-state">
-            <h2 data-i18n="share.notFoundTitle">找不到此公開分享圖表</h2>
-            <p data-i18n="share.notFoundDesc">連結可能已失效、被擁有者關閉公開存取，或 Token 已重置。</p>
-            <a href="/login" class="nm-btn nm-btn-primary" data-i18n="auth.goLogin">前往登入</a>
+            <h2 data-i18n="share.notFoundTitle">找不到此唯讀分享圖表</h2>
+            <p data-i18n="share.notFoundDesc">連結可能已失效、被擁有者關閉唯讀存取，或 Token 已重置。</p>
+            <a href="/explore" class="nm-btn nm-btn-primary" data-i18n="share.backToExplore">前往公開區</a>
         </main>
     }
     else
@@ -149,6 +184,6 @@
 else
 {
     @section Scripts {
-        <script type="module" src="~/js/auth.js" asp-append-version="true"></script>
+        <script type="module" src="~/js/legal.js" asp-append-version="true"></script>
     }
 }

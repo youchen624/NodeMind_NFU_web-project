@@ -816,12 +816,17 @@ export class ModalManager {
             return;
         }
 
-        const isPublicCheck = el('input', { type: 'checkbox', checked: summary.isPublic });
-        const allowDlCheck = el('input', { type: 'checkbox', checked: summary.allowPublicDownload });
+        const isPublicCheck = el('input', { type: 'checkbox', checked: Boolean(summary.isPublic) });
+        const isListedCheck = el('input', { type: 'checkbox', checked: Boolean(summary.isListedInGallery) });
+        const allowDlCheck = el('input', { type: 'checkbox', checked: Boolean(summary.allowPublicDownload) });
         const linkInput = el('input', { type: 'text', className: 'nm-input', readonly: true });
         const linkRow = el('div', { className: 'nm-field' });
+        const galleryBadgeNote = el('div', { className: 'nm-help-text' });
 
         const refreshLinkUi = () => {
+            isPublicCheck.checked = Boolean(summary.isPublic);
+            isListedCheck.checked = Boolean(summary.isListedInGallery);
+            allowDlCheck.checked = Boolean(summary.allowPublicDownload);
             if (summary.isPublic && summary.shareToken) {
                 linkInput.value = `${window.location.origin}/share/${summary.shareToken}`;
                 linkRow.hidden = false;
@@ -829,6 +834,9 @@ export class ModalManager {
                 linkInput.value = '';
                 linkRow.hidden = true;
             }
+            galleryBadgeNote.textContent = summary.isListedInGallery
+                ? t('share.galleryActiveNote')
+                : t('share.galleryHint');
         };
 
         const copyBtn = el('button', {
@@ -851,10 +859,17 @@ export class ModalManager {
                 try {
                     const res = await apiRequest(`/api/diagrams/${diagramId}/share`, {
                         method: 'PUT',
-                        body: { isPublic: isPublicCheck.checked, allowPublicDownload: allowDlCheck.checked, regenerateToken: true }
+                        body: {
+                            isPublic: isPublicCheck.checked,
+                            isListedInGallery: isListedCheck.checked,
+                            allowPublicDownload: allowDlCheck.checked,
+                            regenerateToken: true
+                        }
                     });
                     summary.shareToken = res.shareToken;
                     summary.isPublic = res.isPublic;
+                    summary.isListedInGallery = res.isListedInGallery;
+                    summary.publishedAt = res.publishedAt;
                     summary.allowPublicDownload = res.allowPublicDownload;
                     refreshLinkUi();
                     onUpdated?.(res);
@@ -871,24 +886,41 @@ export class ModalManager {
         );
         refreshLinkUi();
 
-        const syncShareSettings = async () => {
+        const syncShareSettings = async (source) => {
+            if (source === 'gallery' && isListedCheck.checked && !isPublicCheck.checked) {
+                // Enabling gallery listing automatically enables read-only link
+                isPublicCheck.checked = true;
+            } else if (source === 'public' && !isPublicCheck.checked && isListedCheck.checked) {
+                // Disabling read-only link forces gallery listing off
+                isListedCheck.checked = false;
+            }
+
             try {
                 const res = await apiRequest(`/api/diagrams/${diagramId}/share`, {
                     method: 'PUT',
-                    body: { isPublic: isPublicCheck.checked, allowPublicDownload: allowDlCheck.checked, regenerateToken: false }
+                    body: {
+                        isPublic: isPublicCheck.checked,
+                        isListedInGallery: isListedCheck.checked,
+                        allowPublicDownload: allowDlCheck.checked,
+                        regenerateToken: false
+                    }
                 });
                 summary.isPublic = res.isPublic;
+                summary.isListedInGallery = res.isListedInGallery;
+                summary.publishedAt = res.publishedAt;
                 summary.shareToken = res.shareToken;
                 summary.allowPublicDownload = res.allowPublicDownload;
                 refreshLinkUi();
                 onUpdated?.(res);
             } catch (err) {
+                refreshLinkUi();
                 showToast(err.message, 'error');
             }
         };
 
-        isPublicCheck.addEventListener('change', syncShareSettings);
-        allowDlCheck.addEventListener('change', syncShareSettings);
+        isPublicCheck.addEventListener('change', () => syncShareSettings('public'));
+        isListedCheck.addEventListener('change', () => syncShareSettings('gallery'));
+        allowDlCheck.addEventListener('change', () => syncShareSettings('download'));
 
         const permListEl = el('div', { className: 'nm-perm-list' });
         const renderPermList = () => {
@@ -980,6 +1012,8 @@ export class ModalManager {
             el('div', { className: 'nm-section-card' }, [
                 el('h4', { textContent: t('share.publicSection') }),
                 el('label', { className: 'nm-checkbox-label' }, [isPublicCheck, t('share.enablePublic')]),
+                el('label', { className: 'nm-checkbox-label' }, [isListedCheck, t('share.enableGallery')]),
+                galleryBadgeNote,
                 el('label', { className: 'nm-checkbox-label' }, [allowDlCheck, t('share.allowDownload')]),
                 linkRow
             ]),

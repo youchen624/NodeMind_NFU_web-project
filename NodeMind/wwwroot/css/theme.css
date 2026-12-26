@@ -4826,3 +4826,471 @@ body.nm-canvas-page {
         gap: 4px 10px;
     }
 }
+
+/* ==========================================================================
+   v1.2 Additions: Landing User Counter, Explore Public Gallery, 3-Dot Menu,
+   Pagination, Share Author/Fork Controls, Public Profile (/u/{slug}) & Slug UI
+   ========================================================================== */
+
+.nm-hero-stats {
+    display: flex;
+    justify-content: center;
+    margin-top: 20px;
+}
+
+.nm-hero-stat-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.14);
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+
+.nm-hero-stat-icon {
+    display: inline-flex;
+    color: var(--accent);
+}
+
+.nm-hero-stat-num {
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.nm-hero-stat-unit:empty {
+    display: none;
+}
+
+.nm-role-gallery {
+    background: rgba(16, 185, 129, 0.16);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.38);
+}
+
+[data-theme="light"] .nm-role-gallery {
+    background: rgba(16, 185, 129, 0.12);
+    color: #047857;
+    border-color: rgba(16, 185, 129, 0.35);
+}
+
+/* Explore Toolbar & Status */
+.nm-explore-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+}
+
+.nm-explore-search-wrap {
+    flex: 1 1 280px;
+    min-width: 0;
+}
+
+.nm-explore-search {
+    width: 100%;
+    height: 40px;
+}
+
+.nm-explore-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.nm-explore-sort {
+    height: 40px;
+    min-width: 150px;
+}
+
+.nm-explore-status {
+    font-size: 13px;
+    color: var(--text-secondary);
+    margin-bottom: 12px;
+    min-height: 18px;
+}
+
+/* Explore Card (IMPORTANT: overflow visible so 3-dot menu is NEVER clipped) */
+.nm-explore-card {
+    overflow: visible !important;
+    position: relative;
+}
+
+.nm-explore-card-thumb {
+    border-radius: 11px 11px 0 0;
+    overflow: hidden;
+}
+
+.nm-explore-card-body {
+    overflow: visible;
+}
+
+.nm-explore-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.nm-explore-card-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.35;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+    min-width: 0;
+    padding-top: 4px;
+}
+
+.nm-explore-card-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: auto;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+/* 3-Dot Kebab Menu */
+.nm-kebab-wrap {
+    position: relative;
+    flex-shrink: 0;
+}
+
+.nm-kebab-btn {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.nm-kebab-btn:hover,
+.nm-kebab-btn[aria-expanded="true"] {
+    background: var(--bg-hover);
+    border-color: var(--border-subtle);
+    color: var(--text-primary);
+}
+
+.nm-kebab-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    min-width: 186px;
+    z-index: 120;
+}
+
+.nm-kebab-menu.is-open-up {
+    top: auto;
+    bottom: calc(100% + 4px);
+}
+
+/* Author Chip (Explore Card & Share Navbar) */
+.nm-author-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    max-width: 100%;
+    padding: 4px 10px 4px 4px;
+    border-radius: 999px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    text-decoration: none;
+    font-size: 12.5px;
+    font-weight: 600;
+    transition: border-color 0.14s ease, background 0.14s ease;
+    min-height: 32px;
+}
+
+.nm-author-chip:hover {
+    border-color: var(--accent);
+    background: var(--bg-hover);
+}
+
+.nm-avatar-xs {
+    width: 24px;
+    height: 24px;
+    font-size: 11px;
+    flex-shrink: 0;
+}
+
+.nm-author-chip-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 160px;
+}
+
+.nm-share-nav-center {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.nm-share-author-btn {
+    flex-shrink: 0;
+}
+
+.nm-share-fork-btn {
+    white-space: nowrap;
+}
+
+/* Pagination Bar */
+.nm-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 28px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.nm-pagination-pages {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+.nm-page-num-btn {
+    min-width: 36px;
+    min-height: 36px;
+    justify-content: center;
+}
+
+.nm-page-num-btn.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-contrast);
+    opacity: 1;
+}
+
+.nm-pagination-ellipsis {
+    padding: 0 4px;
+    color: var(--text-muted);
+    font-size: 13px;
+}
+
+.nm-pagination-info {
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    margin-left: 6px;
+}
+
+/* Public Profile Page (/u/{slug}) */
+.nm-public-profile-content {
+    max-width: 1160px;
+}
+
+.nm-public-profile-back {
+    margin-bottom: 12px;
+}
+
+.nm-public-profile-header {
+    margin-bottom: 24px;
+}
+
+.nm-public-profile-identity {
+    display: flex;
+    align-items: flex-start;
+    gap: 20px;
+}
+
+.nm-public-profile-avatar {
+    width: 80px;
+    height: 80px;
+    font-size: 30px;
+}
+
+.nm-public-profile-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.nm-public-profile-name-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.nm-public-profile-name {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 800;
+    word-break: break-word;
+}
+
+.nm-public-profile-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.nm-public-profile-bio {
+    margin: 4px 0 0;
+    font-size: 14px;
+    line-height: 1.65;
+    color: var(--text-primary);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.nm-public-profile-bio-empty {
+    color: var(--text-muted);
+    font-style: italic;
+}
+
+.nm-section-subheading {
+    margin: 0 0 14px;
+    font-size: 17px;
+    font-weight: 700;
+}
+
+/* Profile Edit: Public Visibility Notice & Slug Input */
+.nm-field-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.nm-public-notice {
+    margin-top: 4px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    background: rgba(56, 189, 248, 0.1);
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    color: var(--text-primary);
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.nm-slug-input-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.nm-slug-prefix {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+    color: var(--text-secondary);
+    padding: 0 4px;
+    flex-shrink: 0;
+}
+
+.nm-slug-input-row .nm-input {
+    flex: 1 1 160px;
+    min-width: 120px;
+}
+
+.is-disabled {
+    pointer-events: none;
+    opacity: 0.45;
+}
+
+@media (max-width: 768px) {
+    .nm-explore-toolbar {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .nm-explore-search-wrap,
+    .nm-explore-controls {
+        width: 100%;
+    }
+
+    .nm-explore-sort {
+        flex: 1 1 160px;
+        min-height: 40px;
+        font-size: 16px;
+    }
+
+    .nm-explore-search {
+        font-size: 16px;
+    }
+
+    .nm-kebab-btn {
+        width: 40px;
+        height: 40px;
+        min-width: 40px;
+        min-height: 40px;
+    }
+
+    .nm-share-nav {
+        flex-wrap: wrap;
+        height: auto;
+        min-height: 52px;
+        padding: 6px 10px;
+        gap: 6px;
+    }
+
+    .nm-share-nav-center {
+        order: 3;
+        width: 100%;
+        justify-content: space-between;
+        padding-top: 2px;
+    }
+
+    .nm-share-title {
+        max-width: 50vw;
+    }
+
+    .nm-share-fork-btn {
+        min-height: 36px;
+        padding: 0 10px;
+        font-size: 12.5px;
+    }
+
+    .nm-public-profile-identity {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 14px;
+    }
+
+    .nm-public-profile-avatar {
+        width: 64px;
+        height: 64px;
+        font-size: 24px;
+    }
+
+    .nm-pagination {
+        gap: 6px;
+    }
+
+    .nm-pagination-info {
+        width: 100%;
+        text-align: center;
+        margin-left: 0;
+    }
+}

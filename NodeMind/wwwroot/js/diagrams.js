@@ -557,7 +557,12 @@ function renderList() {
             strong.textContent = item.title;
             strong.title = item.title;
             titleLine.appendChild(strong);
-            if (item.isPublic) {
+            if (item.isListedInGallery) {
+                const gal = document.createElement('span');
+                gal.className = 'nm-role-badge nm-role-gallery';
+                gal.textContent = t('diagrams.galleryBadge');
+                titleLine.appendChild(gal);
+            } else if (item.isPublic) {
                 const pub = document.createElement('span');
                 pub.className = 'nm-role-badge nm-role-public';
                 pub.textContent = t('diagrams.publicBadge');
@@ -621,7 +626,12 @@ function renderList() {
         roleBadge.className = 'nm-role-badge' + (item.role === 'viewer' ? ' nm-role-viewer' : '');
         roleBadge.textContent = roleLabel(item.role);
         badges.appendChild(roleBadge);
-        if (item.isPublic) {
+        if (item.isListedInGallery) {
+            const gal = document.createElement('span');
+            gal.className = 'nm-role-badge nm-role-gallery';
+            gal.textContent = t('diagrams.galleryBadge');
+            badges.appendChild(gal);
+        } else if (item.isPublic) {
             const pub = document.createElement('span');
             pub.className = 'nm-role-badge nm-role-public';
             pub.textContent = t('diagrams.publicBadge');

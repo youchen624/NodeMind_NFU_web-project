@@ -5,7 +5,7 @@
     ViewData["DisableHeartbeat"] = true;
     var operatorName = string.IsNullOrWhiteSpace(Model.OperatorName) ? "圖網 NodeMind" : Model.OperatorName.Trim();
     var contactEmail = Model.ContactEmail?.Trim() ?? string.Empty;
-    var effectiveDate = string.IsNullOrWhiteSpace(Model.EffectiveDate) ? "2026-12-25" : Model.EffectiveDate.Trim();
+    var effectiveDate = string.IsNullOrWhiteSpace(Model.EffectiveDate) ? "2026-12-26" : Model.EffectiveDate.Trim();
     var governingLaw = Model.GoverningLaw?.Trim() ?? string.Empty;
 }
 
@@ -63,31 +63,39 @@
             </section>
 
             <section>
-                <h2>3. 使用者內容與智慧財產權</h2>
+                <h2>3. 使用者內容、智慧財產權與公開展示授權</h2>
                 <ul>
-                    <li><strong>權利歸屬：</strong>您在本服務中所建立、編輯、上傳或匯入之圖表、節點文字、內部備註、便利貼與圖片（統稱「使用者內容」），其智慧財產權仍歸屬於您或原合法權利人。</li>
-                    <li><strong>必要使用授權：</strong>您僅於本服務正常運作所必需之範圍內，授權本服務儲存、讀取、渲染畫布與縮圖、處理 PNG / SVG / JSON 匯出，以及依您主動設定之協作權限或公開分享連結向指定對象呈現該使用者內容。</li>
-                    <li><strong>合法性保證：</strong>您聲明並保證您上傳或引用之圖片、文字與內容均具合法權利，未侵害任何第三方之著作權、商標權、肖像權、隱私權或營業秘密，亦不違反適用法令。</li>
+                    <li><strong>權利歸屬：</strong>您在本服務中所建立、編輯、上傳或匯入之圖表、節點文字、內部備註、便利貼、頭像、個人簡介與圖片（統稱「使用者內容」），其智慧財產權仍歸屬於您或原合法權利人。</li>
+                    <li><strong>必要使用授權：</strong>您僅於本服務正常運作所必需之範圍內，授權本服務儲存、讀取、渲染畫布與縮圖、處理 PNG / SVG / JSON 匯出，以及依您主動設定之協作權限、唯讀連結或公開展示向指定對象呈現該使用者內容。</li>
+                    <li><strong>公開展示授權範圍（<code>IsListedInGallery = true</code>）：</strong>當您主動開啟圖表之「公開展示（在公開列表供閱覽）」功能時，即表示您在該圖表維持公開展示期間，授予本服務全球性、非專屬、免權利金之技術處理與展示權（含公開區列表、搜尋排序、SVG 縮圖生成及您個人檔案瀏覽區 <code>/u/{slug}</code> 呈現），並授權其他使用者免登入檢視、於允許公開下載時下載 PNG / SVG / JSON 檔案，以及授權已登入使用者於本平台內建立獨立副本（Fork）。</li>
+                    <li><strong>智慧財產權擔保與侵權下架通知：</strong>您聲明並保證您上傳、發布或引用之圖表、圖片、頭像與個人簡介均具合法權利，未侵害任何第三方之著作權、商標權、肖像權、隱私權或營業秘密，亦不違反適用法令。若權利人認為公開區或個人檔案內容涉有侵權，請透過第 8 條聯絡方式寄送具體網址與權利證明，站台營運者將於合理期間內審查並採取下架公開展示或移除處置。</li>
                 </ul>
             </section>
 
             <section>
-                <h2>4. 權限協作、公開分享與外部圖片責任</h2>
+                <h2>4. 權限協作、公開分享、建立副本與外部圖片責任</h2>
                 <ul>
                     <li><strong>圖表權限控管：</strong>圖表擁有者（<code>Owner</code>）可於權限設定中授權其他使用者為檢視者（<code>Viewer</code>）或編輯者（<code>Editor</code>），亦可隨時修改或移除授權。擁有者須自行評估授與編輯或檢視權限之風險。</li>
-                    <li><strong>公開分享連結（<code>/share/{shareToken}</code>）：</strong>若圖表擁有者主動開啟「完全公開（<code>IsPublic</code>）」，任何取得該分享連結之匿名訪客皆可免登入唯讀檢視該圖表（包含所有層級容器與節點內容）；若同時啟用「允許公開下載（<code>AllowPublicDownload</code>）」，訪客亦可下載 PNG / SVG / JSON 副本。擁有者可隨時關閉公開狀態或重置 <code>ShareToken</code>，但對先前已被下載或快取之副本無法撤回。</li>
+                    <li><strong>「產生唯讀連結」與「公開展示」：</strong>
+                        <ul>
+                            <li>開啟「產生唯讀連結（<code>IsPublic</code>）」時，該圖表不列入公開區列表，僅持有 <code>/share/{shareToken}</code> 連結之訪客可免登入唯讀檢視（及於允許公開下載時匯出）。</li>
+                            <li>開啟「公開展示（<code>IsListedInGallery</code>）」時，系統將同步啟用唯讀連結，並於公開區（<code>/explore</code>）與作者個人檔案頁（<code>/u/{slug}</code>）列表呈現，供其他使用者檢視、下載與建立副本。關閉「產生唯讀連結」時將強制同步關閉「公開展示」。</li>
+                        </ul>
+                    </li>
+                    <li><strong>他人修改副本後之責任歸屬與免責聲明：</strong>其他使用者透過下載或「建立副本（Fork）」所產生之副本係獨立存於其帳號或本機中，後續之修改、重製、衍生使用或再散布均由該副本持有人自行負責，原作者不對他人修改後之副本內容承擔責任；且您日後將原圖下架、改為私人或刪除帳號時，無法自動撤回他人已下載或已建立之副本。本服務亦不對公開區任何創作者發布內容之正確性、完整性或合法性作任何擔保。</li>
                     <li><strong>外部圖片網址：</strong>您可選擇於節點中引用外部 <code>http://</code> 或 <code>https://</code> 圖片網址。該外部圖片係由瀏覽器直接向第三方伺服器請求載入，本服務不擔保外部資源之可用性、合法性或隱私實務，且部分受 CORS 限制之外部圖片可能無法嵌入至離線匯出之 PNG 檔中。</li>
                 </ul>
             </section>
 
             <section>
-                <h2>5. 禁止行為</h2>
-                <p>使用本服務時，您不得從事以下行為：</p>
+                <h2>5. 禁止行為與公開內容規範</h2>
+                <p>使用本服務（含公開區圖表、個人頭像與個人簡介）時，您不得從事以下行為：</p>
                 <ul>
                     <li>未經授權存取、探測或嘗試存取他人帳號、私有圖表、圖片檔案或系統管理介面。</li>
                     <li>試圖繞過單裝置登入限制、Anti-Forgery（CSRF）防護、權限控管或 API 速率限制。</li>
                     <li>上傳惡意檔案、偽造副檔名或檔案標頭（Magic Bytes）、試圖上傳含指令碼之 SVG / HTML 檔案，或嘗試利用 XSS、SQL 注入、路徑遍歷或惡意超大 JSON 造成服務異常（DoS）。</li>
-                    <li>儲存、散佈或公開分享違法內容、惡意軟體連結、侵害他人權益之資料或仇恨／騷擾內容。</li>
+                    <li>於公開展示圖表、個人頭像或個人簡介中刊登違法內容、侵害著作權或商標權之素材、暴力血腥、色情猥褻、釣魚或惡意軟體連結、冒充他人身分、未經授權揭露他人個人資料（肉搜），或仇恨與騷擾言論。</li>
+                    <li><strong>下架與檢舉機制：</strong>站台營運者保留對違反上述規範之公開圖表、頭像或個人簡介逕行下架公開展示、隱藏或刪除之權利。若發現違規或侵權內容，請透過第 8 條所列之聯絡窗口檢舉回報。</li>
                 </ul>
             </section>
 
@@ -164,30 +172,38 @@
             </section>
 
             <section>
-                <h2>3. User Content &amp; Intellectual Property</h2>
+                <h2>3. User Content, Intellectual Property &amp; Public Showcase License</h2>
                 <ul>
-                    <li><strong>Ownership:</strong> You retain all intellectual property rights to the diagrams, node titles, detailed notes, sticky notes, and images ("User Content") you create, upload, or import.</li>
-                    <li><strong>Operational License:</strong> You grant the Service only the limited rights necessary to store, process, render canvas/thumbnails, generate PNG/SVG/JSON exports, and display your User Content to collaborators or public visitors according to the sharing settings you configure.</li>
-                    <li><strong>Lawful Content:</strong> You represent that you have the necessary rights to all text and images you upload or reference and that your content does not infringe third-party rights or applicable law.</li>
+                    <li><strong>Ownership:</strong> You retain all intellectual property rights to the diagrams, node titles, detailed notes, sticky notes, avatars, profile bios, and images ("User Content") you create, upload, or import.</li>
+                    <li><strong>Operational License:</strong> You grant the Service only the limited rights necessary to store, process, render canvas/thumbnails, generate PNG/SVG/JSON exports, and display your User Content to collaborators or visitors according to the sharing settings you configure.</li>
+                    <li><strong>Public Showcase License (<code>IsListedInGallery = true</code>):</strong> When you actively enable "Public Showcase" on a diagram, you grant the Service a worldwide, non-exclusive, royalty-free license while listed to display, index, and generate SVG thumbnails on <code>/explore</code> and your public profile (<code>/u/{slug}</code>), and you authorize other users to view, download (when public download is enabled), and create independent copies (Fork) within the Service.</li>
+                    <li><strong>IP Warranty &amp; Takedown Notice:</strong> You represent and warrant that you hold all necessary rights to all diagrams, images, avatars, and bios you upload or publish and that they do not infringe third-party rights or applicable law. Rights holders who believe public content infringes their rights may submit a takedown notice with the specific URL and proof of rights via the Contact channel in Section 8.</li>
                 </ul>
             </section>
 
             <section>
-                <h2>4. Collaboration, Public Sharing &amp; External Image URLs</h2>
+                <h2>4. Collaboration, Sharing Tiers, Forked Copies &amp; External Images</h2>
                 <ul>
                     <li><strong>Collaborator Roles:</strong> Diagram owners (<code>Owner</code>) may grant or revoke <code>Viewer</code> or <code>Editor</code> access to other registered users and are responsible for evaluating whom they authorize.</li>
-                    <li><strong>Public Links (<code>/share/{shareToken}</code>):</strong> If you enable public sharing (<code>IsPublic</code>), anyone possessing the link can view the diagram read-only without signing in (including nested containers and node details). If <code>AllowPublicDownload</code> is enabled, visitors may also export PNG / SVG / JSON copies. You may disable public access or regenerate the <code>ShareToken</code> at any time, though previously downloaded or cached copies cannot be recalled.</li>
+                    <li><strong>Read-Only Links vs. Public Showcase:</strong>
+                        <ul>
+                            <li>Enabling "Generate Read-Only Link (<code>IsPublic</code>)" keeps the diagram unlisted from <code>/explore</code> and <code>/u/{slug}</code>; only holders of the random <code>/share/{shareToken}</code> URL can view it read-only (and download if enabled).</li>
+                            <li>Enabling "Public Showcase (<code>IsListedInGallery</code>)" automatically enables the read-only link and lists the diagram on <code>/explore</code> and <code>/u/{slug}</code> for viewing, downloading, and forking. Disabling the read-only link automatically disables Public Showcase.</li>
+                        </ul>
+                    </li>
+                    <li><strong>Responsibility for Modified Copies &amp; Disclaimer:</strong> Downloaded files and forked copies belong independently to the recipient user. Subsequent edits, derivative works, or redistributions made to forked or downloaded copies are the sole responsibility of the user who modified them, not the original author. Unlisting, privatizing, or deleting the original diagram cannot recall previously downloaded or forked copies. The Service does not warrant the accuracy, completeness, or legality of community-published diagrams.</li>
                     <li><strong>External Image URLs:</strong> If you link external <code>http://</code> or <code>https://</code> image URLs in nodes, your browser fetches them directly from third-party hosts. The Service does not control those external hosts' availability or privacy practices, and CORS-restricted images may not be embeddable in PNG exports.</li>
                 </ul>
             </section>
 
             <section>
-                <h2>5. Prohibited Conduct</h2>
+                <h2>5. Prohibited Conduct &amp; Public Content Rules</h2>
                 <ul>
                     <li>Attempting unauthorized access to other users' accounts, private diagrams, uploaded files, or infrastructure.</li>
                     <li>Circumventing single-device session controls, Anti-Forgery (CSRF) checks, permission rules, or API rate limits.</li>
                     <li>Uploading malicious files, spoofing file signatures (Magic Bytes), attempting to upload scripted SVG/HTML files, or launching XSS, injection, path traversal, or oversized payload denial-of-service attacks.</li>
-                    <li>Storing or sharing unlawful content or material that violates third-party rights.</li>
+                    <li>Publishing unlawful content, copyright/trademark-infringing material, graphic violence, explicit/pornographic material, phishing or malware links, impersonation, doxxing / unauthorized disclosure of others' personal data, or hate/harassment in public gallery diagrams, avatars, or profile bios.</li>
+                    <li><strong>Takedown &amp; Reporting:</strong> The site operator reserves the right to unlist, hide, or remove violating public diagrams, avatars, or bios without prior notice. To report violations or infringement, please use the Contact channel in Section 8.</li>
                 </ul>
             </section>
 

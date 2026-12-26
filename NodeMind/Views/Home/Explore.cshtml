@@ -1,0 +1,91 @@
+@{
+    ViewData["Title"] = "公開區 - 圖網 NodeMind";
+    ViewData["BodyClass"] = "nm-scroll-page";
+    var isAuthenticated = User.Identity?.IsAuthenticated == true;
+}
+
+<div class="nm-page-shell" data-page="explore">
+    <nav class="nm-nav" aria-label="Primary">
+        <div class="nm-nav-left">
+            <a href="/" class="nm-logo">
+                <img src="~/favicon.svg" asp-append-version="true" class="nm-brand-mark" width="26" height="26" alt="" aria-hidden="true" />
+                <span class="nm-logo-text" data-i18n="app.brand">圖網 NodeMind</span>
+            </a>
+            @if (isAuthenticated)
+            {
+                <a href="/diagrams" class="nm-btn nm-btn-ghost nm-nav-link" data-i18n="nav.diagramsManager">圖表管理</a>
+                <a href="/editor" class="nm-btn nm-btn-ghost nm-nav-link" data-i18n="nav.canvasEditor">畫布編輯器</a>
+            }
+            <a href="/explore" class="nm-btn nm-btn-ghost nm-nav-link active" data-i18n="nav.explore">公開區</a>
+        </div>
+
+        <div class="nm-nav-right">
+            <div class="nm-theme-lang-stack">
+                <button type="button" class="nm-icon-btn nm-theme-btn" id="btn-toggle-theme" data-i18n-title="nav.toggleTheme">
+                    <svg viewBox="0 0 20 20" width="16" height="16"><path d="M10 3a7 7 0 107 7 5.5 5.5 0 01-7-7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+                </button>
+                <button type="button" class="nm-btn nm-btn-lang nm-lang-square" id="btn-toggle-lang">中</button>
+            </div>
+
+            @if (isAuthenticated)
+            {
+                <div class="nm-dropdown" id="account-menu-wrap">
+                    <button type="button" class="nm-btn nm-btn-account" id="btn-account-menu">
+                        <span class="nm-avatar" id="account-avatar">?</span>
+                        <span class="nm-account-name" id="account-username">...</span>
+                    </button>
+                    <div class="nm-dropdown-menu nm-dropdown-right" id="account-dropdown-menu" hidden>
+                        <div class="nm-menu-header" id="account-email"></div>
+                        <a href="/diagrams" class="nm-menu-item" data-i18n="nav.diagramsManager">圖表管理</a>
+                        <a href="/profile" class="nm-menu-item" data-i18n="nav.profile">個人資料 / 帳號設定</a>
+                        <button type="button" class="nm-menu-item nm-menu-danger" id="btn-logout" data-i18n="nav.logout">登出</button>
+                    </div>
+                </div>
+            }
+            else
+            {
+                <a href="/login" class="nm-btn nm-btn-primary" data-i18n="auth.loginBtn">登入</a>
+            }
+        </div>
+    </nav>
+
+    <main class="nm-page-content nm-explore-content">
+        <div class="nm-page-header">
+            <div>
+                <h1 data-i18n="explore.title">公開區</h1>
+                <p class="nm-page-subtitle" data-i18n="explore.subtitle">瀏覽創作者公開展示的系統架構圖、流程規劃與心智圖，支援唯讀檢視、下載與建立副本</p>
+            </div>
+        </div>
+
+        <div class="nm-explore-toolbar">
+            <div class="nm-explore-search-wrap">
+                <input type="search"
+                       id="explore-search"
+                       class="nm-input nm-explore-search"
+                       maxlength="100"
+                       data-i18n-placeholder="explore.searchPlaceholder"
+                       placeholder="搜尋圖表標題或作者名稱..."
+                       autocomplete="off" />
+            </div>
+
+            <div class="nm-explore-controls">
+                <select id="explore-sort" class="nm-select nm-explore-sort" aria-label="Sort diagrams">
+                    <option value="published" data-i18n="explore.sortPublished">最新發布</option>
+                    <option value="updated" data-i18n="explore.sortUpdated">最近更新</option>
+                    <option value="title" data-i18n="explore.sortTitle">依標題排序</option>
+                </select>
+                <button type="button" class="nm-btn" id="btn-explore-clear" data-i18n="explore.clearFilters" hidden>清除篩選</button>
+            </div>
+        </div>
+
+        <div class="nm-explore-status" id="explore-status-summary"></div>
+        <div id="explore-grid" class="nm-mgr-grid nm-explore-grid"></div>
+        <nav id="explore-pagination" class="nm-pagination" aria-label="Pagination" hidden></nav>
+    </main>
+
+    <div id="modal-root" class="nm-modal-backdrop" hidden></div>
+</div>
+
+@section Scripts {
+    <script type="module" src="~/js/explore.js" asp-append-version="true"></script>
+}

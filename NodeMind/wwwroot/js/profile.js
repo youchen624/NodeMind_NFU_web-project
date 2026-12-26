@@ -69,7 +69,14 @@ function renderProfile() {
     const pwdSection = document.getElementById('profile-password-section');
     if (pwdSection) pwdSection.hidden = !profile.hasLocalPassword;
 
-    document.getElementById('prof-bio').value = profile.bio || '';
+    const bioEl = document.getElementById('prof-bio');
+    if (bioEl) bioEl.value = profile.bio || '';
+    updateBioCounter();
+
+    const slugEl = document.getElementById('prof-slug');
+    if (slugEl) slugEl.value = profile.publicProfileSlug || '';
+    updatePublicProfileLinkUi(profile.publicProfileSlug || '');
+
     document.getElementById('prof-email-password').value = '';
     document.getElementById('prof-email-password-wrap').hidden = true;
 
@@ -119,6 +126,32 @@ function renderProfile() {
         box.append(n, l);
         statsRow.appendChild(box);
     });
+}
+
+function updateBioCounter() {
+    const bioEl = document.getElementById('prof-bio');
+    const counterEl = document.getElementById('prof-bio-counter');
+    if (bioEl && counterEl) {
+        counterEl.textContent = `${bioEl.value.length} / 500`;
+    }
+}
+
+function updatePublicProfileLinkUi(slug) {
+    const clean = (slug || '').trim();
+    const previewLink = document.getElementById('link-preview-public-profile');
+    const copyBtn = document.getElementById('btn-copy-public-profile');
+    if (previewLink) {
+        if (clean) {
+            previewLink.href = `/u/${encodeURIComponent(clean)}`;
+            previewLink.classList.remove('is-disabled');
+        } else {
+            previewLink.href = '#';
+            previewLink.classList.add('is-disabled');
+        }
+    }
+    if (copyBtn) {
+        copyBtn.disabled = !clean;
+    }
 }
 
 async function logoutAndRedirect() {
@@ -212,6 +245,20 @@ function bindEvents() {
         }
     });
 
+    // Bio counter & public profile link copy
+    document.getElementById('prof-bio')?.addEventListener('input', updateBioCounter);
+    document.getElementById('btn-copy-public-profile')?.addEventListener('click', async () => {
+        const slug = (profile?.publicProfileSlug || document.getElementById('prof-slug')?.value || '').trim();
+        if (!slug) return;
+        const url = `${window.location.origin}/u/${encodeURIComponent(slug)}`;
+        try {
+            await navigator.clipboard.writeText(url);
+            showToast(t('profile.publicLinkCopied'), 'success');
+        } catch {
+            showToast(url, 'info');
+        }
+    });
+
     // Basic Profile Form
     document.getElementById('profile-basic-form')?.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -219,6 +266,7 @@ function bindEvents() {
         const username = document.getElementById('prof-username').value.trim();
         const email = document.getElementById('prof-email').value.trim();
         const bio = document.getElementById('prof-bio').value.trim();
+        const publicProfileSlug = document.getElementById('prof-slug')?.value.trim() || '';
         const currentPassword = document.getElementById('prof-email-password').value;
 
         const btn = document.getElementById('btn-save-basic');
@@ -226,7 +274,14 @@ function bindEvents() {
         try {
             const res = await apiRequest('/api/auth/profile', {
                 method: 'PUT',
-                body: { displayName, username, email, bio, currentPassword: currentPassword || null }
+                body: {
+                    displayName,
+                    username,
+                    email,
+                    bio,
+                    publicProfileSlug: publicProfileSlug || null,
+                    currentPassword: currentPassword || null
+                }
             });
             Object.assign(profile, res.user);
             renderProfile();

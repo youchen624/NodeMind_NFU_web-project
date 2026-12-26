@@ -11,6 +11,7 @@
             </a>
             <a href="/diagrams" class="nm-btn nm-btn-ghost nm-nav-link" data-i18n="nav.diagramsManager">圖表管理</a>
             <a href="/editor" class="nm-btn nm-btn-ghost nm-nav-link" data-i18n="nav.canvasEditor">畫布編輯器</a>
+            <a href="/explore" class="nm-btn nm-btn-ghost nm-nav-link" data-i18n="nav.explore">公開區</a>
         </div>
 
         <div class="nm-nav-right">
@@ -85,8 +86,22 @@
                         <input id="prof-email-password" type="password" class="nm-input" autocomplete="current-password" />
                     </div>
                     <div class="nm-field">
-                        <label for="prof-bio" data-i18n="profile.bio">個人簡介</label>
-                        <textarea id="prof-bio" class="nm-textarea" maxlength="300" style="min-height:76px;"></textarea>
+                        <div class="nm-field-label-row">
+                            <label for="prof-bio" data-i18n="profile.bio">個人簡介</label>
+                            <span class="nm-help-text" id="prof-bio-counter">0 / 500</span>
+                        </div>
+                        <textarea id="prof-bio" class="nm-textarea" maxlength="500" style="min-height:84px;"></textarea>
+                        <div class="nm-public-notice" data-i18n="profile.publicVisibilityNotice">頭像、顯示名稱與個人簡介將公開顯示於個人檔案瀏覽區</div>
+                    </div>
+                    <div class="nm-field">
+                        <label for="prof-slug" data-i18n="profile.publicSlugLabel">個人檔案公開網址代碼</label>
+                        <div class="nm-slug-input-row">
+                            <span class="nm-slug-prefix">/u/</span>
+                            <input id="prof-slug" type="text" class="nm-input" minlength="3" maxlength="32" pattern="[a-zA-Z0-9_\-]{3,32}" autocomplete="off" />
+                            <button type="button" class="nm-btn nm-btn-sm" id="btn-copy-public-profile" data-i18n="profile.copyPublicLink">複製連結</button>
+                            <a href="#" target="_blank" rel="noopener noreferrer" class="nm-btn nm-btn-sm" id="link-preview-public-profile" data-i18n="profile.previewPublicProfile">預覽公開頁</a>
+                        </div>
+                        <div class="nm-help-text" data-i18n="profile.publicSlugHint">僅限 3–32 位英數字、連字號（-）或底線（_）；不含電子郵件與敏感資訊。</div>
                     </div>
                     <div>
                         <button type="submit" class="nm-btn nm-btn-primary" id="btn-save-basic" data-i18n="profile.saveBasic">儲存基本資料</button>

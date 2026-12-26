@@ -6,6 +6,7 @@ public class User
     public string Username { get; set; } = string.Empty;
     public string Email { get; set; } = string.Empty;
     public string? DisplayName { get; set; }
+    public string PublicProfileSlug { get; set; } = string.Empty;
     public string? Bio { get; set; }
     public string? AvatarFileName { get; set; }
     public string? PasswordHash { get; set; }

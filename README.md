@@ -4,7 +4,7 @@
 
 <!-- 專案版本與瀏覽次數 -->
 ![Version](https://img.shields.io/badge/Version-v1.1.0-0EA5E9?style=flat-square)
-![Views](https://komarev.com/ghpvc/?username=youchen624-NodeMind_NFU_web-project&label=Views&color=0e75b6&style=flat-square)
+![Views](https://komarev.com/ghpvc/?username=youchen624-NodeMind-NFU-web-project&label=Views&color=0e75b6&style=flat-square)
 
 <!-- 核心平台與執行環境 -->
 ![.NET 8.0](https://img.shields.io/badge/.NET-8.0-512BD4?style=flat-square&logo=dotnet&logoColor=white)

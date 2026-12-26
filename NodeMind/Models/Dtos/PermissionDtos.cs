@@ -6,6 +6,8 @@ public class DiagramPermissionsSummaryDto
 {
     public Guid DiagramId { get; set; }
     public bool IsPublic { get; set; }
+    public bool IsListedInGallery { get; set; }
+    public DateTimeOffset? PublishedAt { get; set; }
     public string? ShareToken { get; set; }
     public bool AllowPublicDownload { get; set; }
     public List<PermissionEntryDto> Permissions { get; set; } = new();
@@ -33,6 +35,7 @@ public class UpsertPermissionRequest
 public class UpdateShareSettingsRequest
 {
     public bool IsPublic { get; set; }
+    public bool IsListedInGallery { get; set; } = false;
     public bool AllowPublicDownload { get; set; } = true;
     public bool RegenerateToken { get; set; } = false;
 }

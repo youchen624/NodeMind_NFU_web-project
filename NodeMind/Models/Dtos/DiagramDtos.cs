@@ -10,6 +10,8 @@ public class DiagramListItemDto
     public string Role { get; set; } = "viewer"; // owner | editor | viewer
     public string OwnerUsername { get; set; } = string.Empty;
     public bool IsPublic { get; set; }
+    public bool IsListedInGallery { get; set; }
+    public DateTimeOffset? PublishedAt { get; set; }
     public string? ShareToken { get; set; }
     public int NodeCount { get; set; }
     public int EdgeCount { get; set; }
@@ -112,8 +114,13 @@ public class DiagramDetailDto
     public double ViewportZoom { get; set; }
 
     public bool IsPublic { get; set; }
+    public bool IsListedInGallery { get; set; }
+    public DateTimeOffset? PublishedAt { get; set; }
     public string? ShareToken { get; set; }
     public bool AllowPublicDownload { get; set; }
+    public string? AuthorDisplayName { get; set; }
+    public string? AuthorSlug { get; set; }
+    public string? AuthorAvatarUrl { get; set; }
     public int Revision { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }

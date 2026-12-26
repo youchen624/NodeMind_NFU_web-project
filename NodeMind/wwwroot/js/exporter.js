@@ -82,7 +82,7 @@ function resolveScopeContext(storeOrDiagram, scope = 'all') {
     return {
         isStore,
         d,
-        shareToken: isStore ? storeOrDiagram.shareToken : null,
+        shareToken: isStore ? storeOrDiagram.shareToken : (storeOrDiagram?.shareToken || null),
         effectiveScope,
         rootParentId,
         scopeTitle

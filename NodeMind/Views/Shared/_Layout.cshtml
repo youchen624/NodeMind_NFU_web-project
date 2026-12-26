@@ -7,6 +7,7 @@
     var bodyClass = ViewData["BodyClass"] as string ?? "nm-scroll-page";
     var isAuthenticated = User.Identity?.IsAuthenticated == true;
     var disableHeartbeat = (ViewData["DisableHeartbeat"] as bool?) == true;
+    var noIndex = (ViewData["NoIndex"] as bool?) == true;
     var discoveredModules = WebHostEnv.WebRootFileProvider
         .GetDirectoryContents("/js")
         .Where(f => !f.IsDirectory && f.Name.EndsWith(".js", StringComparison.OrdinalIgnoreCase))
@@ -18,8 +19,9 @@
         : new[]
         {
             "api.js", "app.js", "auth.js", "canvas.js", "contextmenu.js",
-            "diagrams.js", "exporter.js", "geometry.js", "hints.js", "i18n.js",
-            "landing.js", "legal.js", "modals.js", "outline.js", "profile.js", "session-heartbeat.js", "state.js"
+            "diagrams.js", "explore.js", "exporter.js", "geometry.js", "hints.js", "i18n.js",
+            "landing.js", "legal.js", "modals.js", "outline.js", "profile.js", "public-profile.js",
+            "session-heartbeat.js", "state.js"
         };
     var pathBase = Context.Request.PathBase.HasValue ? Context.Request.PathBase.Value!.TrimEnd('/') : string.Empty;
     var importMapEntries = new Dictionary<string, string>();
@@ -36,6 +38,10 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    @if (noIndex)
+    {
+        <meta name="robots" content="noindex, nofollow" />
+    }
     <meta name="csrf-token" content="@tokens.RequestToken" />
     <meta name="theme-color" id="meta-theme-color" content="#0f172a" />
     <link rel="icon" type="image/svg+xml" href="~/favicon.svg" asp-append-version="true" />
