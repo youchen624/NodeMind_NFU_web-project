@@ -18,6 +18,7 @@ backups/
 *.ldf
 *.bak
 *.zip
+*.tar
 
 # Environment secrets & local dev notes
 .env
@@ -25,3 +26,4 @@ backups/
 appsettings.Local.json
 plans/
 prompt.txt
+*.code-workspace
