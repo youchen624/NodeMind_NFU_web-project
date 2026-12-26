@@ -1537,3 +1537,98 @@ Uncaught (in promise) TypeError: Cannot read properties of undefined (reading 'a
 - [ ] 若本機有 Docker：執行 `docker compose config` 與 `docker build` 確認成功產出 Linux Image。
 - [ ] 明確回報「**目前是否已可部署**」以及「**上線前使用者仍須手動完成的項目**」（例如填入正式 `.env`、Cloudflare Tunnel 路由、Google Console 正式 Redirect URI、`Legal:*` 聯絡資訊）。
 """"""""""
+
+
+
+
+
+```
+1. 考量手機使用者 手指操作 放大功能異常
+2. 登入部分改成每次新登入 強制踢掉舊裝置 因為我發現一定要登出就裝置太不方便了哈哈有點反人因工程
+目前已經架設 V1.0.0的版本 並且已經有docker image .tar 已經可以連線
+我的更新我會使用github 開新分支 不過我還沒有很清楚等等要如何更新已經部署的版本 以及冪等問題
+```
+""""""
+# v1.1.0 功能與觸控體驗修正：NodeMind
+
+目前 `NodeMind v1.0.0` 已正式部署上線（`https://nodemind.bkhome.cc`，SQL Server 2022 Express，已套用既有 4 個 EF Core Migrations）。
+請在目前分支完成以下兩項修改與全面盤點，並嚴格遵守資料庫與快取相容規則。
+
+> **硬性限制（必守）：**
+> 1. **禁止修改或刪除既有 4 個已部署 Migration**（`InitialCreate`、`AddRoutingNestedViewportAndProfile`、`AddGoogleAuthBinding`、`AddNodeChecklistState`）。若本次修改真的需要新欄位或新資料表，**必須新增第 5 個 EF Core Migration**，且盡可能維持對 `v1.0.0` 的向後相容（Expand-only：只新增 nullable 或帶預設值的欄位/索引，不要刪除或更名既有欄位）。
+> 2. **動工前先檢查並回報現況：** 實際讀取前端畫布／縮放／指標事件／CSS、`Layout` / View 載入 JS 的方式、`AuthController.cs`、Session/心跳/驗證中介層與相關 Service，先列出問題行號與要修改的檔案清單，再開始動手。
+> 3. **禁止削弱既有安全防護：** 保留 Google OAuth 唯一綁定、CSRF、XSS、圖片 Magic Bytes 驗證、SVG 禁傳與 Cookie `Secure`/`HttpOnly`/`SameSite`。
+
+---
+
+## 任務一：全面盤點並修復手機觸控操作與縮放異常
+
+請搜尋前端所有 `wheel`、`mouse*`、`touch*`、`pointer*`、`contextmenu`、`dblclick`、`100vh`、`font-size` 與 `viewport` meta，逐項檢查並修復：
+
+1. **畫布觸控手勢統一與雙指縮放（Pinch-to-Zoom）：**
+   - 畫布/SVG 操作容器套用 `touch-action: none`、`user-select: none`、`-webkit-touch-callout: none`（但**不要**鎖住 `/diagrams`、`/profile`、`/terms`、`/privacy` 等文件頁面的正常垂直捲動）。
+   - 將單指平移、拖曳節點、雙指縮放與雙指平移改用統一的 Pointer Events（`pointerdown` / `pointermove` / `pointerup` / `pointercancel`，以 `Map` 追蹤 active pointers 並處理 `setPointerCapture` / 遺失釋放）。
+   - 雙指縮放**必須以兩指中點為縮放焦點**，維持與滑鼠滾輪一致的 `min/max` 縮放上限；從雙指放開一指切回單指時平順切換或停止拖曳，不可讓節點瞬間瞬移或畫面跳動。
+   - 若第二指在拖曳節點途中落下，立即取消節點拖曳並轉入畫布雙指縮放，防止節點誤拉。
+   - 確認 `viewport` meta 設定合理，並防止瀏覽器預設手勢在編輯器內放大整頁（必要時針對 iOS Safari 的 `gesturestart`/`gesturechange` 做編輯器區段防護，勿影響整站其他頁面）。
+
+2. **全面盤點手機其他類似異常：**
+   - **輸入框自動放大（iOS）：** 檢查所有 `<input>`、`<textarea>`、`<select>`（含節點編輯框、搜尋欄、表單），在觸控/小螢幕下確保字體 `>= 16px`（防止聚焦時強制縮放）。
+   - **無 Hover / 右鍵的替代操作：** 確認節點選單、刪除、複製、連線把手/端口、多選/框選切換在觸控裝置上皆有明確可點擊的方式（長按觸發或選取節點後顯示浮動工具列），且按鈕／控制點觸控熱區至少接近 36–44px。
+   - **雙擊（`dblclick`）與捲動高度：** 確認雙擊編輯節點或空白處行為在觸控裝置上有可靠的 tap 間隔判斷或替代按鈕；編輯器主容器改用 `100dvh` 並於底部工具列考量 `env(safe-area-inset-bottom)`。
+   - **面板與彈窗溢出：** 檢查小螢幕（如 390px 寬）下工具列、右側屬性面板、圖表清單卡片是否會水平爆版或遮蔽畫布操作。
+
+---
+
+## 任務二：登入改為「每次新登入強制踢掉舊裝置」
+
+1. **移除「因已有舊裝置登入而拒絕新登入」的阻擋邏輯：**
+   - 檢查目前單裝置登入（策略 B）的登入與 Google OAuth 回呼流程（含 `Security:StrictDeviceRegister`、`Security:StrictDeviceFingerprintCheck` 若有擋登入的分支，釐清並保留合理安全性但不可讓新登入被舊裝置卡死）。
+   - **改為 Last-Login-Wins：** 新裝置驗證通過後，在**單一資料庫交易**中原子化將舊有效 Session 撤銷／更新伺服器端有效 Session 識別（確保即使同時送出兩次登入請求，最終也只保留最新那筆有效），並核發新裝置 Cookie。
+
+2. **被踢出裝置的即時失效與 UX 提示：**
+   - 舊裝置下一次 API 請求、存檔請求或每 2 分鐘心跳檢查時，後端必須驗證失敗並回傳明確狀態（例如 `401` 搭配 `code: "SESSION_REPLACED"`），**嚴禁**被踢出的舊裝置繼續覆蓋寫入圖表。
+   - 前端攔截到 `SESSION_REPLACED`（或 `401`）時：
+     - 停止心跳與自動存檔輪詢。
+     - 若目前在編輯器有未存檔異動，彈出清楚提示視窗（支援中英 `i18n.js`），告知「帳號已於其他裝置登入，目前已登出」再提供按鈕回 `/login?reason=replaced`；若無未存檔異動，亦可提示後導向 `/login?reason=replaced`。
+     - `/login` 頁面偵測 `reason=replaced` 時顯示友善提示訊息（正常登出或同瀏覽器重新登入時**不可**誤跳此訊息）。
+   - 確認 `SECURITY__SESSION_IDLE_TIMEOUT_MINUTES` 閒置逾時機制依然正常運作。
+
+---
+
+## 任務三：靜態資源快取破壞（避免 Cloudflare / 手機繼續讀舊 JS）
+
+- 檢查所有 Razor View 載入 CSS / JS 的方式，以及 `wwwroot/js/*.js` 彼此間的 `import` 路徑。
+- **重點：** 即使 `<script type="module" src="~/js/main.js" asp-append-version="true">` 會加版本參數，若它內部 `import { ... } from './canvas.js'` 沒帶版本號或沒設合適 `Cache-Control`，手機瀏覽器與 Cloudflare 仍可能混用新舊 JS 模組造成報錯。請檢查並採取一致且可靠的快取破壞機制（例如對 HTML/JS 設定合適的 `Cache-Control: no-cache` + ETag 驗證，或統一模組版本參數），並清楚說明採用的方案。
+
+---
+
+## 驗收與回報
+
+完成後請實際執行並回報：
+1. 修改檔案清單與每個檔案改動摘要（特別說明是否新增了 EF Core Migration；若有，列出名稱與對 `v1.0.0` 的相容性）。
+2. `dotnet build NodeMind.sln --no-restore`（0 錯誤、0 警告）。
+3. `wwwroot/js/*.js` 跨檔 `import`/`export` 檢查、未宣告識別字掃描、`i18n.js` 雙語鍵值一致性檢查。
+4. 說明是否新增/異動任何 `.env` 環境變數鍵名。
+5. 提供 5–8 條手機觸控與雙裝置互踢的實測清單。
+## 附加任務：以 Shields.io 統一風格更新 `README.md`（含瀏覽次數）
+
+請在不更動任何程式碼、`Migrations/`、`Dockerfile`、`docker-compose.yml` 與 `.env.example` 的前提下，僅修改根目錄 `README.md`：
+
+1. **檢查現況與真實倉庫名稱：**
+   - 讀取 `README.md` 全文確認既有徽章樣式與排版。
+   - 執行 `git remote get-url origin` 取得真實的 `<owner>/<repo>`，不要從資料夾名稱猜測（若無 remote 請先回報詢問）。
+   - 注意若要接 Komarev 計數鍵（例如 `<owner>-<repo>`），先確認沒有含會破壞 URL 的特殊字元，並於回報中提醒使用者確認倉庫為 Public 或 Private（Private 時外部 URL 會暴露識別字串）。
+
+2. **統一採用 `flat-square` 風格配置徽章：**
+   - **瀏覽次數**：因 `shields.io` 本身不儲存瀏覽量，優先搭配與 Shields.io 外觀一致的 `https://komarev.com/ghpvc/?username=<owner>-<repo>&label=Views&color=0e75b6&style=flat-square`（若環境允許連外網，請實測確認回傳 `HTTP 200` 且 `Content-Type` 為 `image/svg+xml`；若失敗或無法驗證，請回報改讓使用者評估 `img.shields.io/endpoint` 自建 JSON 方案，不要硬寫失效網址）。
+   - **靜態技術棧 / 版本（選填，依 `README.md` 現況補齊避免重複）**：使用 `img.shields.io/badge/...` 統一 `style=flat-square`（如 `.NET 8`、`SQL Server 2022`、`Docker Compose`、當前版號 `v1.0.0`），若有加 `logo=` 參數請確認該圖示能正常顯示而非空白。
+
+3. **保持文件乾淨與回報：**
+   - 將徽章列放在主標題下方，保留既有所有部署／安全／使用說明不動。
+   - 回報修改的 `README.md` 行號、新增的完整 Markdown 內容，並提醒：GitHub Camo 快取會造成數字延遲、本機 Markdown 預覽可能顯示 `0`，且僅改 `README.md` 不需重包 Docker Image。
+"""""
+
+
+
+

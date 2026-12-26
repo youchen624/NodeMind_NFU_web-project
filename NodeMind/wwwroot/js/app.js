@@ -1,5 +1,5 @@
 import { applyI18n, getLang, setLang, onLangChange, t } from './i18n.js';
-import { apiRequest, showToast } from './api.js';
+import { apiRequest, showToast, setSessionReplacedContext, handleSessionReplaced } from './api.js';
 import { DiagramStore, createUuid } from './state.js';
 import { getDescendantIds, isCircularNesting, snapValue } from './geometry.js';
 import { CanvasEngine } from './canvas.js';
@@ -166,6 +166,9 @@ const canvas = new CanvasEngine(store, {
     onZoomChanged: (zoom) => updateZoomLabels(zoom),
     onViewCollapseToggle: () => outline.render(),
     isContextMenuOpen: () => contextMenu?.isOpen() || false,
+    openContextMenuAt: (cx, cy, targetEl) => contextMenu?.openAtPoint(cx, cy, targetEl),
+    openNodeContextMenu: (nodeId, cx, cy) => contextMenu?.openForNode(nodeId, cx, cy),
+    openEdgeContextMenu: (edgeId, cx, cy) => contextMenu?.openForEdge(edgeId, cx, cy),
     openNodeModal: (nodeId, opts = {}) => {
         const node = store.diagram?.nodes.find(n => n.id === nodeId);
         if (!node) return;
@@ -683,6 +686,9 @@ async function saveCurrentDiagram() {
         showToast(t('diagram.saved', { rev: updated.revision }), 'success');
         return true;
     } catch (err) {
+        if (err.status === 401) {
+            return false;
+        }
         if (err.status === 409 && err.errorCode === 'REVISION_CONFLICT') {
             modals.openRevisionConflict(err.data?.serverRevision ?? '?', {
                 onReload: () => openDiagramById(store.diagram.id)
@@ -1054,6 +1060,19 @@ function bindWorkspaceEvents() {
         applyLanguage(getLang() === 'zh-TW' ? 'en-US' : 'zh-TW', true);
     });
 
+    // Register unsaved-changes & backup hooks for Last-Login-Wins session replacement
+    setSessionReplacedContext({
+        hasUnsavedChanges: () => Boolean(store.isDirty && store.diagram),
+        onExportBackup: () => {
+            if (store.diagram) {
+                exportDiagramJson(store, { scope: 'all', includeCollapsed: false });
+            }
+        },
+        onBeforeRedirect: () => {
+            store.isDirty = false;
+        }
+    });
+
     // Register unsaved-changes hook for the decoupled global Logout button in session-heartbeat.js
     window.__nodeMindBeforeLogout = (proceedLogout) => {
         guardUnsavedChanges(proceedLogout);
@@ -1257,6 +1276,10 @@ async function bootstrap() {
     try {
         const me = await apiRequest('/api/auth/me');
         if (!me?.authenticated || !me.user) {
+            if (me?.code === 'SESSION_REPLACED') {
+                handleSessionReplaced();
+                return;
+            }
             window.location.href = '/login';
             return;
         }

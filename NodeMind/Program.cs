@@ -87,6 +87,12 @@ builder.Services.Configure<SecurityOptions>(options =>
     {
         options.SessionSigningKey = envSessionKey;
     }
+
+    string? envIdleMinutes = builder.Configuration["Security:Session_Idle_Timeout_Minutes"];
+    if (!string.IsNullOrWhiteSpace(envIdleMinutes) && int.TryParse(envIdleMinutes, out int parsedIdle) && parsedIdle > 0)
+    {
+        options.SessionIdleTimeoutMinutes = parsedIdle;
+    }
 });
 
 // Configure GoogleAuthOptions (supports appsettings + env Authentication__Google__ClientId / ClientSecret & Auth__AllowLegacyPasswordLogin)
@@ -314,13 +320,24 @@ using (var scope = app.Services.CreateScope())
 
 app.UseForwardedHeaders();
 
-// Defensive baseline security response headers
+// Defensive baseline security response headers + prevent HTML caching (protects fresh importmap & CSRF tokens)
 app.Use(async (context, next) =>
 {
     context.Response.Headers["X-Content-Type-Options"] = "nosniff";
     context.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
     context.Response.Headers["X-Frame-Options"] = "DENY";
     context.Response.Headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+    context.Response.OnStarting(() =>
+    {
+        string contentType = context.Response.ContentType ?? string.Empty;
+        if (contentType.StartsWith("text/html", StringComparison.OrdinalIgnoreCase) &&
+            !context.Response.Headers.ContainsKey("Cache-Control"))
+        {
+            context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+            context.Response.Headers.Pragma = "no-cache";
+        }
+        return Task.CompletedTask;
+    });
     await next();
 });
 

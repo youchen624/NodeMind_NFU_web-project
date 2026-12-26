@@ -30,6 +30,12 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const MAX_LOD_DEPTH = 12;
 const LOD_MIN_PREVIEW_PX = 40;
 const LOD_FULL_DETAIL_PX = 120;
+const MIN_ZOOM = 0.15;
+const MAX_ZOOM = 6.5;
+const DOUBLE_TAP_MAX_MS = 320;
+const DOUBLE_TAP_MAX_DIST = 26;
+const LONG_PRESS_MS = 480;
+const LONG_PRESS_MOVE_LIMIT = 8;
 
 function svgEl(tag, attrs = {}) {
     const el = document.createElementNS(SVG_NS, tag);
@@ -75,7 +81,21 @@ export class CanvasEngine {
         this._viewClickTimer = null;
         this.edgeGeomCache = new Map();
 
+        // Unified multi-touch & gesture state
+        this.activePointers = new Map(); // pointerId -> { x, y, pointerType }
+        this._longPressTimer = null;
+        this._longPressOrigin = null;
+        this._longPressFired = false;
+        this._lastTap = null;
+        this._lastTouchDoubleTapAt = 0;
+
         this.bindEvents();
+    }
+
+    isCoarsePointer() {
+        return typeof window !== 'undefined' &&
+            ((window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+             (navigator.maxTouchPoints || 0) > 0);
     }
 
     getThemeVar(name) {
@@ -167,6 +187,15 @@ export class CanvasEngine {
             this.zoomAtClientPoint(e.clientX, e.clientY, factor);
         }, { passive: false });
 
+        // Scoped iOS Safari gesture prevention inside editor canvas only (never locks other pages)
+        const preventIosGesture = (e) => {
+            if (!this.store.diagram) return;
+            e.preventDefault();
+        };
+        this.stage?.addEventListener('gesturestart', preventIosGesture, { passive: false });
+        this.stage?.addEventListener('gesturechange', preventIosGesture, { passive: false });
+        this.stage?.addEventListener('gestureend', preventIosGesture, { passive: false });
+
         this.svg.addEventListener('pointerdown', (e) => this.onPointerDown(e));
         this.svg.addEventListener('dblclick', (e) => this.onDoubleClick(e));
         this.svg.addEventListener('pointerleave', () => {
@@ -176,8 +205,11 @@ export class CanvasEngine {
                 this.renderOverlayLayer();
             }
         });
+        this.svg.addEventListener('lostpointercapture', (e) => this.onLostPointerCapture(e));
         window.addEventListener('pointermove', (e) => this.onPointerMove(e));
         window.addEventListener('pointerup', (e) => this.onPointerUp(e));
+        window.addEventListener('pointercancel', (e) => this.onPointerCancel(e));
+        window.addEventListener('blur', () => this.resetAllPointers());
 
         window.addEventListener('keydown', (e) => {
             if (e.key === 'Control') {
@@ -283,7 +315,7 @@ export class CanvasEngine {
         const sx = clientX - rect.left;
         const sy = clientY - rect.top;
         const oldZoom = vp.zoom || 1;
-        const newZoom = Math.max(0.15, Math.min(6.5, oldZoom * factor));
+        const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, oldZoom * factor));
         const wx = (sx - vp.x) / oldZoom;
         const wy = (sy - vp.y) / oldZoom;
         const newVx = sx - wx * newZoom;
@@ -605,6 +637,7 @@ export class CanvasEngine {
     }
 
     onDoubleClick(e) {
+        if (Date.now() - this._lastTouchDoubleTapAt < 450) return;
         const d = this.store.diagram;
         if (!d) return;
 
@@ -626,29 +659,138 @@ export class CanvasEngine {
         const nodeEl = e.target.closest('[data-node-id]');
         if (nodeEl) {
             e.stopPropagation();
-            const nid = nodeEl.getAttribute('data-node-id');
-            const node = d.nodes.find(n => n.id === nid);
-            if (!node) return;
-            if (node.nodeType === 'container') {
-                if (this.store.isEditMode()) {
-                    // Edit mode: double-click enters Focus Edit Mode smoothly
-                    this.enterScopeAndFitIfNeeded(node.id, { animate: true });
+            this.handleDoubleActivateNode(nodeEl.getAttribute('data-node-id'));
+        }
+    }
+
+    handleDoubleActivateNode(nid) {
+        const d = this.store.diagram;
+        if (!d || !nid) return;
+        const node = d.nodes.find(n => n.id === nid);
+        if (!node) return;
+        if (node.nodeType === 'container') {
+            if (this.store.isEditMode()) {
+                // Edit mode: double-click/tap enters Focus Edit Mode smoothly
+                this.enterScopeAndFitIfNeeded(node.id, { animate: true });
+            } else {
+                // View mode & Public Share: collapsed -> expand in-place (no isDirty);
+                // expanded -> dive smoothly into container scope!
+                if (node.isCollapsed) {
+                    this.toggleContainerCollapse(node.id);
                 } else {
-                    // View mode & Public Share: double-click collapsed -> expand in-place (no isDirty);
-                    // double-click expanded -> dive smoothly into container scope!
-                    if (node.isCollapsed) {
-                        this.toggleContainerCollapse(node.id);
-                    } else {
-                        this.enterScopeAndFitIfNeeded(node.id, { animate: true });
-                    }
+                    this.enterScopeAndFitIfNeeded(node.id, { animate: true });
                 }
+            }
+            return;
+        }
+        if (this.store.isEditMode()) {
+            this.callbacks.openNodeModal?.(nid);
+        } else {
+            this.callbacks.openNodeViewer?.(nid);
+        }
+    }
+
+    cancelLongPress() {
+        if (this._longPressTimer) {
+            clearTimeout(this._longPressTimer);
+            this._longPressTimer = null;
+        }
+        this._longPressOrigin = null;
+    }
+
+    scheduleLongPress(e) {
+        this.cancelLongPress();
+        if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+        // Never trigger long-press context menu on explicit interactive handles/buttons
+        if (e.target.closest('[data-toggle-check-id], [data-enter-scope-id], [data-collapse-node-id], [data-resize-handle], [data-port-node-id], [data-edge-end], [data-waypoint-index], [data-insert-waypoint-index], [data-ortho-seg-index]')) {
+            return;
+        }
+        const origin = {
+            pointerId: e.pointerId,
+            clientX: e.clientX,
+            clientY: e.clientY,
+            target: e.target
+        };
+        this._longPressOrigin = origin;
+        this._longPressTimer = setTimeout(() => {
+            this._longPressTimer = null;
+            if (!this._longPressOrigin || this._longPressOrigin.pointerId !== origin.pointerId) return;
+            if (this.activePointers.size !== 1 || !this.activePointers.has(origin.pointerId)) return;
+            if (this.interaction && (this.interaction.moved || this.interaction.changed || this.interaction.panned || this.interaction.type === 'pinch')) {
                 return;
             }
-            if (this.store.isEditMode()) {
-                this.callbacks.openNodeModal?.(nid);
-            } else {
-                this.callbacks.openNodeViewer?.(nid);
+            this._longPressFired = true;
+            this._longPressOrigin = null;
+            this.abortCurrentInteraction(false);
+            this.callbacks.openContextMenuAt?.(origin.clientX, origin.clientY, origin.target);
+        }, LONG_PRESS_MS);
+    }
+
+    restoreSnapshotSilently(snapshot) {
+        if (!snapshot || !this.store.diagram) return;
+        Object.assign(this.store.diagram, JSON.parse(JSON.stringify(snapshot)));
+        this.store.ensureValidScopeAndSelection();
+    }
+
+    abortCurrentInteraction(rerender = true) {
+        const inter = this.interaction;
+        this.interaction = null;
+        this.alignmentGuides = [];
+        this.angleHint = null;
+        this.diveHint = null;
+        this.clearGhostPreview();
+        if (this._viewClickTimer) {
+            clearTimeout(this._viewClickTimer);
+            this._viewClickTimer = null;
+        }
+        if (inter) {
+            if (inter.pointerId != null) {
+                this.releasePointer(inter.pointerId);
             }
+            if (inter.beforeSnapshot && (inter.moved || inter.changed)) {
+                this.restoreSnapshotSilently(inter.beforeSnapshot);
+            }
+        }
+        this.updateCursorClass();
+        if (rerender && this.store.diagram) {
+            this.renderDiagramLayers();
+            this.renderOverlayLayer();
+            this.renderHtmlOverlay();
+        }
+    }
+
+    startPinchInteraction() {
+        const entries = Array.from(this.activePointers.entries());
+        if (entries.length < 2) return;
+        const [idA, pA] = entries[0];
+        const [idB, pB] = entries[1];
+        const rect = this.svg.getBoundingClientRect();
+        const vp = this.store.getCurrentViewport();
+        const midX = (pA.x + pB.x) / 2 - rect.left;
+        const midY = (pA.y + pB.y) / 2 - rect.top;
+        const startDist = Math.max(10, Math.hypot(pB.x - pA.x, pB.y - pA.y));
+        const startZoom = vp.zoom || 1;
+        this.interaction = {
+            type: 'pinch',
+            pointerIds: [idA, idB],
+            startDist,
+            startZoom,
+            worldMidX: (midX - vp.x) / startZoom,
+            worldMidY: (midY - vp.y) / startZoom
+        };
+        // Avoid HTML overlay layout thrashing while actively pinching
+        this.htmlOverlay.replaceChildren();
+        this.updateCursorClass();
+    }
+
+    resetAllPointers() {
+        this.cancelLongPress();
+        for (const pid of this.activePointers.keys()) {
+            this.releasePointer(pid);
+        }
+        this.activePointers.clear();
+        if (this.interaction) {
+            this.abortCurrentInteraction(true);
         }
     }
 
@@ -727,7 +869,33 @@ export class CanvasEngine {
         const d = this.store.diagram;
         if (!d) return;
 
+        // Ignore mouse right-click / non-primary buttons (middle button = 1 allowed for pan)
+        if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1) {
+            return;
+        }
+
         this.callbacks.onCanvasPointerDown?.();
+        this._longPressFired = false;
+
+        // Track active pointers for unified single/multi-touch gesture handling
+        this.activePointers.set(e.pointerId, {
+            x: e.clientX,
+            y: e.clientY,
+            pointerType: e.pointerType || 'mouse'
+        });
+
+        // 2+ active pointers -> immediately abort any in-flight node/edge drag & enter Pinch-to-Zoom!
+        if (this.activePointers.size >= 2) {
+            e.preventDefault();
+            this.cancelLongPress();
+            this._lastTap = null;
+            this.capturePointer(e.pointerId);
+            if (this.interaction?.type !== 'pinch') {
+                this.abortCurrentInteraction(true);
+            }
+            this.startPinchInteraction();
+            return;
+        }
 
         const world = this.screenToWorld(e.clientX, e.clientY);
         const vp = this.store.getCurrentViewport();
@@ -735,8 +903,10 @@ export class CanvasEngine {
         // Middle mouse, Spacebar, or Pan tool -> Pan
         if (e.button === 1 || this.spaceHeld || this.store.tool === 'pan') {
             e.preventDefault();
+            this.capturePointer(e.pointerId);
             this.interaction = {
                 type: 'pan',
+                pointerId: e.pointerId,
                 startClientX: e.clientX,
                 startClientY: e.clientY,
                 startVx: vp.x,
@@ -753,6 +923,7 @@ export class CanvasEngine {
         if (checkBtn) {
             e.stopPropagation();
             e.preventDefault();
+            this.activePointers.delete(e.pointerId);
             if (this.store.isEditMode()) {
                 this.toggleNodeChecked(checkBtn.getAttribute('data-toggle-check-id'));
             }
@@ -763,6 +934,7 @@ export class CanvasEngine {
         const enterBtn = e.target.closest('[data-enter-scope-id]');
         if (enterBtn) {
             e.stopPropagation();
+            this.activePointers.delete(e.pointerId);
             this.enterScopeAndFitIfNeeded(enterBtn.getAttribute('data-enter-scope-id'));
             return;
         }
@@ -771,30 +943,31 @@ export class CanvasEngine {
         const collapseBtn = e.target.closest('[data-collapse-node-id]');
         if (collapseBtn) {
             e.stopPropagation();
+            this.activePointers.delete(e.pointerId);
             this.toggleContainerCollapse(collapseBtn.getAttribute('data-collapse-node-id'));
             return;
         }
 
-        // View Mode interactions: click regular node -> readonly viewer;
-        // click container -> short delay so double-click can expand/enter without modal intercepting!
+        // Schedule long-press context menu for touch / pen pointers
+        this.scheduleLongPress(e);
+
+        // View Mode interactions: defer modal open until pointerup so mobile pan/pinch starting on a node works smoothly!
         if (!this.store.isEditMode()) {
+            this.capturePointer(e.pointerId);
             const nodeEl = e.target.closest('[data-node-id]');
             if (nodeEl) {
                 const nid = nodeEl.getAttribute('data-node-id');
-                const node = d.nodes.find(n => n.id === nid);
-                this.store.selectNode(nid);
-                if (this._viewClickTimer) {
-                    clearTimeout(this._viewClickTimer);
-                    this._viewClickTimer = null;
-                }
-                if (node?.nodeType === 'container') {
-                    this._viewClickTimer = setTimeout(() => {
-                        this._viewClickTimer = null;
-                        this.callbacks.openNodeViewer?.(nid);
-                    }, 260);
-                } else {
-                    this.callbacks.openNodeViewer?.(nid);
-                }
+                this.interaction = {
+                    type: 'viewTap',
+                    pointerId: e.pointerId,
+                    pointerType: e.pointerType || 'mouse',
+                    nodeId: nid,
+                    startClientX: e.clientX,
+                    startClientY: e.clientY,
+                    startVx: vp.x,
+                    startVy: vp.y,
+                    panned: false
+                };
                 return;
             }
             if (this._viewClickTimer) {
@@ -804,6 +977,7 @@ export class CanvasEngine {
             this.store.clearSelection();
             this.interaction = {
                 type: 'pan',
+                pointerId: e.pointerId,
                 startClientX: e.clientX,
                 startClientY: e.clientY,
                 startVx: vp.x,
@@ -852,6 +1026,9 @@ export class CanvasEngine {
                 edgeId: this.store.selectedEdgeId,
                 waypointIndex: idx,
                 pointerId: e.pointerId,
+                pointerType: e.pointerType || 'mouse',
+                startClientX: e.clientX,
+                startClientY: e.clientY,
                 beforeSnapshot: this.store.captureSnapshotForUndo(),
                 changed: false
             };
@@ -874,10 +1051,15 @@ export class CanvasEngine {
             this.renderDiagramLayers();
             this.renderOverlayLayer();
             this.renderHtmlOverlay();
+            this.capturePointer(e.pointerId);
             this.interaction = {
                 type: 'dragWaypoint',
                 edgeId: edge.id,
                 waypointIndex: insertIdx,
+                pointerId: e.pointerId,
+                pointerType: e.pointerType || 'mouse',
+                startClientX: e.clientX,
+                startClientY: e.clientY,
                 beforeSnapshot: beforeSnap,
                 changed: true
             };
@@ -890,9 +1072,11 @@ export class CanvasEngine {
             const eid = edgeLabelEl.getAttribute('data-edge-label-id');
             if (this.store.selectedEdgeId === eid) {
                 e.stopPropagation();
+                this.capturePointer(e.pointerId);
                 this.interaction = {
                     type: 'dragEdgeLabel',
                     edgeId: eid,
+                    pointerId: e.pointerId,
                     beforeSnapshot: this.store.captureSnapshotForUndo(),
                     changed: false
                 };
@@ -907,10 +1091,12 @@ export class CanvasEngine {
             const handle = resizeEl.getAttribute('data-resize-handle');
             const node = d.nodes.find(n => n.id === this.store.selectedNodeId);
             if (!node) return;
+            this.capturePointer(e.pointerId);
             this.interaction = {
                 type: 'resize',
                 nodeId: node.id,
                 handle,
+                pointerId: e.pointerId,
                 startWorldX: world.x,
                 startWorldY: world.y,
                 origX: node.posX,
@@ -930,10 +1116,12 @@ export class CanvasEngine {
             const end = edgeEndEl.getAttribute('data-edge-end');
             const edge = d.edges.find(ed => ed.id === this.store.selectedEdgeId);
             if (!edge) return;
+            this.capturePointer(e.pointerId);
             this.interaction = {
                 type: 'dragEdgeEnd',
                 edgeId: edge.id,
                 end,
+                pointerId: e.pointerId,
                 beforeSnapshot: this.store.captureSnapshotForUndo(),
                 changed: false
             };
@@ -950,8 +1138,10 @@ export class CanvasEngine {
             if (!srcNode || srcNode.nodeType === 'sticky') return;
             const ports = getDefaultPorts(srcNode);
             const port = ports.find(p => p.mode === mode) || ports[1];
+            this.capturePointer(e.pointerId);
             this.interaction = {
                 type: 'drawEdge',
+                pointerId: e.pointerId,
                 sourceNodeId: srcId,
                 sourceAnchor: { mode: port.mode, normX: port.normX, normY: port.normY, x: port.x, y: port.y },
                 currX: world.x,
@@ -967,14 +1157,18 @@ export class CanvasEngine {
 
         // 7. Add Node / Container / Image / Sticky tool -> place at exact Ghost Preview box!
         if (this.store.tool === 'node' || this.store.tool === 'container' || this.store.tool === 'image' || this.store.tool === 'sticky') {
+            this.cancelLongPress();
+            this.activePointers.delete(e.pointerId);
             this.createNodeAt(this.store.tool, world.x, world.y, e.ctrlKey);
             return;
         }
 
         // 8. Edge Tool (or pendingEdgeSource)
         if (this.store.tool === 'edge' || this.pendingEdgeSource) {
+            this.cancelLongPress();
             const hitNode = this.findTopmostNodeAt(world.x, world.y);
             if (hitNode && hitNode.nodeType === 'sticky') {
+                this.activePointers.delete(e.pointerId);
                 showToast(t('sticky.cannotConnect'), 'warning');
                 return;
             }
@@ -986,6 +1180,7 @@ export class CanvasEngine {
                     this.tryCreateEdge(srcNode, hitNode, srcAnchor, targetAnchor);
                 }
                 this.pendingEdgeSource = null;
+                this.activePointers.delete(e.pointerId);
                 this.store.setTool('select');
                 this.renderOverlayLayer();
                 this.renderHtmlOverlay();
@@ -993,8 +1188,10 @@ export class CanvasEngine {
             }
             if (hitNode) {
                 const srcAnchor = this.resolvePerimeterAnchor(hitNode, world.x, world.y);
+                this.capturePointer(e.pointerId);
                 this.interaction = {
                     type: 'drawEdge',
+                    pointerId: e.pointerId,
                     sourceNodeId: hitNode.id,
                     sourceAnchor: srcAnchor,
                     currX: world.x,
@@ -1007,6 +1204,7 @@ export class CanvasEngine {
                 this.renderHtmlOverlay();
             } else {
                 this.pendingEdgeSource = null;
+                this.activePointers.delete(e.pointerId);
                 this.store.setTool('select');
                 this.renderOverlayLayer();
                 this.renderHtmlOverlay();
@@ -1031,10 +1229,15 @@ export class CanvasEngine {
             const node = d.nodes.find(n => n.id === nid);
             if (!node) return;
             this.store.selectNode(nid);
+            this.capturePointer(e.pointerId);
 
             this.interaction = {
                 type: 'dragNode',
                 nodeId: nid,
+                pointerId: e.pointerId,
+                pointerType: e.pointerType || 'mouse',
+                startClientX: e.clientX,
+                startClientY: e.clientY,
                 startWorldX: world.x,
                 startWorldY: world.y,
                 origX: node.posX,
@@ -1047,8 +1250,10 @@ export class CanvasEngine {
 
         // 11. Empty canvas click -> clear selection & pan
         this.store.clearSelection();
+        this.capturePointer(e.pointerId);
         this.interaction = {
             type: 'pan',
+            pointerId: e.pointerId,
             startClientX: e.clientX,
             startClientY: e.clientY,
             startVx: vp.x,
@@ -1061,12 +1266,24 @@ export class CanvasEngine {
         const d = this.store.diagram;
         if (!d) return;
 
+        if (this.activePointers.has(e.pointerId)) {
+            const prev = this.activePointers.get(e.pointerId);
+            prev.x = e.clientX;
+            prev.y = e.clientY;
+        }
+
+        if (this._longPressOrigin && this._longPressOrigin.pointerId === e.pointerId) {
+            if (Math.hypot(e.clientX - this._longPressOrigin.clientX, e.clientY - this._longPressOrigin.clientY) > LONG_PRESS_MOVE_LIMIT) {
+                this.cancelLongPress();
+            }
+        }
+
         const ptrWorld = this.screenToWorld(e.clientX, e.clientY);
         this.lastPointerWorld = ptrWorld;
 
         if (!this.interaction) {
-            // Ghost Preview for node / container / image / sticky placement tools
-            if (this.store.isEditMode() && (this.store.tool === 'node' || this.store.tool === 'container' || this.store.tool === 'image' || this.store.tool === 'sticky')) {
+            // Ghost Preview for node / container / image / sticky placement tools (mouse/pen hover only)
+            if (e.pointerType !== 'touch' && this.store.isEditMode() && (this.store.tool === 'node' || this.store.tool === 'container' || this.store.tool === 'image' || this.store.tool === 'sticky')) {
                 const rect = this.svg.getBoundingClientRect();
                 const inside = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
                 if (inside && !this.callbacks.isContextMenuOpen?.()) {
@@ -1078,7 +1295,7 @@ export class CanvasEngine {
                 return;
             }
 
-            if (this.store.isEditMode() && (this.store.tool === 'edge' || this.pendingEdgeSource)) {
+            if (e.pointerType !== 'touch' && this.store.isEditMode() && (this.store.tool === 'edge' || this.pendingEdgeSource)) {
                 const hit = this.findTopmostNodeAt(ptrWorld.x, ptrWorld.y);
                 this.hoverPortHint = (hit && hit.nodeType !== 'sticky')
                     ? { ...this.resolvePerimeterAnchor(hit, ptrWorld.x, ptrWorld.y), nodeId: hit.id }
@@ -1092,6 +1309,45 @@ export class CanvasEngine {
         }
 
         const inter = this.interaction;
+
+        // Multi-touch Pinch-to-Zoom & 2-Finger Pan centered strictly at 2-finger midpoint
+        if (inter.type === 'pinch') {
+            const pA = this.activePointers.get(inter.pointerIds[0]);
+            const pB = this.activePointers.get(inter.pointerIds[1]);
+            if (!pA || !pB) return;
+            const rect = this.svg.getBoundingClientRect();
+            const midX = (pA.x + pB.x) / 2 - rect.left;
+            const midY = (pA.y + pB.y) / 2 - rect.top;
+            const currDist = Math.max(10, Math.hypot(pB.x - pA.x, pB.y - pA.y));
+            const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, inter.startZoom * (currDist / inter.startDist)));
+            const newVx = midX - inter.worldMidX * newZoom;
+            const newVy = midY - inter.worldMidY * newZoom;
+            this.store.setCurrentViewport(newVx, newVy, newZoom);
+            this.updateViewportTransform();
+            this.callbacks.onZoomChanged?.(newZoom);
+            return;
+        }
+
+        // Ignore stray move events from unrelated pointers
+        if (inter.pointerId != null && e.pointerId !== inter.pointerId) {
+            return;
+        }
+
+        if (inter.type === 'viewTap') {
+            const moveDist = Math.hypot(e.clientX - inter.startClientX, e.clientY - inter.startClientY);
+            if (!inter.panned && moveDist < 8) return;
+            inter.panned = true;
+            this.cancelLongPress();
+            const vp = this.store.getCurrentViewport();
+            this.store.setCurrentViewport(
+                inter.startVx + (e.clientX - inter.startClientX),
+                inter.startVy + (e.clientY - inter.startClientY),
+                vp.zoom
+            );
+            this.updateViewportTransform();
+            return;
+        }
+
         if (inter.type === 'pan') {
             const vp = this.store.getCurrentViewport();
             this.store.setCurrentViewport(
@@ -1107,10 +1363,13 @@ export class CanvasEngine {
         const world = this.screenToWorld(e.clientX, e.clientY);
 
         if (inter.type === 'dragNode') {
+            const screenMove = Math.hypot(e.clientX - inter.startClientX, e.clientY - inter.startClientY);
             const rawDx = world.x - inter.startWorldX;
             const rawDy = world.y - inter.startWorldY;
-            if (!inter.moved && Math.hypot(rawDx, rawDy) < 3) return;
+            const thresholdPx = inter.pointerType === 'touch' ? 7 : 3;
+            if (!inter.moved && screenMove < thresholdPx) return;
             inter.moved = true;
+            this.cancelLongPress();
 
             const node = d.nodes.find(n => n.id === inter.nodeId);
             if (!node) return;
@@ -1361,23 +1620,140 @@ export class CanvasEngine {
         }
     }
 
-    onPointerUp() {
+    onPointerCancel(e) {
+        if (this._longPressOrigin?.pointerId === e.pointerId) {
+            this.cancelLongPress();
+        }
+        this.activePointers.delete(e.pointerId);
+        this.releasePointer(e.pointerId);
+
+        if (!this.interaction) return;
+        if (this.interaction.type === 'pinch') {
+            this.handlePinchPointerEnd();
+            return;
+        }
+        if (this.interaction.pointerId != null && e.pointerId !== this.interaction.pointerId) {
+            return;
+        }
+        this.abortCurrentInteraction(true);
+    }
+
+    onLostPointerCapture(e) {
+        if (!this.activePointers.has(e.pointerId)) return;
+        this.onPointerCancel(e);
+    }
+
+    handlePinchPointerEnd() {
+        if (this.activePointers.size >= 2) {
+            this.startPinchInteraction();
+            return;
+        }
+        if (this.activePointers.size === 1) {
+            // Smooth transition from 2-finger pinch to 1-finger pan (zero jump, never drags a node)
+            const [[remId, remPos]] = this.activePointers.entries();
+            const vp = this.store.getCurrentViewport();
+            this.interaction = {
+                type: 'pan',
+                pointerId: remId,
+                startClientX: remPos.x,
+                startClientY: remPos.y,
+                startVx: vp.x,
+                startVy: vp.y
+            };
+            this.renderDiagramLayers();
+            this.renderOverlayLayer();
+            this.renderHtmlOverlay();
+            this.updateCursorClass();
+            return;
+        }
+        this.interaction = null;
+        this.renderDiagramLayers();
+        this.renderOverlayLayer();
+        this.renderHtmlOverlay();
+        this.updateCursorClass();
+    }
+
+    checkTouchDoubleTap(kind, id, clientX, clientY) {
+        const now = Date.now();
+        const prev = this._lastTap;
+        if (prev &&
+            prev.kind === kind &&
+            prev.id === id &&
+            (now - prev.time) <= DOUBLE_TAP_MAX_MS &&
+            Math.hypot(clientX - prev.clientX, clientY - prev.clientY) <= DOUBLE_TAP_MAX_DIST) {
+            this._lastTap = null;
+            this._lastTouchDoubleTapAt = now;
+            return true;
+        }
+        this._lastTap = { kind, id, time: now, clientX, clientY };
+        return false;
+    }
+
+    onPointerUp(e) {
+        if (this._longPressOrigin?.pointerId === e.pointerId) {
+            this.cancelLongPress();
+        }
+        this.activePointers.delete(e.pointerId);
+        this.releasePointer(e.pointerId);
+
+        if (this._longPressFired) {
+            this._longPressFired = false;
+            return;
+        }
+
         if (!this.interaction) return;
         const inter = this.interaction;
+
+        if (inter.type === 'pinch') {
+            this.handlePinchPointerEnd();
+            return;
+        }
+
+        if (inter.pointerId != null && e.pointerId !== inter.pointerId) {
+            return;
+        }
+
         const d = this.store.diagram;
         this.interaction = null;
         this.alignmentGuides = [];
         this.angleHint = null;
-        this.releasePointer(inter.pointerId);
 
         if (inter.type === 'pan') {
             this.updateCursorClass();
             return;
         }
 
+        if (inter.type === 'viewTap') {
+            this.updateCursorClass();
+            if (inter.panned) return;
+            const node = d?.nodes.find(n => n.id === inter.nodeId);
+            if (!node) return;
+            this.store.selectNode(inter.nodeId);
+            if (this._viewClickTimer) {
+                clearTimeout(this._viewClickTimer);
+                this._viewClickTimer = null;
+            }
+            if (inter.pointerType !== 'mouse' && this.checkTouchDoubleTap('node', inter.nodeId, e.clientX, e.clientY)) {
+                this.handleDoubleActivateNode(inter.nodeId);
+                return;
+            }
+            if (node.nodeType === 'container') {
+                this._viewClickTimer = setTimeout(() => {
+                    this._viewClickTimer = null;
+                    this.callbacks.openNodeViewer?.(inter.nodeId);
+                }, 260);
+            } else {
+                this.callbacks.openNodeViewer?.(inter.nodeId);
+            }
+            return;
+        }
+
         if (inter.type === 'dragNode') {
             if (inter.moved) {
                 this.store.commitDeferredUndo(inter.beforeSnapshot);
+            } else if (inter.pointerType !== 'mouse' && this.checkTouchDoubleTap('node', inter.nodeId, e.clientX, e.clientY)) {
+                this.handleDoubleActivateNode(inter.nodeId);
+                return;
             }
             this.renderOverlayLayer();
             return;
@@ -1395,6 +1771,10 @@ export class CanvasEngine {
                     this.renderHtmlOverlay();
                 }
                 this.store.commitDeferredUndo(inter.beforeSnapshot);
+            } else if (inter.type === 'dragWaypoint' && inter.pointerType !== 'mouse' &&
+                       this.checkTouchDoubleTap('waypoint', `${inter.edgeId}:${inter.waypointIndex}`, e.clientX, e.clientY)) {
+                this.deleteEdgeWaypoint(inter.edgeId, inter.waypointIndex);
+                return;
             }
             this.renderOverlayLayer();
             return;
@@ -1865,15 +2245,21 @@ export class CanvasEngine {
 
                 // Compact top-right corner controls (Collapse + Enter) rendered on top at depth 0
                 if (!isPreview) {
-                    const btnSize = 18;
-                    const btnY = showCustomHeader ? (b.y + Math.max(5, (headerH - btnSize) / 2)) : (b.y + 8);
+                    const isTouch = this.isCoarsePointer();
+                    const btnSize = isTouch ? 22 : 18;
+                    const btnY = showCustomHeader ? (b.y + Math.max(4, (headerH - btnSize) / 2)) : (b.y + 6);
+                    const hitPad = isTouch ? 6 : 2;
 
                     // Collapse button
-                    const cx = b.x + b.w - 46;
+                    const cx = b.x + b.w - (btnSize * 2 + 10);
                     const toggleG = svgEl('g', { 'data-collapse-node-id': node.id, style: 'cursor:pointer' });
                     const toggleTitle = svgEl('title');
                     toggleTitle.textContent = t('ring.collapsePreview');
                     toggleG.appendChild(toggleTitle);
+                    toggleG.appendChild(svgEl('rect', {
+                        x: cx - hitPad, y: btnY - hitPad, width: btnSize + hitPad * 2, height: btnSize + hitPad * 2, rx: 6,
+                        fill: 'transparent'
+                    }));
                     toggleG.appendChild(svgEl('rect', {
                         x: cx, y: btnY, width: btnSize, height: btnSize, rx: 4,
                         fill: 'rgba(15,23,42,0.55)',
@@ -1881,17 +2267,21 @@ export class CanvasEngine {
                         'stroke-width': 0.8
                     }));
                     toggleG.appendChild(svgEl('path', {
-                        d: `M ${cx + 5} ${btnY + 7} L ${cx + 9} ${btnY + 11} L ${cx + 13} ${btnY + 7}`,
+                        d: `M ${cx + btnSize * 0.28} ${btnY + btnSize * 0.39} L ${cx + btnSize * 0.5} ${btnY + btnSize * 0.61} L ${cx + btnSize * 0.72} ${btnY + btnSize * 0.39}`,
                         fill: 'none', stroke: node.textColor || '#f1f5f9', 'stroke-width': 1.6, 'stroke-linecap': 'round'
                     }));
                     g.appendChild(toggleG);
 
                     // Enter subflow button
-                    const ex = b.x + b.w - 24;
+                    const ex = b.x + b.w - (btnSize + 6);
                     const enterG = svgEl('g', { 'data-enter-scope-id': node.id, style: 'cursor:pointer' });
                     const enterTitle = svgEl('title');
                     enterTitle.textContent = t('ring.focusEditContainer');
                     enterG.appendChild(enterTitle);
+                    enterG.appendChild(svgEl('rect', {
+                        x: ex - hitPad, y: btnY - hitPad, width: btnSize + hitPad * 2, height: btnSize + hitPad * 2, rx: 6,
+                        fill: 'transparent'
+                    }));
                     enterG.appendChild(svgEl('rect', {
                         x: ex, y: btnY, width: btnSize, height: btnSize, rx: 4,
                         fill: 'rgba(56,189,248,0.28)',
@@ -1899,7 +2289,7 @@ export class CanvasEngine {
                         'stroke-width': 0.8
                     }));
                     enterG.appendChild(svgEl('path', {
-                        d: `M ${ex + 6} ${btnY + 12} L ${ex + 12} ${btnY + 6} M ${ex + 8} ${btnY + 6} H ${ex + 12} V ${btnY + 10}`,
+                        d: `M ${ex + btnSize * 0.33} ${btnY + btnSize * 0.67} L ${ex + btnSize * 0.67} ${btnY + btnSize * 0.33} M ${ex + btnSize * 0.44} ${btnY + btnSize * 0.33} H ${ex + btnSize * 0.67} V ${btnY + btnSize * 0.56}`,
                         fill: 'none', stroke: node.textColor || '#f1f5f9', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'
                     }));
                     g.appendChild(enterG);
@@ -2033,12 +2423,12 @@ export class CanvasEngine {
             const ttl = svgEl('title');
             ttl.textContent = checked ? t('ctx.markUnchecked') : t('ctx.markChecked');
             checkG.appendChild(ttl);
-            // Touch-friendly 24x24 transparent hit area centered on the 16x16 box
+            const hitExpand = this.isCoarsePointer() ? 8 : 4;
             checkG.appendChild(svgEl('rect', {
-                x: cx - 4,
-                y: cy - 4,
-                width: size + 8,
-                height: size + 8,
+                x: cx - hitExpand,
+                y: cy - hitExpand,
+                width: size + hitExpand * 2,
+                height: size + hitExpand * 2,
                 rx: 6,
                 fill: 'transparent'
             }));
@@ -2313,7 +2703,9 @@ export class CanvasEngine {
                     'stroke-dasharray': `${5 / zoom} ${3 / zoom}`, 'pointer-events': 'none'
                 }));
 
-                const hs = 8 / zoom;
+                const isTouch = this.isCoarsePointer();
+                const hs = (isTouch ? 11 : 8) / zoom;
+                const hitHs = (isTouch ? 34 : 16) / zoom;
                 const handles = [
                     { id: 'nw', x: b.x, y: b.y, cur: 'nwse-resize' },
                     { id: 'n', x: b.x + b.w / 2, y: b.y, cur: 'ns-resize' },
@@ -2325,18 +2717,23 @@ export class CanvasEngine {
                     { id: 'w', x: b.x, y: b.y + b.h / 2, cur: 'ew-resize' }
                 ];
                 for (const h of handles) {
-                    this.layerOverlay.appendChild(svgEl('rect', {
+                    const hg = svgEl('g', { 'data-resize-handle': h.id, style: `cursor:${h.cur}` });
+                    hg.appendChild(svgEl('rect', {
+                        x: h.x - hitHs / 2, y: h.y - hitHs / 2, width: hitHs, height: hitHs, rx: 4 / zoom,
+                        fill: 'transparent'
+                    }));
+                    hg.appendChild(svgEl('rect', {
                         x: h.x - hs / 2, y: h.y - hs / 2, width: hs, height: hs, rx: 1.5 / zoom,
                         class: 'nm-resize-handle',
-                        'stroke-width': 2 / zoom,
-                        'data-resize-handle': h.id,
-                        style: `cursor:${h.cur}`
+                        'stroke-width': 2 / zoom
                     }));
+                    this.layerOverlay.appendChild(hg);
                 }
 
                 if (node.nodeType !== 'sticky') {
-                    const portR = 5.5 / zoom;
-                    const portOffset = 14 / zoom;
+                    const portR = (isTouch ? 7.5 : 5.5) / zoom;
+                    const portHitR = (isTouch ? 18 : 10) / zoom;
+                    const portOffset = (isTouch ? 18 : 14) / zoom;
                     const ports = getDefaultPorts(node);
                     const offsets = {
                         top: { dx: 0, dy: -portOffset },
@@ -2346,15 +2743,25 @@ export class CanvasEngine {
                     };
                     for (const p of ports) {
                         const off = offsets[p.mode];
-                        this.layerOverlay.appendChild(svgEl('circle', {
+                        const pg = svgEl('g', {
+                            'data-port-node-id': node.id,
+                            'data-port-mode': p.mode,
+                            style: 'cursor:crosshair'
+                        });
+                        pg.appendChild(svgEl('circle', {
+                            cx: p.x + off.dx,
+                            cy: p.y + off.dy,
+                            r: portHitR,
+                            fill: 'transparent'
+                        }));
+                        pg.appendChild(svgEl('circle', {
                             cx: p.x + off.dx,
                             cy: p.y + off.dy,
                             r: portR,
                             class: 'nm-port-handle',
-                            'stroke-width': 2 / zoom,
-                            'data-port-node-id': node.id,
-                            'data-port-mode': p.mode
+                            'stroke-width': 2 / zoom
                         }));
+                        this.layerOverlay.appendChild(pg);
                     }
                 }
             }
@@ -2527,31 +2934,36 @@ export class CanvasEngine {
                         this.layerOverlay.appendChild(plusG);
                     }
 
-                    // Existing draggable waypoint handles
+                    // Existing draggable waypoint handles (with expanded touch hit circles)
+                    const wpHitR = (this.isCoarsePointer() ? 18 : 10) / zoom;
                     (geom.waypoints || []).forEach((wp, idx) => {
-                        this.layerOverlay.appendChild(svgEl('circle', {
-                            cx: wp.x, cy: wp.y, r: 6.5 / zoom,
-                            fill: '#f59e0b',
-                            stroke: '#ffffff',
-                            'stroke-width': 2 / zoom,
+                        const wg = svgEl('g', {
                             style: 'cursor:move',
                             'data-waypoint-index': idx,
                             'data-waypoint-edge-id': edge.id
+                        });
+                        wg.appendChild(svgEl('circle', { cx: wp.x, cy: wp.y, r: wpHitR, fill: 'transparent' }));
+                        wg.appendChild(svgEl('circle', {
+                            cx: wp.x, cy: wp.y, r: 6.5 / zoom,
+                            fill: '#f59e0b',
+                            stroke: '#ffffff',
+                            'stroke-width': 2 / zoom
                         }));
+                        this.layerOverlay.appendChild(wg);
                     });
                 }
 
-                // 2d. Source & Target endpoint handles on top
-                this.layerOverlay.appendChild(svgEl('circle', {
-                    cx: geom.startPoint.x, cy: geom.startPoint.y, r,
-                    fill: '#38bdf8', stroke: '#ffffff', 'stroke-width': 2 / zoom,
-                    style: 'cursor:grab', 'data-edge-end': 'source'
-                }));
-                this.layerOverlay.appendChild(svgEl('circle', {
-                    cx: geom.endPoint.x, cy: geom.endPoint.y, r,
-                    fill: '#818cf8', stroke: '#ffffff', 'stroke-width': 2 / zoom,
-                    style: 'cursor:grab', 'data-edge-end': 'target'
-                }));
+                // 2d. Source & Target endpoint handles on top (with expanded touch hit circles)
+                const endHitR = (this.isCoarsePointer() ? 18 : 10) / zoom;
+                const srcEndG = svgEl('g', { style: 'cursor:grab', 'data-edge-end': 'source' });
+                srcEndG.appendChild(svgEl('circle', { cx: geom.startPoint.x, cy: geom.startPoint.y, r: endHitR, fill: 'transparent' }));
+                srcEndG.appendChild(svgEl('circle', { cx: geom.startPoint.x, cy: geom.startPoint.y, r, fill: '#38bdf8', stroke: '#ffffff', 'stroke-width': 2 / zoom }));
+                this.layerOverlay.appendChild(srcEndG);
+
+                const tgtEndG = svgEl('g', { style: 'cursor:grab', 'data-edge-end': 'target' });
+                tgtEndG.appendChild(svgEl('circle', { cx: geom.endPoint.x, cy: geom.endPoint.y, r: endHitR, fill: 'transparent' }));
+                tgtEndG.appendChild(svgEl('circle', { cx: geom.endPoint.x, cy: geom.endPoint.y, r, fill: '#818cf8', stroke: '#ffffff', 'stroke-width': 2 / zoom }));
+                this.layerOverlay.appendChild(tgtEndG);
             }
         }
 
@@ -2641,13 +3053,38 @@ export class CanvasEngine {
         }
     }
 
+    clampActionBarToStage(bar, rawX, rawY, anchorMode = 'top') {
+        const stageRect = this.stage?.getBoundingClientRect();
+        if (!stageRect || stageRect.width <= 0 || stageRect.height <= 0) return;
+        const barW = bar.offsetWidth || 0;
+        const barH = bar.offsetHeight || 0;
+        const pad = 8;
+        const halfW = barW / 2;
+        const minX = Math.min(stageRect.width / 2, halfW + pad);
+        const maxX = Math.max(stageRect.width / 2, stageRect.width - halfW - pad);
+        const clampedX = Math.max(minX, Math.min(maxX, rawX));
+
+        let clampedY = rawY;
+        if (anchorMode === 'top') {
+            clampedY = Math.max(barH + pad, Math.min(stageRect.height - pad, rawY));
+        } else if (anchorMode === 'bottom') {
+            clampedY = Math.max(pad, Math.min(stageRect.height - barH - pad, rawY));
+        } else {
+            clampedY = Math.max(barH / 2 + pad, Math.min(stageRect.height - barH / 2 - pad, rawY));
+        }
+        bar.style.left = `${Math.round(clampedX)}px`;
+        bar.style.top = `${Math.round(clampedY)}px`;
+    }
+
     renderHtmlOverlay() {
         this.htmlOverlay.replaceChildren();
         const d = this.store.diagram;
         if (!d || !this.store.isEditMode()) return;
 
-        // Req 7: Hide floating action rings completely during active edge drawing / endpoint dragging
-        if (this.interaction?.type === 'drawEdge' || this.interaction?.type === 'dragEdgeEnd') {
+        // Hide floating action rings during active edge drawing / endpoint dragging / pinch zoom
+        if (this.interaction?.type === 'drawEdge' ||
+            this.interaction?.type === 'dragEdgeEnd' ||
+            this.interaction?.type === 'pinch') {
             return;
         }
 
@@ -2670,15 +3107,17 @@ export class CanvasEngine {
                 btn.type = 'button';
                 btn.className = isDanger ? 'nm-ring-btn nm-ring-btn-danger' : 'nm-ring-btn';
                 btn.textContent = label;
-                btn.addEventListener('click', (ev) => { ev.stopPropagation(); onClick(); });
+                btn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+                btn.addEventListener('click', (ev) => { ev.stopPropagation(); onClick(ev); });
                 bar.appendChild(btn);
             };
 
             if (!dodgeTop) {
                 const topBar = document.createElement('div');
                 topBar.className = 'nm-action-ring';
+                const desiredTopY = Math.max(46, topCenter.y - 18);
                 topBar.style.left = `${topCenter.x}px`;
-                topBar.style.top = `${Math.max(46, topCenter.y - 18)}px`;
+                topBar.style.top = `${desiredTopY}px`;
 
                 if (node.nodeType === 'container') {
                     addBtn(topBar, t('ring.focusEditContainer'), () => this.enterScopeAndFitIfNeeded(node.id, { animate: true }));
@@ -2693,13 +3132,15 @@ export class CanvasEngine {
                     addBtn(topBar, t('ring.moveUpScope'), () => this.moveNodeToParentScope(node.id));
                 }
                 this.htmlOverlay.appendChild(topBar);
+                this.clampActionBarToStage(topBar, topCenter.x, desiredTopY, 'top');
             }
 
             if (!dodgeBottom) {
                 const bottomBar = document.createElement('div');
                 bottomBar.className = 'nm-action-ring nm-action-ring-bottom';
+                const desiredBotY = bottomCenter.y + 18;
                 bottomBar.style.left = `${bottomCenter.x}px`;
-                bottomBar.style.top = `${bottomCenter.y + 18}px`;
+                bottomBar.style.top = `${desiredBotY}px`;
 
                 addBtn(bottomBar, t('ring.duplicate'), () => this.callbacks.duplicateNodeTree?.(node.id));
                 addBtn(bottomBar, t('ring.bringFront'), () => {
@@ -2714,8 +3155,13 @@ export class CanvasEngine {
                         if (target) target.zIndex = this.store.getMinZIndex();
                     });
                 });
+                addBtn(bottomBar, t('ring.more'), (ev) => {
+                    const r = ev.currentTarget.getBoundingClientRect();
+                    this.callbacks.openNodeContextMenu?.(node.id, r.left, r.bottom + 4);
+                });
                 addBtn(bottomBar, t('ring.delete'), () => this.requestDeleteNode(node.id), true);
                 this.htmlOverlay.appendChild(bottomBar);
+                this.clampActionBarToStage(bottomBar, bottomCenter.x, desiredBotY, 'bottom');
             }
             return;
         }
@@ -2732,7 +3178,7 @@ export class CanvasEngine {
                 geom,
                 vp,
                 { width: rect.width, height: rect.height },
-                { w: 204, h: 38 },
+                { w: 248, h: 42 },
                 Boolean(edge.label && edge.label.trim().length > 0)
             );
             const bar = document.createElement('div');
@@ -2740,32 +3186,31 @@ export class CanvasEngine {
             bar.style.left = `${pos.x}px`;
             bar.style.top = `${pos.y}px`;
 
-            const editBtn = document.createElement('button');
-            editBtn.type = 'button';
-            editBtn.className = 'nm-ring-btn';
-            editBtn.textContent = t('ring.edit');
-            editBtn.addEventListener('click', (ev) => { ev.stopPropagation(); this.callbacks.openEdgeModal?.(edge.id); });
+            const addEdgeBtn = (label, onClick, isDanger = false) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = isDanger ? 'nm-ring-btn nm-ring-btn-danger' : 'nm-ring-btn';
+                btn.textContent = label;
+                btn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+                btn.addEventListener('click', (ev) => { ev.stopPropagation(); onClick(ev); });
+                bar.appendChild(btn);
+            };
 
-            const resetBtn = document.createElement('button');
-            resetBtn.type = 'button';
-            resetBtn.className = 'nm-ring-btn';
-            resetBtn.textContent = t('edge.resetPath');
-            resetBtn.addEventListener('click', (ev) => { ev.stopPropagation(); this.resetEdgeWaypoints(edge.id); });
-
-            const delBtn = document.createElement('button');
-            delBtn.type = 'button';
-            delBtn.className = 'nm-ring-btn nm-ring-btn-danger';
-            delBtn.textContent = t('ring.delete');
-            delBtn.addEventListener('click', (ev) => {
-                ev.stopPropagation();
+            addEdgeBtn(t('ring.edit'), () => this.callbacks.openEdgeModal?.(edge.id));
+            addEdgeBtn(t('edge.resetPath'), () => this.resetEdgeWaypoints(edge.id));
+            addEdgeBtn(t('ring.more'), (ev) => {
+                const r = ev.currentTarget.getBoundingClientRect();
+                this.callbacks.openEdgeContextMenu?.(edge.id, r.left, r.bottom + 4);
+            });
+            addEdgeBtn(t('ring.delete'), () => {
                 this.store.mutate(diag => {
                     diag.edges = diag.edges.filter(ed => ed.id !== edge.id);
                 });
                 this.store.clearSelection();
-            });
+            }, true);
 
-            bar.append(editBtn, resetBtn, delBtn);
             this.htmlOverlay.appendChild(bar);
+            this.clampActionBarToStage(bar, pos.x, pos.y, 'center');
         }
     }
 

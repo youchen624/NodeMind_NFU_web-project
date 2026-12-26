@@ -57,7 +57,7 @@
                 <h2>2. 帳號註冊、Google 綁定與單裝置登入規則</h2>
                 <ul>
                     <li><strong>Google 帳戶唯一綁定：</strong>本服務預設採用 Google OAuth 2.0 登入。系統依據 Google 帳戶之唯一識別碼（<code>sub</code>）建立並綁定對應帳號，一個 Google 帳戶僅能綁定一個本服務帳號。若系統管理員啟用過渡用舊版密碼登入（<code>Auth:AllowLegacyPasswordLogin</code>），使用者可於登入後至個人資料頁（<code>/profile</code>）手動綁定 Google 帳戶。</li>
-                    <li><strong>單裝置工作階段限制（策略 B）：</strong>為降低帳號共用與工作階段外洩風險，同一帳號於同一時間僅允許一台裝置維持有效工作階段。當帳號已有尚未逾時之有效工作階段時，其他裝置之登入嘗試將被拒絕，須先於原裝置登出或等待閒置逾時（系統預設 30 分鐘未收到每 2 分鐘一次之頁面心跳）自動釋放。</li>
+                    <li><strong>單裝置工作階段限制（後登入者生效）：</strong>為降低帳號共用與工作階段外洩風險，同一帳號於同一時間僅允許一台裝置維持有效工作階段。當您於新裝置登入同一帳號時，伺服器將原子化撤銷舊裝置的工作階段並核發新工作階段，舊裝置將於下一次操作或每 2 分鐘心跳檢查時立即登出；若未主動登出，工作階段亦將於閒置逾時（系統預設 30 分鐘）後自動失效。</li>
                     <li><strong>裝置保管責任：</strong>您應妥善保管您的 Google 帳戶、瀏覽器登入狀態與裝置安全。若於公用電腦使用本服務，請務必於離開前點擊「登出」以立即釋放工作階段。</li>
                 </ul>
             </section>
@@ -158,7 +158,7 @@
                 <h2>2. Accounts, Google Sign-In Binding &amp; Single-Device Policy</h2>
                 <ul>
                     <li><strong>Unique Google Account Binding:</strong> By default, the Service uses Google OAuth 2.0 sign-in and binds one system account to one immutable Google account identifier (<code>sub</code>). Where an administrator explicitly enables transitional legacy password login (<code>Auth:AllowLegacyPasswordLogin</code>), existing local accounts can manually link a Google account from the Profile page (<code>/profile</code>).</li>
-                    <li><strong>Single-Device Session Enforcement (Policy B):</strong> Only one active session per account is permitted at a time. Login attempts from a second device are rejected while an unexpired session is active until the original device signs out or the idle timeout expires (default 30 minutes without the 2-minute client heartbeat).</li>
+                    <li><strong>Single-Device Session Enforcement (Last-Login-Wins):</strong> Only one active session per account is permitted at a time. Signing in on a new device atomically revokes the previous device's session, and the older device is signed out on its next API call or 2-minute heartbeat. Inactive sessions also expire automatically after the idle timeout (default 30 minutes).</li>
                     <li><strong>Account Security:</strong> You are responsible for safeguarding your Google account and browser environment. When using shared devices, always click Sign Out before leaving.</li>
                 </ul>
             </section>

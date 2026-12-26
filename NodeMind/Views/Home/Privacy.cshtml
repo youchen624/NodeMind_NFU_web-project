@@ -67,7 +67,7 @@
 
                 <h3>1.3 安全驗證、單裝置登入與瀏覽器儲存資料</h3>
                 <ul>
-                    <li><strong>單裝置工作階段紀錄：</strong>儲存於 <code>Users.ActiveSessionTokenHash</code>（隨機 Token 經 SHA-256 雜湊）與 <code>Users.SessionLastSeenAt</code>（UTC 時間戳），供策略 B 單裝置登入檢查與閒置逾時自動釋放使用。</li>
+                    <li><strong>單裝置工作階段紀錄：</strong>儲存於 <code>Users.ActiveSessionTokenHash</code>（隨機 Token 經 SHA-256 雜湊）與 <code>Users.SessionLastSeenAt</code>（UTC 時間戳），供單裝置工作階段控管（新裝置登入自動使舊裝置失效）與閒置逾時自動釋放使用。</li>
                     <li><strong>舊版帳密過渡欄位（預設關閉）：</strong>僅於系統管理員明確啟用 <code>Auth:AllowLegacyPasswordLogin</code> 時，傳統本地帳號才會儲存 <code>PasswordHash</code>（Argon2id + 隨機 Salt + 伺服器 Pepper）、<code>PasswordSalt</code>，以及單裝置註冊防重複用之 <code>RegisterDeviceHash</code>（由瀏覽器 User-Agent、時區、語系、螢幕解析度等輕量特徵經 HMAC-SHA256 雜湊）與 <code>RegisterDeviceTokenHash</code>。標準 Google 登入流程不會寫入密碼或裝置指紋欄位。</li>
                 </ul>
 
@@ -225,7 +225,7 @@
 
                 <h3>1.3 Security &amp; Single-Device Session Data</h3>
                 <ul>
-                    <li><strong>Single-Device Session State:</strong> <code>Users.ActiveSessionTokenHash</code> (SHA-256 hash of a random session token) and <code>Users.SessionLastSeenAt</code> (UTC timestamp) to enforce Policy B single-device login and automatic idle expiration.</li>
+                    <li><strong>Single-Device Session State:</strong> <code>Users.ActiveSessionTokenHash</code> (SHA-256 hash of a random session token) and <code>Users.SessionLastSeenAt</code> (UTC timestamp) to enforce single-device sessions (last-login-wins revocation of older devices) and automatic idle expiration.</li>
                     <li><strong>Legacy Local Account Fields (Disabled by Default):</strong> Only if an administrator explicitly enables <code>Auth:AllowLegacyPasswordLogin</code> do legacy local accounts store <code>PasswordHash</code> (Argon2id + per-user random Salt + server Pepper), <code>PasswordSalt</code>, and HMAC-SHA256 hashed anti-duplicate registration tokens (<code>RegisterDeviceHash</code>, <code>RegisterDeviceTokenHash</code>). Standard Google sign-in does not populate password or device-fingerprint fields.</li>
                 </ul>
 

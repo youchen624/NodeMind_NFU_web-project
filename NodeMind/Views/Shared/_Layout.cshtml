@@ -1,22 +1,33 @@
 @inject Microsoft.AspNetCore.Antiforgery.IAntiforgery Antiforgery
 @inject Microsoft.AspNetCore.Mvc.ViewFeatures.IFileVersionProvider FileVersionProvider
+@inject Microsoft.AspNetCore.Hosting.IWebHostEnvironment WebHostEnv
 @{
     var tokens = Antiforgery.GetAndStoreTokens(Context);
     var pageTitle = ViewData["Title"] as string ?? "圖網 NodeMind";
     var bodyClass = ViewData["BodyClass"] as string ?? "nm-scroll-page";
     var isAuthenticated = User.Identity?.IsAuthenticated == true;
     var disableHeartbeat = (ViewData["DisableHeartbeat"] as bool?) == true;
-    var jsModules = new[]
-    {
-        "api.js", "app.js", "auth.js", "canvas.js", "contextmenu.js",
-        "diagrams.js", "exporter.js", "geometry.js", "hints.js", "i18n.js",
-        "landing.js", "legal.js", "modals.js", "outline.js", "profile.js", "session-heartbeat.js", "state.js"
-    };
+    var discoveredModules = WebHostEnv.WebRootFileProvider
+        .GetDirectoryContents("/js")
+        .Where(f => !f.IsDirectory && f.Name.EndsWith(".js", StringComparison.OrdinalIgnoreCase))
+        .Select(f => f.Name)
+        .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+        .ToArray();
+    var jsModules = discoveredModules.Length > 0
+        ? discoveredModules
+        : new[]
+        {
+            "api.js", "app.js", "auth.js", "canvas.js", "contextmenu.js",
+            "diagrams.js", "exporter.js", "geometry.js", "hints.js", "i18n.js",
+            "landing.js", "legal.js", "modals.js", "outline.js", "profile.js", "session-heartbeat.js", "state.js"
+        };
+    var pathBase = Context.Request.PathBase.HasValue ? Context.Request.PathBase.Value!.TrimEnd('/') : string.Empty;
     var importMapEntries = new Dictionary<string, string>();
     foreach (var mod in jsModules)
     {
         var rawPath = $"/js/{mod}";
-        importMapEntries[rawPath] = FileVersionProvider.AddFileVersionToPath(Context.Request.PathBase, rawPath);
+        var keyPath = $"{pathBase}{rawPath}";
+        importMapEntries[keyPath] = FileVersionProvider.AddFileVersionToPath(Context.Request.PathBase, rawPath);
     }
     var importMapJson = System.Text.Json.JsonSerializer.Serialize(new { imports = importMapEntries });
 }
@@ -24,7 +35,7 @@
 <html lang="zh-Hant" data-theme="dark">
 <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="csrf-token" content="@tokens.RequestToken" />
     <meta name="theme-color" id="meta-theme-color" content="#0f172a" />
     <link rel="icon" type="image/svg+xml" href="~/favicon.svg" asp-append-version="true" />

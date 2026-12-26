@@ -6,7 +6,7 @@
     <nav class="nm-nav" aria-label="Primary">
         <div class="nm-nav-left">
             <a href="/" class="nm-logo">
-                <img src="~/favicon.svg" class="nm-brand-mark" width="26" height="26" alt="" aria-hidden="true" />
+                <img src="~/favicon.svg" asp-append-version="true" class="nm-brand-mark" width="26" height="26" alt="" aria-hidden="true" />
                 <span class="nm-logo-text" data-i18n="app.brand">圖網 NodeMind</span>
             </a>
             <a href="/diagrams" class="nm-btn nm-btn-ghost nm-nav-link active" data-i18n="nav.diagramsManager">圖表管理</a>
@@ -14,10 +14,12 @@
         </div>
 
         <div class="nm-nav-right">
-            <button type="button" class="nm-icon-btn" id="btn-toggle-theme" data-i18n-title="nav.toggleTheme">
-                <svg viewBox="0 0 20 20" width="16" height="16"><path d="M10 3a7 7 0 107 7 5.5 5.5 0 01-7-7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
-            </button>
-            <button type="button" class="nm-btn nm-btn-lang nm-lang-square" id="btn-toggle-lang">中</button>
+            <div class="nm-theme-lang-stack">
+                <button type="button" class="nm-icon-btn nm-theme-btn" id="btn-toggle-theme" data-i18n-title="nav.toggleTheme">
+                    <svg viewBox="0 0 20 20" width="16" height="16"><path d="M10 3a7 7 0 107 7 5.5 5.5 0 01-7-7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+                </button>
+                <button type="button" class="nm-btn nm-btn-lang nm-lang-square" id="btn-toggle-lang">中</button>
+            </div>
             <div class="nm-dropdown" id="account-menu-wrap">
                 <button type="button" class="nm-btn nm-btn-account" id="btn-account-menu">
                     <span class="nm-avatar" id="account-avatar">?</span>
@@ -53,8 +55,8 @@
             </div>
 
             <div class="nm-mgr-filters">
-                <input type="text" id="mgr-search" class="nm-input nm-input-sm" style="width:220px;" data-i18n-placeholder="diagrams.searchPlaceholder" placeholder="搜尋標題或說明..." />
-                <select id="mgr-sort" class="nm-select nm-input-sm" style="width:155px;">
+                <input type="text" id="mgr-search" class="nm-input nm-input-sm nm-mgr-search" data-i18n-placeholder="diagrams.searchPlaceholder" placeholder="搜尋標題或說明..." />
+                <select id="mgr-sort" class="nm-select nm-input-sm nm-mgr-sort">
                     <option value="updatedDesc" data-i18n="diagrams.sortUpdated">依更新時間</option>
                     <option value="createdDesc" data-i18n="diagrams.sortCreated">依建立時間</option>
                     <option value="titleAsc" data-i18n="diagrams.sortTitle">依名稱排序</option>

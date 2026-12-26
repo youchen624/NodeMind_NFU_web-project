@@ -745,7 +745,7 @@ async function init() {
     try {
         const me = await apiRequest('/api/auth/me');
         if (!me?.authenticated || !me.user) {
-            window.location.href = '/login';
+            window.location.href = me?.code === 'SESSION_REPLACED' ? '/login?reason=replaced' : '/login';
             return;
         }
         user = me.user;

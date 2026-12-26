@@ -11,6 +11,10 @@ namespace NodeMind.Security;
 public class SessionAuthenticationHandler : AuthenticationHandler<AuthenticationSchemeOptions>
 {
     public const string SchemeName = "NodeMindSession";
+    public const string AuthFailureCodeItemKey = "NodeMind.AuthFailureCode";
+    public const string CodeSessionReplaced = "SESSION_REPLACED";
+    public const string CodeSessionExpired = "SESSION_EXPIRED";
+    public const string CodeSessionInvalid = "SESSION_INVALID";
 
     private readonly NodeMindDbContext _db;
     private readonly SessionTokenService _tokenService;
@@ -40,6 +44,7 @@ public class SessionAuthenticationHandler : AuthenticationHandler<Authentication
         if (!_tokenService.TryParseSignedCookieValue(cookieValue, out Guid userId, out string rawToken))
         {
             _tokenService.DeleteSessionCookie(Context);
+            Context.Items[AuthFailureCodeItemKey] = CodeSessionInvalid;
             return AuthenticateResult.Fail("Invalid session signature.");
         }
 
@@ -47,7 +52,17 @@ public class SessionAuthenticationHandler : AuthenticationHandler<Authentication
         if (user is null || string.IsNullOrEmpty(user.ActiveSessionTokenHash) || !user.SessionLastSeenAt.HasValue)
         {
             _tokenService.DeleteSessionCookie(Context);
+            Context.Items[AuthFailureCodeItemKey] = CodeSessionInvalid;
             return AuthenticateResult.Fail("Session is not active.");
+        }
+
+        // Check token replacement BEFORE idle timeout so kicked-out devices always receive SESSION_REPLACED
+        string presentedHash = _tokenService.ComputeSha256Hex(rawToken);
+        if (!_tokenService.FixedTimeEqualsString(presentedHash, user.ActiveSessionTokenHash))
+        {
+            _tokenService.DeleteSessionCookie(Context);
+            Context.Items[AuthFailureCodeItemKey] = CodeSessionReplaced;
+            return AuthenticateResult.Fail("Session was replaced by a newer login on another device.");
         }
 
         DateTime lastSeenUtc = SessionTokenService.EnsureUtc(user.SessionLastSeenAt.Value);
@@ -55,14 +70,8 @@ public class SessionAuthenticationHandler : AuthenticationHandler<Authentication
         if (DateTime.UtcNow - lastSeenUtc >= timeout)
         {
             _tokenService.DeleteSessionCookie(Context);
+            Context.Items[AuthFailureCodeItemKey] = CodeSessionExpired;
             return AuthenticateResult.Fail("Session has expired due to inactivity.");
-        }
-
-        string presentedHash = _tokenService.ComputeSha256Hex(rawToken);
-        if (!_tokenService.FixedTimeEqualsString(presentedHash, user.ActiveSessionTokenHash))
-        {
-            _tokenService.DeleteSessionCookie(Context);
-            return AuthenticateResult.Fail("Session token mismatch.");
         }
 
         var claims = new[]
@@ -78,15 +87,31 @@ public class SessionAuthenticationHandler : AuthenticationHandler<Authentication
         return AuthenticateResult.Success(ticket);
     }
 
-    protected override Task HandleChallengeAsync(AuthenticationProperties properties)
+    protected override async Task HandleChallengeAsync(AuthenticationProperties properties)
     {
+        string failureCode = Context.Items.TryGetValue(AuthFailureCodeItemKey, out object? rawCode) && rawCode is string codeStr
+            ? codeStr
+            : CodeSessionInvalid;
+
         if (Request.Path.StartsWithSegments("/api"))
         {
             Response.StatusCode = StatusCodes.Status401Unauthorized;
-            return Task.CompletedTask;
+            Response.ContentType = "application/json; charset=utf-8";
+            await Response.WriteAsJsonAsync(new
+            {
+                code = failureCode,
+                errorCode = failureCode
+            });
+            return;
         }
 
-        Response.Redirect($"/login?returnUrl={Uri.EscapeDataString(Request.Path + Request.QueryString)}");
-        return Task.CompletedTask;
+        string returnUrl = Uri.EscapeDataString(Request.Path + Request.QueryString);
+        if (string.Equals(failureCode, CodeSessionReplaced, StringComparison.Ordinal))
+        {
+            Response.Redirect($"/login?reason=replaced&returnUrl={returnUrl}");
+            return;
+        }
+
+        Response.Redirect($"/login?returnUrl={returnUrl}");
     }
 }

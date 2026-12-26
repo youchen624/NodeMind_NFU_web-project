@@ -104,88 +104,91 @@ public class AuthController : ControllerBase
         }
 
         var now = DateTime.UtcNow;
-        var user = await _db.Users.FirstOrDefaultAsync(u => u.GoogleSubjectId == googleSub);
-
-        if (user is null)
-        {
-            // Refuse silent takeover if an existing unbound account owns the same Email
-            bool emailExists = await _db.Users.AnyAsync(u => u.Email == googleEmail);
-            if (emailExists)
-            {
-                string legacyFlag = _googleOptions.AllowLegacyPasswordLogin ? "1" : "0";
-                return Redirect($"/login?error=google_email_conflict&legacy={legacyFlag}");
-            }
-
-            string generatedUsername = await GenerateUniqueUsernameAsync(googleEmail, googleName);
-            string? displayName = string.IsNullOrWhiteSpace(googleName)
-                ? generatedUsername
-                : (googleName.Length > 60 ? googleName[..60] : googleName);
-
-            user = new User
-            {
-                Id = Guid.NewGuid(),
-                Username = generatedUsername,
-                Email = googleEmail,
-                DisplayName = displayName,
-                GoogleSubjectId = googleSub,
-                GoogleEmail = googleEmail,
-                GooglePictureUrl = googlePic,
-                PasswordHash = null,
-                PasswordSalt = null,
-                PreferredTheme = "dark",
-                PreferredLanguage = "zh-TW",
-                CreatedAt = now
-            };
-            _db.Users.Add(user);
-        }
-        else
-        {
-            // Enforce Policy B Single-Device Login before issuing a new session
-            var idleTimeout = TimeSpan.FromMinutes(Math.Max(1, _securityOptions.SessionIdleTimeoutMinutes));
-            DateTime? lastSeenUtc = user.SessionLastSeenAt.HasValue
-                ? SessionTokenService.EnsureUtc(user.SessionLastSeenAt.Value)
-                : null;
-            TimeSpan elapsed = lastSeenUtc.HasValue ? (now - lastSeenUtc.Value) : TimeSpan.MaxValue;
-            bool hasActiveSession = !string.IsNullOrEmpty(user.ActiveSessionTokenHash) &&
-                                    lastSeenUtc.HasValue &&
-                                    elapsed < idleTimeout;
-
-            if (hasActiveSession)
-            {
-                bool isSameDevice = false;
-                if (Request.Cookies.TryGetValue(SessionTokenService.SessionCookieName, out string? existingCookie) &&
-                    _tokenService.TryParseSignedCookieValue(existingCookie, out Guid cookieUserId, out string existingRawToken) &&
-                    cookieUserId == user.Id)
-                {
-                    string existingHash = _tokenService.ComputeSha256Hex(existingRawToken);
-                    isSameDevice = _tokenService.FixedTimeEqualsString(existingHash, user.ActiveSessionTokenHash);
-                }
-
-                if (!isSameDevice)
-                {
-                    TimeSpan remaining = idleTimeout - elapsed;
-                    if (remaining < TimeSpan.Zero) remaining = TimeSpan.Zero;
-                    int remainingMinutes = Math.Max(1, (int)Math.Ceiling(remaining.TotalMinutes));
-                    return Redirect($"/login?error=already_logged_in&remaining={remainingMinutes}");
-                }
-            }
-
-            user.GoogleEmail = googleEmail;
-            if (!string.IsNullOrWhiteSpace(googlePic))
-            {
-                user.GooglePictureUrl = googlePic;
-            }
-        }
-
-        // Release any previous account's session held by this browser cookie (prevents orphan lock)
-        await ClearExistingCookieSessionOwnerAsync(excludeUserId: user.Id);
-
         string rawSessionToken = _tokenService.GenerateRandomToken(32);
-        user.ActiveSessionTokenHash = _tokenService.ComputeSha256Hex(rawSessionToken);
-        user.SessionLastSeenAt = now;
-        await _db.SaveChangesAsync();
+        string newSessionHash = _tokenService.ComputeSha256Hex(rawSessionToken);
 
-        string signedSession = _tokenService.CreateSignedCookieValue(user.Id, rawSessionToken);
+        User? signedInUser = null;
+        string? conflictRedirectUrl = null;
+
+        var strategy = _db.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async () =>
+        {
+            _db.ChangeTracker.Clear();
+            signedInUser = null;
+            conflictRedirectUrl = null;
+
+            await using var tx = await _db.Database.BeginTransactionAsync();
+
+            var user = await _db.Users
+                .FromSqlInterpolated($"SELECT * FROM [Users] WITH (UPDLOCK, HOLDLOCK) WHERE [GoogleSubjectId] = {googleSub}")
+                .FirstOrDefaultAsync();
+
+            if (user is null)
+            {
+                // Refuse silent takeover if an existing unbound account owns the same Email
+                bool emailExists = await _db.Users.AnyAsync(u => u.Email == googleEmail);
+                if (emailExists)
+                {
+                    string legacyFlag = _googleOptions.AllowLegacyPasswordLogin ? "1" : "0";
+                    conflictRedirectUrl = $"/login?error=google_email_conflict&legacy={legacyFlag}";
+                    await tx.RollbackAsync();
+                    return;
+                }
+
+                string generatedUsername = await GenerateUniqueUsernameAsync(googleEmail, googleName);
+                string? displayName = string.IsNullOrWhiteSpace(googleName)
+                    ? generatedUsername
+                    : (googleName.Length > 60 ? googleName[..60] : googleName);
+
+                user = new User
+                {
+                    Id = Guid.NewGuid(),
+                    Username = generatedUsername,
+                    Email = googleEmail,
+                    DisplayName = displayName,
+                    GoogleSubjectId = googleSub,
+                    GoogleEmail = googleEmail,
+                    GooglePictureUrl = googlePic,
+                    PasswordHash = null,
+                    PasswordSalt = null,
+                    PreferredTheme = "dark",
+                    PreferredLanguage = "zh-TW",
+                    CreatedAt = now
+                };
+                _db.Users.Add(user);
+            }
+            else
+            {
+                // Last-Login-Wins: atomically revoke any older device session by replacing ActiveSessionTokenHash
+                user.GoogleEmail = googleEmail;
+                if (!string.IsNullOrWhiteSpace(googlePic))
+                {
+                    user.GooglePictureUrl = googlePic;
+                }
+            }
+
+            // Release any previous different account's session held by this browser cookie
+            await ClearExistingCookieSessionOwnerAsync(excludeUserId: user.Id);
+
+            user.ActiveSessionTokenHash = newSessionHash;
+            user.SessionLastSeenAt = now;
+            await _db.SaveChangesAsync();
+            await tx.CommitAsync();
+
+            signedInUser = user;
+        });
+
+        if (conflictRedirectUrl is not null)
+        {
+            return Redirect(conflictRedirectUrl);
+        }
+
+        if (signedInUser is null)
+        {
+            return Redirect("/login?error=google_auth_failed");
+        }
+
+        string signedSession = _tokenService.CreateSignedCookieValue(signedInUser.Id, rawSessionToken);
         Response.Cookies.Append(
             SessionTokenService.SessionCookieName,
             signedSession,
@@ -406,74 +409,64 @@ public class AuthController : ControllerBase
         string identifier = request.Identifier.Trim();
         string lowerIdentifier = identifier.ToLowerInvariant();
 
-        var user = await _db.Users.FirstOrDefaultAsync(u =>
+        var userCheck = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u =>
             u.Username == identifier || u.Email == lowerIdentifier);
 
-        if (user is null ||
-            string.IsNullOrEmpty(user.PasswordHash) ||
-            string.IsNullOrEmpty(user.PasswordSalt) ||
-            !_passwordHasher.VerifyPassword(request.Password, user.PasswordHash, user.PasswordSalt))
+        if (userCheck is null ||
+            string.IsNullOrEmpty(userCheck.PasswordHash) ||
+            string.IsNullOrEmpty(userCheck.PasswordSalt) ||
+            !_passwordHasher.VerifyPassword(request.Password, userCheck.PasswordHash, userCheck.PasswordSalt))
         {
             return Unauthorized(new { errorCode = "AUTH_INVALID_CREDENTIALS" });
         }
 
+        // Last-Login-Wins: atomically replace ActiveSessionTokenHash inside a single DB transaction
         var now = DateTime.UtcNow;
-        var idleTimeout = TimeSpan.FromMinutes(Math.Max(1, _securityOptions.SessionIdleTimeoutMinutes));
+        string rawSessionToken = _tokenService.GenerateRandomToken(32);
+        string newSessionHash = _tokenService.ComputeSha256Hex(rawSessionToken);
+        Guid targetUserId = userCheck.Id;
+        User? signedInUser = null;
 
-        DateTime? lastSeenUtc = user.SessionLastSeenAt.HasValue
-            ? SessionTokenService.EnsureUtc(user.SessionLastSeenAt.Value)
-            : null;
-
-        TimeSpan elapsed = lastSeenUtc.HasValue ? (now - lastSeenUtc.Value) : TimeSpan.MaxValue;
-        bool hasActiveSession = !string.IsNullOrEmpty(user.ActiveSessionTokenHash) &&
-                                lastSeenUtc.HasValue &&
-                                elapsed < idleTimeout;
-
-        if (hasActiveSession)
+        var strategy = _db.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async () =>
         {
-            bool isSameDevice = false;
-            if (Request.Cookies.TryGetValue(SessionTokenService.SessionCookieName, out string? existingCookie) &&
-                _tokenService.TryParseSignedCookieValue(existingCookie, out Guid cookieUserId, out string existingRawToken) &&
-                cookieUserId == user.Id)
+            _db.ChangeTracker.Clear();
+            signedInUser = null;
+
+            await using var tx = await _db.Database.BeginTransactionAsync();
+
+            var lockedUser = await _db.Users
+                .FromSqlInterpolated($"SELECT * FROM [Users] WITH (UPDLOCK, ROWLOCK) WHERE [Id] = {targetUserId}")
+                .FirstOrDefaultAsync();
+            if (lockedUser is null)
             {
-                string existingHash = _tokenService.ComputeSha256Hex(existingRawToken);
-                isSameDevice = _tokenService.FixedTimeEqualsString(existingHash, user.ActiveSessionTokenHash);
+                await tx.RollbackAsync();
+                return;
             }
 
-            bool allowTakeover = _securityOptions.AllowForceTakeoverWithPassword && request.ForceTakeover;
-            if (!isSameDevice && !allowTakeover)
-            {
-                TimeSpan remaining = idleTimeout - elapsed;
-                if (remaining < TimeSpan.Zero) remaining = TimeSpan.Zero;
-                int remainingMinutes = Math.Max(1, (int)Math.Ceiling(remaining.TotalMinutes));
-                DateTime expiresAtUtc = lastSeenUtc!.Value.Add(idleTimeout);
+            // If browser currently holds another account's active session cookie, release that previous account cleanly
+            await ClearExistingCookieSessionOwnerAsync(excludeUserId: lockedUser.Id);
 
-                return Conflict(new
-                {
-                    errorCode = "AUTH_ALREADY_LOGGED_IN_OTHER_DEVICE",
-                    remainingMinutes,
-                    remainingSeconds = (int)Math.Ceiling(remaining.TotalSeconds),
-                    expiresAtUtc,
-                    allowForceTakeover = _securityOptions.AllowForceTakeoverWithPassword
-                });
-            }
+            lockedUser.ActiveSessionTokenHash = newSessionHash;
+            lockedUser.SessionLastSeenAt = now;
+            await _db.SaveChangesAsync();
+            await tx.CommitAsync();
+
+            signedInUser = lockedUser;
+        });
+
+        if (signedInUser is null)
+        {
+            return Unauthorized(new { errorCode = "AUTH_INVALID_CREDENTIALS" });
         }
 
-        // If browser currently holds another account's active session cookie, release that previous account cleanly
-        await ClearExistingCookieSessionOwnerAsync(excludeUserId: user.Id);
-
-        string rawSessionToken = _tokenService.GenerateRandomToken(32);
-        user.ActiveSessionTokenHash = _tokenService.ComputeSha256Hex(rawSessionToken);
-        user.SessionLastSeenAt = now;
-        await _db.SaveChangesAsync();
-
-        string signedSession = _tokenService.CreateSignedCookieValue(user.Id, rawSessionToken);
+        string signedSession = _tokenService.CreateSignedCookieValue(signedInUser.Id, rawSessionToken);
         Response.Cookies.Append(
             SessionTokenService.SessionCookieName,
             signedSession,
             _tokenService.BuildSessionCookieOptions(HttpContext));
 
-        return Ok(new { user = ToProfileDto(user) });
+        return Ok(new { user = ToProfileDto(signedInUser) });
     }
 
     [HttpPost("logout")]
@@ -481,21 +474,17 @@ public class AuthController : ControllerBase
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Logout()
     {
-        if (TryGetUserId(out Guid userId))
+        // Only revoke DB session when the presented cookie matches the currently active token hash
+        // (prevents a kicked-out device from accidentally revoking a newer device's active session)
+        if (Request.Cookies.TryGetValue(SessionTokenService.SessionCookieName, out string? cookieValue) &&
+            _tokenService.TryParseSignedCookieValue(cookieValue, out Guid cookieUserId, out string rawToken))
         {
-            var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId);
-            if (user is not null)
-            {
-                user.ActiveSessionTokenHash = null;
-                user.SessionLastSeenAt = null;
-                await _db.SaveChangesAsync();
-            }
-        }
-        else
-        {
-            // Fallback: if claims weren't populated, verify cookie token hash before clearing DB session
-            await ClearExistingCookieSessionOwnerAsync(excludeUserId: null);
-            await _db.SaveChangesAsync();
+            string presentedHash = _tokenService.ComputeSha256Hex(rawToken);
+            await _db.Users
+                .Where(u => u.Id == cookieUserId && u.ActiveSessionTokenHash == presentedHash)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(u => u.ActiveSessionTokenHash, (string?)null)
+                    .SetProperty(u => u.SessionLastSeenAt, (DateTime?)null));
         }
 
         _tokenService.DeleteSessionCookie(HttpContext);
@@ -513,30 +502,60 @@ public class AuthController : ControllerBase
             cookieUserId != userId)
         {
             _tokenService.DeleteSessionCookie(HttpContext);
-            return Unauthorized();
+            return Unauthorized(new
+            {
+                code = SessionAuthenticationHandler.CodeSessionInvalid,
+                errorCode = SessionAuthenticationHandler.CodeSessionInvalid
+            });
         }
 
-        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId);
+        var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId);
         if (user is null || string.IsNullOrEmpty(user.ActiveSessionTokenHash) || !user.SessionLastSeenAt.HasValue)
         {
             _tokenService.DeleteSessionCookie(HttpContext);
-            return Unauthorized();
+            return Unauthorized(new
+            {
+                code = SessionAuthenticationHandler.CodeSessionInvalid,
+                errorCode = SessionAuthenticationHandler.CodeSessionInvalid
+            });
         }
 
         string presentedHash = _tokenService.ComputeSha256Hex(rawToken);
-        DateTime lastSeenUtc = SessionTokenService.EnsureUtc(user.SessionLastSeenAt.Value);
-        var idleTimeout = TimeSpan.FromMinutes(Math.Max(1, _securityOptions.SessionIdleTimeoutMinutes));
-
-        if (!_tokenService.FixedTimeEqualsString(presentedHash, user.ActiveSessionTokenHash) ||
-            DateTime.UtcNow - lastSeenUtc >= idleTimeout)
+        if (!_tokenService.FixedTimeEqualsString(presentedHash, user.ActiveSessionTokenHash))
         {
             _tokenService.DeleteSessionCookie(HttpContext);
-            return Unauthorized();
+            return Unauthorized(new
+            {
+                code = SessionAuthenticationHandler.CodeSessionReplaced,
+                errorCode = SessionAuthenticationHandler.CodeSessionReplaced
+            });
+        }
+
+        DateTime lastSeenUtc = SessionTokenService.EnsureUtc(user.SessionLastSeenAt.Value);
+        var idleTimeout = TimeSpan.FromMinutes(Math.Max(1, _securityOptions.SessionIdleTimeoutMinutes));
+        if (DateTime.UtcNow - lastSeenUtc >= idleTimeout)
+        {
+            _tokenService.DeleteSessionCookie(HttpContext);
+            return Unauthorized(new
+            {
+                code = SessionAuthenticationHandler.CodeSessionExpired,
+                errorCode = SessionAuthenticationHandler.CodeSessionExpired
+            });
         }
 
         DateTime nowUtc = DateTime.UtcNow;
-        user.SessionLastSeenAt = nowUtc;
-        await _db.SaveChangesAsync();
+        int updated = await _db.Users
+            .Where(u => u.Id == userId && u.ActiveSessionTokenHash == presentedHash)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(u => u.SessionLastSeenAt, nowUtc));
+        if (updated == 0)
+        {
+            _tokenService.DeleteSessionCookie(HttpContext);
+            return Unauthorized(new
+            {
+                code = SessionAuthenticationHandler.CodeSessionReplaced,
+                errorCode = SessionAuthenticationHandler.CodeSessionReplaced
+            });
+        }
 
         return Ok(new { ok = true, lastSeenAt = nowUtc });
     }
@@ -545,15 +564,19 @@ public class AuthController : ControllerBase
     [AllowAnonymous]
     public async Task<IActionResult> Me()
     {
+        string? failureCode = HttpContext.Items.TryGetValue(SessionAuthenticationHandler.AuthFailureCodeItemKey, out object? rawCode)
+            ? rawCode as string
+            : null;
+
         if (!TryGetUserId(out Guid userId))
         {
-            return Ok(new { authenticated = false, user = (UserProfileDto?)null });
+            return Ok(new { authenticated = false, user = (UserProfileDto?)null, code = failureCode });
         }
 
         var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId);
         if (user is null)
         {
-            return Ok(new { authenticated = false, user = (UserProfileDto?)null });
+            return Ok(new { authenticated = false, user = (UserProfileDto?)null, code = failureCode });
         }
 
         return Ok(new { authenticated = true, user = ToProfileDto(user) });

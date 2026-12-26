@@ -2,6 +2,86 @@ import { translateError, t } from './i18n.js';
 
 let csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
 let heartbeatTimer = null;
+let sessionReplacedHandled = false;
+let sessionRedirecting = false;
+let sessionContext = {
+    hasUnsavedChanges: () => false,
+    onExportBackup: null,
+    onBeforeRedirect: null
+};
+
+export function setSessionReplacedContext(ctx = {}) {
+    sessionContext = {
+        hasUnsavedChanges: typeof ctx.hasUnsavedChanges === 'function' ? ctx.hasUnsavedChanges : () => false,
+        onExportBackup: typeof ctx.onExportBackup === 'function' ? ctx.onExportBackup : null,
+        onBeforeRedirect: typeof ctx.onBeforeRedirect === 'function' ? ctx.onBeforeRedirect : null
+    };
+}
+
+export function handleSessionReplaced() {
+    stopHeartbeat();
+    if (sessionReplacedHandled) return;
+    sessionReplacedHandled = true;
+
+    const hasUnsaved = Boolean(sessionContext.hasUnsavedChanges?.());
+    const goLogin = () => {
+        try { sessionContext.onBeforeRedirect?.(); } catch {}
+        window.location.href = '/login?reason=replaced';
+    };
+
+    // Build a standalone resilient modal independent of page #modal-root
+    const existing = document.getElementById('nm-session-replaced-overlay');
+    if (existing) existing.remove();
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'nm-session-replaced-overlay';
+    backdrop.className = 'nm-session-modal-backdrop';
+    backdrop.setAttribute('role', 'alertdialog');
+    backdrop.setAttribute('aria-modal', 'true');
+
+    const dialog = document.createElement('div');
+    dialog.className = 'nm-session-modal';
+
+    const header = document.createElement('div');
+    header.className = 'nm-modal-header';
+    const title = document.createElement('h3');
+    title.textContent = t('auth.sessionReplacedTitle');
+    header.appendChild(title);
+
+    const body = document.createElement('div');
+    body.className = 'nm-modal-body';
+    const msg = document.createElement('p');
+    msg.style.margin = '0';
+    msg.style.lineHeight = '1.65';
+    msg.textContent = hasUnsaved ? t('auth.sessionReplacedUnsaved') : t('auth.sessionReplacedMessage');
+    body.appendChild(msg);
+
+    const footer = document.createElement('div');
+    footer.className = 'nm-modal-footer';
+
+    if (hasUnsaved && sessionContext.onExportBackup) {
+        const backupBtn = document.createElement('button');
+        backupBtn.type = 'button';
+        backupBtn.className = 'nm-btn';
+        backupBtn.textContent = t('auth.sessionReplacedBackupJson');
+        backupBtn.addEventListener('click', () => {
+            try { sessionContext.onExportBackup?.(); } catch {}
+        });
+        footer.appendChild(backupBtn);
+    }
+
+    const loginBtn = document.createElement('button');
+    loginBtn.type = 'button';
+    loginBtn.className = 'nm-btn nm-btn-primary';
+    loginBtn.textContent = t('auth.sessionReplacedGoLogin');
+    loginBtn.addEventListener('click', goLogin);
+    footer.appendChild(loginBtn);
+
+    dialog.append(header, body, footer);
+    backdrop.appendChild(dialog);
+    document.body.appendChild(backdrop);
+    setTimeout(() => loginBtn.focus(), 20);
+}
 
 export function showToast(message, type = 'info', durationMs = 3400) {
     const container = document.getElementById('toast-container');
@@ -65,13 +145,23 @@ export async function apiRequest(url, { method = 'GET', body = null, isFormData 
     }
 
     if (!response.ok) {
+        const errorCode = data?.code || data?.errorCode || (response.status === 403 ? 'FORBIDDEN' : 'UNKNOWN');
         if (response.status === 401 && !skipAuthRedirect) {
-            showToast(t('auth.sessionExpired'), 'error');
-            setTimeout(() => { window.location.href = '/login'; }, 900);
+            stopHeartbeat();
+            if (errorCode === 'SESSION_REPLACED') {
+                handleSessionReplaced();
+            } else if (!sessionRedirecting && !sessionReplacedHandled) {
+                sessionRedirecting = true;
+                showToast(errorCode === 'SESSION_EXPIRED' ? t('err.SESSION_EXPIRED') : t('auth.sessionExpired'), 'error');
+                setTimeout(() => {
+                    try { sessionContext.onBeforeRedirect?.(); } catch {}
+                    window.location.href = '/login';
+                }, 900);
+            }
         }
-        const errorCode = data?.errorCode || (response.status === 403 ? 'FORBIDDEN' : 'UNKNOWN');
         throw {
             status: response.status,
+            code: errorCode,
             errorCode,
             data,
             message: translateError(errorCode)

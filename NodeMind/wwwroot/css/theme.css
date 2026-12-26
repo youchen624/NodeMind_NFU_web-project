@@ -133,7 +133,9 @@ body.nm-canvas-page {
     display: flex;
     flex-direction: column;
     height: 100vh;
-    width: 100vw;
+    height: 100dvh;
+    width: 100%;
+    overflow: hidden;
 }
 
 .nm-nav {
@@ -773,6 +775,9 @@ body.nm-canvas-page {
     height: 100%;
     overflow: hidden;
     touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
 }
 
 .nm-svg-canvas {
@@ -780,6 +785,8 @@ body.nm-canvas-page {
     height: 100%;
     display: block;
     user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
     touch-action: none;
 }
 
@@ -858,8 +865,8 @@ body.nm-canvas-page {
 
 .nm-view-zoom-pill {
     position: absolute;
-    bottom: 16px;
-    right: 16px;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    right: calc(16px + env(safe-area-inset-right, 0px));
     z-index: 25;
     display: inline-flex;
     align-items: center;
@@ -1114,6 +1121,7 @@ body.nm-canvas-page {
     width: 100%;
     max-width: 560px;
     max-height: 90vh;
+    max-height: 90dvh;
     background: var(--bg-surface);
     border: 1px solid var(--border-strong);
     border-radius: 14px;
@@ -1327,6 +1335,7 @@ body.nm-canvas-page {
    ========================================================================== */
 .nm-auth-page {
     min-height: 100vh;
+    min-height: 100dvh;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1424,7 +1433,7 @@ body.nm-canvas-page {
    ========================================================================== */
 .nm-toast-container {
     position: fixed;
-    bottom: 18px;
+    bottom: calc(18px + env(safe-area-inset-bottom, 0px));
     left: 50%;
     transform: translateX(-50%);
     z-index: 200;
@@ -1432,6 +1441,7 @@ body.nm-canvas-page {
     flex-direction: column;
     gap: 8px;
     pointer-events: none;
+    max-width: calc(100vw - 24px);
 }
 
 .nm-toast {
@@ -2118,19 +2128,19 @@ body.nm-canvas-page {
     color: var(--accent);
 }
 
-/* Scrollable Multi-Page Shell (/diagrams & /profile) */
+/* Scrollable Multi-Page Shell (/diagrams & /profile): natural document scroll on mobile */
 .nm-page-shell {
     display: flex;
     flex-direction: column;
-    height: 100vh;
-    width: 100vw;
+    min-height: 100vh;
+    min-height: 100dvh;
+    width: 100%;
     background: var(--bg-canvas);
 }
 
 .nm-page-content {
     flex: 1;
-    overflow-y: auto;
-    padding: 24px 32px 48px;
+    padding: 24px 32px calc(48px + env(safe-area-inset-bottom, 0px));
     max-width: 1320px;
     width: 100%;
     margin: 0 auto;
@@ -4007,9 +4017,10 @@ body.nm-canvas-page {
    ========================================================================== */
 .nm-legal-shell {
     min-height: 100vh;
+    min-height: 100dvh;
     display: flex;
     flex-direction: column;
-    background: var(--bg-app);
+    background: var(--bg-canvas);
     color: var(--text-primary);
 }
 
@@ -4515,9 +4526,303 @@ body.nm-canvas-page {
     .nm-crumb-back {
         flex-shrink: 0;
         white-space: nowrap;
-        min-height: 30px;
+        min-height: 36px;
         height: auto;
         padding: 4px 10px;
         font-size: 12px;
+    }
+}
+
+/* ==========================================================================
+   v1.1.0 Additions: Mobile Touch Usability, iOS 16px Input Guard,
+   Safe-Area Insets, 390px Anti-Overflow & Session-Replaced Dialog
+   ========================================================================== */
+.nm-mgr-search {
+    width: 220px;
+    max-width: 100%;
+}
+
+.nm-mgr-sort {
+    width: 155px;
+    max-width: 100%;
+}
+
+/* Safe-area bottom padding for canvas floating hints, outline & mobile sheet */
+.nm-status-pill {
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+}
+
+.nm-hint-info-fab {
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+}
+
+.nm-outline-tree {
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+}
+
+.nm-ctx-menu {
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 24px - env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.nm-action-ring {
+    max-width: calc(100vw - 16px);
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+}
+
+.nm-action-ring::-webkit-scrollbar {
+    display: none;
+}
+
+/* Standalone Session-Replaced Modal Overlay (independent of page #modal-root) */
+.nm-session-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 260;
+    background: rgba(2, 6, 23, 0.76);
+    backdrop-filter: blur(4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+}
+
+.nm-session-modal {
+    width: 100%;
+    max-width: 440px;
+    max-height: calc(100dvh - 32px);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 14px;
+    box-shadow: var(--shadow-lg);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+/* Touch / Coarse-Pointer Enhancements (36-44px hit targets, no hover-only traps) */
+@media (hover: none), (pointer: coarse) {
+    .nm-outline-dup-btn {
+        opacity: 1;
+        width: 34px;
+        height: 34px;
+    }
+
+    .nm-outline-row {
+        min-height: 40px;
+    }
+
+    .nm-outline-chevron {
+        width: 28px;
+        height: 28px;
+    }
+
+    .nm-outline-check-btn {
+        width: 22px;
+        height: 22px;
+        min-width: 22px;
+        font-size: 12px;
+    }
+
+    .nm-ring-btn {
+        min-height: 36px;
+        padding: 0 11px;
+        font-size: 13px;
+    }
+
+    .nm-tool-btn {
+        width: 40px;
+        height: 40px;
+    }
+
+    .nm-view-zoom-pill .nm-icon-btn {
+        width: 36px;
+        height: 36px;
+    }
+
+    .nm-ctx-item {
+        min-height: 40px;
+        padding: 8px 12px;
+        font-size: 14px;
+    }
+
+    .nm-hint-info-fab {
+        width: 38px;
+        height: 38px;
+    }
+
+    .nm-hint-collapse-btn {
+        width: 30px;
+        height: 30px;
+    }
+}
+
+/* iOS Safari Focus Auto-Zoom Prevention: font-size >= 16px on all form controls on mobile/touch */
+@media (max-width: 768px), (pointer: coarse) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]),
+    textarea,
+    select,
+    .nm-input,
+    .nm-input-sm,
+    .nm-select,
+    .nm-textarea {
+        font-size: 16px;
+    }
+}
+
+/* Small-Screen (<= 768px & 390px) Anti-Overflow & Mobile Layout Polish */
+@media (max-width: 768px) {
+    .nm-mobile-sheet {
+        padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+        max-height: calc(100dvh - 68px - env(safe-area-inset-bottom, 0px));
+    }
+
+    [data-page="workspace"] .nm-toolbar {
+        max-height: calc(100% - 80px - env(safe-area-inset-bottom, 0px));
+        padding-bottom: 8px;
+    }
+
+    .nm-hint-info-fab {
+        bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .nm-status-pill.nm-hint-pill-enhanced:not([hidden]) {
+        bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    }
+
+    /* Accordion-style inline submenus inside touch context menu (prevents horizontal overflow at 390px) */
+    .nm-ctx-has-sub {
+        flex-wrap: wrap;
+    }
+
+    .nm-ctx-has-sub > .nm-ctx-submenu {
+        position: static;
+        display: none;
+        width: 100%;
+        min-width: 0;
+        margin-top: 4px;
+        padding: 4px 0 2px 14px;
+        border: none;
+        border-left: 2px solid var(--border-strong);
+        border-radius: 0;
+        box-shadow: none;
+        background: transparent;
+    }
+
+    .nm-ctx-has-sub.is-sub-open > .nm-ctx-submenu {
+        display: block !important;
+    }
+
+    /* Multi-page (/diagrams, /profile) mobile header & spacing */
+    .nm-page-shell .nm-nav {
+        height: auto;
+        min-height: 52px;
+        padding: 6px 10px;
+        gap: 6px;
+    }
+
+    .nm-page-shell .nm-nav-left {
+        gap: 4px;
+        flex: 1;
+        min-width: 0;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .nm-page-shell .nm-nav-left::-webkit-scrollbar {
+        display: none;
+    }
+
+    .nm-page-shell .nm-nav-link {
+        padding: 0 8px;
+        font-size: 12px;
+        height: 34px;
+        flex-shrink: 0;
+    }
+
+    .nm-page-content {
+        padding: 16px 14px calc(32px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .nm-page-header h1 {
+        font-size: 20px;
+    }
+
+    .nm-page-actions {
+        width: 100%;
+        flex-wrap: wrap;
+    }
+
+    .nm-page-actions .nm-btn {
+        flex: 1 1 auto;
+        min-height: 38px;
+    }
+
+    .nm-tabs {
+        width: 100%;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .nm-tabs::-webkit-scrollbar {
+        display: none;
+    }
+
+    .nm-tab {
+        flex-shrink: 0;
+        min-height: 36px;
+    }
+
+    .nm-mgr-filters {
+        width: 100%;
+    }
+
+    .nm-mgr-search {
+        width: 100%;
+        flex: 1 1 100%;
+    }
+
+    .nm-mgr-sort {
+        flex: 1 1 140px;
+        width: auto;
+    }
+
+    .nm-mgr-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .nm-card-actions-row {
+        flex-wrap: wrap;
+    }
+
+    /* Modal & Share Dialog 390px anti-overflow */
+    .nm-color-row {
+        flex-wrap: wrap;
+    }
+
+    .nm-perm-row {
+        flex-wrap: wrap;
+    }
+
+    .nm-modal-footer {
+        flex-wrap: wrap;
+        padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .nm-modal-footer .nm-btn {
+        min-height: 38px;
+    }
+
+    .nm-auth-card {
+        padding: 22px 18px;
+    }
+
+    .nm-kv-row {
+        flex-wrap: wrap;
+        gap: 4px 10px;
     }
 }

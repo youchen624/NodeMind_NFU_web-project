@@ -22,6 +22,21 @@ function initLangToggle() {
     });
 }
 
+function showInfo(msg) {
+    const box = document.getElementById('auth-info-box');
+    if (!box) return;
+    box.textContent = msg;
+    box.hidden = false;
+}
+
+function clearInfo() {
+    const box = document.getElementById('auth-info-box');
+    if (box) {
+        box.textContent = '';
+        box.hidden = true;
+    }
+}
+
 function showError(msg) {
     const box = document.getElementById('auth-error-box');
     if (!box) return;
@@ -35,15 +50,21 @@ function clearError() {
         box.textContent = '';
         box.hidden = true;
     }
-    const takeoverBox = document.getElementById('auth-takeover-box');
-    if (takeoverBox) takeoverBox.hidden = true;
 }
 
 let authConfig = { googleConfigured: true, allowLegacyPasswordLogin: false };
 
 function renderUrlErrorBanner() {
     const params = new URLSearchParams(window.location.search);
+    const reason = params.get('reason');
     const err = params.get('error');
+
+    if (reason === 'replaced') {
+        showInfo(t('auth.sessionReplacedBanner'));
+    } else {
+        clearInfo();
+    }
+
     if (!err) return;
     if (err === 'already_logged_in') {
         const mins = Number(params.get('remaining'));
@@ -121,7 +142,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const loginForm = document.getElementById('login-form');
     if (loginForm) {
-        const submitLogin = async (forceTakeover = false) => {
+        const submitLogin = async () => {
             clearError();
 
             const identifier = document.getElementById('login-identifier').value.trim();
@@ -132,13 +153,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
 
             const submitBtn = document.getElementById('btn-login-submit');
-            const takeoverBtn = document.getElementById('btn-force-takeover');
             submitBtn.disabled = true;
-            if (takeoverBtn) takeoverBtn.disabled = true;
             try {
                 const res = await apiRequest('/api/auth/login', {
                     method: 'POST',
-                    body: { identifier, password, forceTakeover },
+                    body: { identifier, password },
                     skipAuthRedirect: true
                 });
                 if (res?.user) {
@@ -147,29 +166,16 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }
                 window.location.href = (ret && ret.startsWith('/') && !ret.startsWith('//')) ? ret : '/diagrams';
             } catch (err) {
-                if (err.status === 409 && err.errorCode === 'AUTH_ALREADY_LOGGED_IN_OTHER_DEVICE' && err.data?.remainingMinutes) {
-                    showError(t('err.AUTH_ALREADY_LOGGED_IN_WITH_TIME', { minutes: err.data.remainingMinutes }));
-                    if (err.data.allowForceTakeover) {
-                        const takeoverBox = document.getElementById('auth-takeover-box');
-                        if (takeoverBox) takeoverBox.hidden = false;
-                    }
-                } else {
-                    showError(err.message || t('err.UNKNOWN'));
-                }
+                showError(err.message || t('err.UNKNOWN'));
                 await refreshCsrfToken();
             } finally {
                 submitBtn.disabled = false;
-                if (takeoverBtn) takeoverBtn.disabled = false;
             }
         };
 
         loginForm.addEventListener('submit', async (e) => {
             e.preventDefault();
-            await submitLogin(false);
-        });
-
-        document.getElementById('btn-force-takeover')?.addEventListener('click', async () => {
-            await submitLogin(true);
+            await submitLogin();
         });
     }
 });
