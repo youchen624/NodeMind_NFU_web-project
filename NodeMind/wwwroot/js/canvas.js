@@ -41,7 +41,7 @@ const SHORT_HOLD_MAX_MS = 580;
 const LONG_HOLD_CTX_MS = 650;
 const LONG_PRESS_MOVE_LIMIT = 9;
 const QUICK_EDIT_HOLD_MS = 340;
-const QUICK_FONT_PRESETS = [12, 14, 16, 20, 24, 32];
+const QUICK_FONT_PRESETS = [8, 14, 20, 32, 48, 80];
 
 function svgEl(tag, attrs = {}) {
     const el = document.createElementNS(SVG_NS, tag);
@@ -2227,6 +2227,53 @@ export class CanvasEngine {
         return String(color || 'default').replace(/[^a-zA-Z0-9]/g, '_');
     }
 
+    buildRenderIndex(diagram) {
+        const childrenByParent = new Map();
+        const nodeParentById = new Map();
+        for (const n of diagram.nodes) {
+            const pid = n.parentNodeId || null;
+            nodeParentById.set(n.id, pid);
+            let list = childrenByParent.get(pid);
+            if (!list) {
+                list = [];
+                childrenByParent.set(pid, list);
+            }
+            list.push(n);
+        }
+
+        const edgesByParent = new Map();
+        for (const e of diagram.edges) {
+            const srcPid = nodeParentById.get(e.sourceNodeId);
+            const tgtPid = nodeParentById.get(e.targetNodeId);
+            if (srcPid === undefined || tgtPid === undefined || srcPid !== tgtPid) continue;
+            let list = edgesByParent.get(srcPid);
+            if (!list) {
+                list = [];
+                edgesByParent.set(srcPid, list);
+            }
+            list.push(e);
+        }
+
+        const descCountMemo = new Map();
+        const countDescendants = (id, stack = new Set()) => {
+            if (descCountMemo.has(id)) return descCountMemo.get(id);
+            if (stack.has(id)) return 0;
+            stack.add(id);
+            const kids = childrenByParent.get(id);
+            let total = 0;
+            if (kids) {
+                for (const k of kids) {
+                    total += 1 + countDescendants(k.id, stack);
+                }
+            }
+            stack.delete(id);
+            descCountMemo.set(id, total);
+            return total;
+        };
+
+        return { childrenByParent, edgesByParent, countDescendants };
+    }
+
     renderDiagramLayers() {
         const d = this.store.diagram;
         if (!d) return;
@@ -2239,14 +2286,18 @@ export class CanvasEngine {
         // Register markers for all diagram edges so nested scaled previews share markers seamlessly
         this.ensureArrowMarkers(d.edges);
 
-        const scopeNodes = this.store.getScopeNodes()
+        // Pre-index parent -> children & edges ONCE per render (turns nested container rendering from O(N^3) to O(N))
+        const renderCtx = this.buildRenderIndex(d);
+        const scopeParentId = this.store.currentScopeParentId || null;
+        const scopeNodes = (renderCtx.childrenByParent.get(scopeParentId) || [])
             .slice()
             .sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
         const nodeById = new Map(scopeNodes.map(n => [n.id, n]));
-        const scopeEdges = this.store.getScopeEdges();
+        const scopeEdges = renderCtx.edgesByParent.get(scopeParentId) || [];
 
-        // 1. Edges in active scope
+        // 1. Edges in active scope (batch insert via DocumentFragment)
         const parallelMap = groupParallelEdges(scopeEdges);
+        const edgeFrag = document.createDocumentFragment();
         for (const edge of scopeEdges) {
             const src = nodeById.get(edge.sourceNodeId);
             const tgt = nodeById.get(edge.targetNodeId);
@@ -2254,15 +2305,18 @@ export class CanvasEngine {
             const info = parallelMap.get(edge.id) || { index: 0, count: 1 };
             const geom = computeEdgeGeometry(edge, src, tgt, info);
             this.edgeGeomCache.set(edge.id, geom);
-            this.layerEdges.appendChild(this.buildEdgeSvgElement(edge, geom, false));
+            edgeFrag.appendChild(this.buildEdgeSvgElement(edge, geom, false));
         }
+        this.layerEdges.appendChild(edgeFrag);
 
-        // 2. All nodes, containers & visible sticky notes in active scope (fixed outer bounds; zIndex order)
+        // 2. All nodes, containers & visible sticky notes in active scope (batch insert via DocumentFragment)
         const vpZoom = this.store.getCurrentViewport().zoom || 1;
+        const nodeFrag = document.createDocumentFragment();
         for (const n of scopeNodes) {
             if (n.nodeType === 'sticky' && !this.store.showStickyNotes) continue;
-            this.layerNodes.appendChild(this.buildNodeSvgElement(n, 0, vpZoom, new Set(), 'full'));
+            nodeFrag.appendChild(this.buildNodeSvgElement(n, 0, vpZoom, new Set(), 'full', renderCtx));
         }
+        this.layerNodes.appendChild(nodeFrag);
     }
 
     buildShapeElement(node, b, shapeAttrs) {
@@ -2285,7 +2339,7 @@ export class CanvasEngine {
         return svgEl('rect', { x: b.x, y: b.y, width: b.w, height: b.h, rx: r, ry: r, ...shapeAttrs });
     }
 
-    buildNodeSvgElement(node, depth = 0, effectiveScale = 1, visitedIds = new Set(), lodDetail = 'full') {
+    buildNodeSvgElement(node, depth = 0, effectiveScale = 1, visitedIds = new Set(), lodDetail = 'full', renderCtx = null) {
         const d = this.store.diagram;
         const b = getEffectiveBox(node);
         const isPreview = depth > 0;
@@ -2368,8 +2422,12 @@ export class CanvasEngine {
         //   Req 5: Hide redundant default "群組容器" placeholder title when expanded!
         // ---------------------------------------------------------------------
         if (node.nodeType === 'container') {
-            const directKids = getDirectChildren(d.nodes, node.id).filter(c => c.nodeType !== 'sticky' || this.store.showStickyNotes);
-            const totalDesc = getDescendantIds(d.nodes, node.id).size;
+            const rawDirectKids = renderCtx
+                ? (renderCtx.childrenByParent.get(node.id) || [])
+                : getDirectChildren(d.nodes, node.id);
+            const directKids = this.store.showStickyNotes
+                ? rawDirectKids
+                : rawDirectKids.filter(c => c.nodeType !== 'sticky');
 
             const allowPreview = !node.isCollapsed &&
                 depth < MAX_LOD_DEPTH &&
@@ -2437,9 +2495,9 @@ export class CanvasEngine {
                 const rawTitle = (node.title || '').trim();
                 const isPlaceholderTitle = !rawTitle || rawTitle === '群組容器' || rawTitle === 'Group Container' || rawTitle === t('node.defaultContainerTitle');
                 const showCustomHeader = !isPlaceholderTitle;
-                const headerFs = Math.max(10, Math.min(72, Number(node.fontSize) || 14));
+                const headerFs = Math.max(8, Math.min(200, Number(node.fontSize) || 14));
                 const headerH = showCustomHeader
-                    ? Math.min(frameH * 0.45, Math.max(26, headerFs * 1.35 + 8))
+                    ? Math.min(frameH * 0.62, Math.max(26, headerFs * 1.25 + 8))
                     : 0;
 
                 if (showCustomHeader) {
@@ -2506,7 +2564,12 @@ export class CanvasEngine {
                     }
                 } else {
                     const childIds = new Set(directKids.map(c => c.id));
-                    const childEdges = d.edges.filter(e => childIds.has(e.sourceNodeId) && childIds.has(e.targetNodeId));
+                    const rawChildEdges = renderCtx
+                        ? (renderCtx.edgesByParent.get(node.id) || [])
+                        : d.edges.filter(e => childIds.has(e.sourceNodeId) && childIds.has(e.targetNodeId));
+                    const childEdges = this.store.showStickyNotes
+                        ? rawChildEdges
+                        : rawChildEdges.filter(e => childIds.has(e.sourceNodeId) && childIds.has(e.targetNodeId));
                     const bbox = computeNodesBoundingBox(directKids, childEdges);
                     const vbScale = Math.min(innerW / bbox.w, innerH / bbox.h);
                     const childEffectiveScale = effectiveScale * vbScale;
@@ -2534,7 +2597,7 @@ export class CanvasEngine {
 
                     const sortedKids = directKids.slice().sort((a, c) => (a.zIndex || 0) - (c.zIndex || 0));
                     for (const kid of sortedKids) {
-                        nestedSvg.appendChild(this.buildNodeSvgElement(kid, depth + 1, childEffectiveScale, nextVisited, childLodDetail));
+                        nestedSvg.appendChild(this.buildNodeSvgElement(kid, depth + 1, childEffectiveScale, nextVisited, childLodDetail, renderCtx));
                     }
 
                     interiorG.appendChild(nestedSvg);
@@ -2606,6 +2669,9 @@ export class CanvasEngine {
             }
 
             // Collapsed Container (or screen-pixel LOD < 40px): Normal Node Appearance + Refined Corner Badge
+            const totalDesc = renderCtx
+                ? renderCtx.countDescendants(node.id)
+                : getDescendantIds(d.nodes, node.id).size;
             g.appendChild(this.buildShapeElement(node, b, shapeAttrs));
             if (effectiveDetail === 'full') {
                 this.appendNodeText(g, node, b, b.y, b.h);
@@ -2780,7 +2846,7 @@ export class CanvasEngine {
 
     appendNodeText(g, node, b, areaTop, areaHeight) {
         if (!node.title || !node.title.trim()) return;
-        const fontSize = Math.max(10, Math.min(72, Number(node.fontSize) || 14));
+        const fontSize = Math.max(8, Math.min(200, Number(node.fontSize) || 14));
         const lineHeight = fontSize * 1.28;
         const horizPad = node.shape === 'diamond' ? b.w * 0.28 : (node.shape === 'ellipse' ? b.w * 0.16 : 12);
         const maxTextW = Math.max(24, b.w - horizPad * 2);
@@ -3535,7 +3601,6 @@ export class CanvasEngine {
                 if (node.nodeType === 'container') {
                     addBtn(topBar, t('ring.focusEditContainer'), () => this.enterScopeAndFitIfNeeded(node.id, { animate: true }));
                     addBtn(topBar, node.isCollapsed ? t('ring.expandPreview') : t('ring.collapsePreview'), () => this.toggleContainerCollapse(node.id));
-                    addBtn(topBar, t('ring.addChild'), () => this.addChildToContainer(node.id));
                     addBtn(topBar, t('ring.ungroup'), () => this.ungroupContainer(node.id));
                 }
 
@@ -4169,9 +4234,9 @@ export class CanvasEngine {
         fontTitle.textContent = t('node.fontSize');
         fontSec.appendChild(fontTitle);
 
-        const currFont = Math.max(10, Math.min(72, Number(node.fontSize) || 14));
+        const currFont = Math.max(8, Math.min(200, Number(node.fontSize) || 14));
         const applyFontSize = (nextVal) => {
-            const clamped = Math.max(10, Math.min(72, Math.round(Number(nextVal) || 14)));
+            const clamped = Math.max(8, Math.min(200, Math.round(Number(nextVal) || 14)));
             const currentNode = this.store.diagram?.nodes.find(x => x.id === nodeId);
             if (!currentNode || currentNode.fontSize === clamped) return;
             this.store.mutate(diag => {
@@ -4199,8 +4264,8 @@ export class CanvasEngine {
         const sizeInput = document.createElement('input');
         sizeInput.type = 'number';
         sizeInput.className = 'nm-input nm-input-sm nm-quick-font-input';
-        sizeInput.min = '10';
-        sizeInput.max = '72';
+        sizeInput.min = '8';
+        sizeInput.max = '200';
         sizeInput.value = String(currFont);
         sizeInput.setAttribute('aria-label', t('node.fontSize'));
         sizeInput.addEventListener('change', () => applyFontSize(sizeInput.value));

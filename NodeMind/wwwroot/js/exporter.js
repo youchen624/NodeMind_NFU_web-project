@@ -373,7 +373,7 @@ export async function buildStandaloneSvgPayload(
 
     const renderTextSvg = (node, b, areaTop, areaH, textColor, currentScale) => {
         if (!node.title || !node.title.trim()) return '';
-        const fs = Math.max(10, Math.min(72, Number(node.fontSize) || 14));
+        const fs = Math.max(8, Math.min(200, Number(node.fontSize) || 14));
         recordFontSize(fs, currentScale);
         const lh = fs * 1.28;
         const hPad = node.shape === 'diamond' ? b.w * 0.28 : (node.shape === 'ellipse' ? b.w * 0.16 : 12);
@@ -488,8 +488,8 @@ export async function buildStandaloneSvgPayload(
                 }
 
                 const hasCustomTitle = !isDefaultContainerPlaceholderTitle(node.title);
-                const headerFs = Math.max(10, Math.min(72, Number(node.fontSize) || 14));
-                const headerH = hasCustomTitle ? Math.min(frameH * 0.45, Math.max(26, headerFs * 1.35 + 8)) : 0;
+                const headerFs = Math.max(8, Math.min(200, Number(node.fontSize) || 14));
+                const headerH = hasCustomTitle ? Math.min(frameH * 0.62, Math.max(26, headerFs * 1.25 + 8)) : 0;
                 const innerX = frameX + innerPadX;
                 const innerY = hasCustomTitle ? (frameY + headerH + 4) : (frameY + innerPadY);
                 const innerW = Math.max(20, frameW - innerPadX * 2);

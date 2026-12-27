@@ -90,6 +90,17 @@ public class UpdateDiagramMetaRequest
     public bool? AllowPublicDownload { get; set; }
 }
 
+public class PublicSharePageMetaDto
+{
+    public Guid Id { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public bool IsListedInGallery { get; set; }
+    public bool AllowPublicDownload { get; set; }
+    public string AuthorDisplayName { get; set; } = string.Empty;
+    public string? AuthorSlug { get; set; }
+    public string? AuthorAvatarUrl { get; set; }
+}
+
 public class DiagramDetailDto
 {
     public Guid Id { get; set; }

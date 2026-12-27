@@ -242,6 +242,7 @@ public class DiagramService
     public async Task<DiagramDetailDto?> GetDetailAsync(Guid diagramId, string role)
     {
         var diagram = await _db.Diagrams.AsNoTracking()
+            .AsSplitQuery()
             .Include(d => d.Owner)
             .Include(d => d.Nodes)
             .Include(d => d.Edges)
@@ -263,6 +264,7 @@ public class DiagramService
         }
 
         var diagram = await _db.Diagrams.AsNoTracking()
+            .AsSplitQuery()
             .Include(d => d.Owner)
             .Include(d => d.Nodes)
             .Include(d => d.Edges)
@@ -274,6 +276,47 @@ public class DiagramService
         }
 
         return MapToDetailDto(diagram, "public");
+    }
+
+    public async Task<PublicSharePageMetaDto?> GetPublicShareMetaByTokenAsync(string shareToken)
+    {
+        if (string.IsNullOrWhiteSpace(shareToken))
+        {
+            return null;
+        }
+
+        var row = await _db.Diagrams.AsNoTracking()
+            .Where(d => d.IsPublic && d.ShareToken == shareToken)
+            .Select(d => new
+            {
+                d.Id,
+                d.Title,
+                d.IsListedInGallery,
+                d.AllowPublicDownload,
+                OwnerDisplayName = d.Owner.DisplayName,
+                OwnerUsername = d.Owner.Username,
+                OwnerSlug = d.Owner.PublicProfileSlug,
+                OwnerAvatarFileName = d.Owner.AvatarFileName,
+                OwnerGooglePictureUrl = d.Owner.GooglePictureUrl
+            })
+            .FirstOrDefaultAsync();
+
+        if (row is null)
+        {
+            return null;
+        }
+
+        string? slug = string.IsNullOrWhiteSpace(row.OwnerSlug) ? null : row.OwnerSlug;
+        return new PublicSharePageMetaDto
+        {
+            Id = row.Id,
+            Title = row.Title,
+            IsListedInGallery = row.IsListedInGallery,
+            AllowPublicDownload = row.AllowPublicDownload,
+            AuthorDisplayName = BuildPublicDisplayName(row.OwnerDisplayName, row.OwnerUsername),
+            AuthorSlug = slug,
+            AuthorAvatarUrl = BuildPublicAvatarUrl(slug, row.OwnerAvatarFileName, row.OwnerGooglePictureUrl)
+        };
     }
 
     public async Task<DiagramDetailDto> CreateDiagramAsync(
@@ -476,6 +519,7 @@ public class DiagramService
     public async Task<DiagramDetailDto?> DuplicateDiagramAsync(Guid sourceDiagramId, Guid newOwnerId, string copySuffix)
     {
         var source = await _db.Diagrams.AsNoTracking()
+            .AsSplitQuery()
             .Include(d => d.Nodes)
             .Include(d => d.Edges)
             .FirstOrDefaultAsync(d => d.Id == sourceDiagramId);
@@ -1167,7 +1211,7 @@ public class DiagramService
         entity.BorderWidth = Math.Clamp(SanitizeDouble(dto.BorderWidth, 2), 0, 20);
         entity.BorderStyle = NormalizeEnum(dto.BorderStyle, AllowedBorderStyles, "solid");
         entity.BorderRadius = Math.Clamp(SanitizeDouble(dto.BorderRadius, 8), 0, 200);
-        entity.FontSize = Math.Clamp(dto.FontSize, 8, 72);
+        entity.FontSize = Math.Clamp(dto.FontSize, 8, 200);
         entity.IsCollapsed = entity.NodeType == "container" && dto.IsCollapsed;
         entity.CollapsedWidth = dto.CollapsedWidth.HasValue ? Math.Clamp(SanitizeDouble(dto.CollapsedWidth.Value, 180), 60, 1000) : null;
         entity.CollapsedHeight = dto.CollapsedHeight.HasValue ? Math.Clamp(SanitizeDouble(dto.CollapsedHeight.Value, 52), 36, 400) : null;

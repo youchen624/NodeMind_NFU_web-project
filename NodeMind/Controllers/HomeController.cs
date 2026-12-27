@@ -171,16 +171,16 @@ public class HomeController : Controller
     [AllowAnonymous]
     public async Task<IActionResult> Share(string shareToken)
     {
-        var diagram = await _diagramService.GetPublicByShareTokenAsync(shareToken);
+        var meta = await _diagramService.GetPublicShareMetaByTokenAsync(shareToken);
         ViewData["ShareToken"] = shareToken;
-        ViewData["ShareFound"] = diagram is not null;
-        ViewData["DiagramTitle"] = diagram?.Title ?? "NodeMind";
-        ViewData["DiagramId"] = diagram?.Id.ToString() ?? string.Empty;
-        ViewData["IsListedInGallery"] = diagram?.IsListedInGallery ?? false;
-        ViewData["AllowPublicDownload"] = diagram?.AllowPublicDownload ?? false;
-        ViewData["AuthorDisplayName"] = diagram?.AuthorDisplayName ?? string.Empty;
-        ViewData["AuthorSlug"] = diagram?.AuthorSlug ?? string.Empty;
-        ViewData["AuthorAvatarUrl"] = diagram?.AuthorAvatarUrl ?? string.Empty;
+        ViewData["ShareFound"] = meta is not null;
+        ViewData["DiagramTitle"] = meta?.Title ?? "NodeMind";
+        ViewData["DiagramId"] = meta?.Id.ToString() ?? string.Empty;
+        ViewData["IsListedInGallery"] = meta?.IsListedInGallery ?? false;
+        ViewData["AllowPublicDownload"] = meta?.AllowPublicDownload ?? false;
+        ViewData["AuthorDisplayName"] = meta?.AuthorDisplayName ?? string.Empty;
+        ViewData["AuthorSlug"] = meta?.AuthorSlug ?? string.Empty;
+        ViewData["AuthorAvatarUrl"] = meta?.AuthorAvatarUrl ?? string.Empty;
         return View();
     }
 

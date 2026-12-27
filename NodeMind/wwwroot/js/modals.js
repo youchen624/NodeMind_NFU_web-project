@@ -344,20 +344,20 @@ export class ModalManager {
         });
 
         const textColorPicker = el('input', { type: 'color', className: 'nm-color-input', value: toHexColor(node.textColor, '#f1f5f9') });
-        const fontSizeInput = el('input', { type: 'number', className: 'nm-input nm-font-size-input', min: '10', max: '72', value: Math.max(10, Math.min(72, node.fontSize || 14)) });
+        const fontSizeInput = el('input', { type: 'number', className: 'nm-input nm-font-size-input', min: '8', max: '200', value: Math.max(8, Math.min(200, node.fontSize || 14)) });
         const fontDecBtn = el('button', {
             type: 'button',
             className: 'nm-btn nm-btn-sm',
             textContent: 'A-',
             title: t('node.fontSmaller'),
-            onClick: () => { fontSizeInput.value = String(Math.max(10, (Number(fontSizeInput.value) || 14) - 2)); }
+            onClick: () => { fontSizeInput.value = String(Math.max(8, (Number(fontSizeInput.value) || 14) - 2)); }
         });
         const fontIncBtn = el('button', {
             type: 'button',
             className: 'nm-btn nm-btn-sm',
             textContent: 'A+',
             title: t('node.fontLarger'),
-            onClick: () => { fontSizeInput.value = String(Math.min(72, (Number(fontSizeInput.value) || 14) + 2)); }
+            onClick: () => { fontSizeInput.value = String(Math.min(200, (Number(fontSizeInput.value) || 14) + 2)); }
         });
         const fontRow = el('div', { className: 'nm-color-row nm-font-size-row' }, [fontDecBtn, fontSizeInput, fontIncBtn]);
 
@@ -583,7 +583,7 @@ export class ModalManager {
                 shape: isSticky ? 'rect' : shapeSelect.value,
                 fillColor: noFillCheck.checked ? 'transparent' : fillPicker.value,
                 textColor: textColorPicker.value,
-                fontSize: Math.max(10, Math.min(72, Number(fontSizeInput.value) || 14)),
+                fontSize: Math.max(8, Math.min(200, Number(fontSizeInput.value) || 14)),
                 borderColor: borderColorPicker.value,
                 borderWidth: Math.max(0, Math.min(20, Number(borderWidthInput.value) || 0)),
                 borderStyle: borderStyleSelect.value,

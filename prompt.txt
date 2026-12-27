@@ -1793,3 +1793,99 @@ Uncaught (in promise) TypeError: Cannot read properties of undefined (reading 'a
 
 
 
+```
+1. 群組容器 滑鼠停靠也要有"形狀" 而不是只有"文字大小"
+2. 針對"編輯節點屬性"
+- 調整"字級大小"成"字體大小" 同時 減少數字框的寬度
+- 外觀設定中的填入顏色 移除可以直接互動的文字輸入框(原先可直接改#hex文字框)(因為顏色選擇器已經有功能了)
+3. 允許上傳JSON/XML成圖的功能 預設允許"goejson"
+4. 針對上傳JSON/XML等open data功能 要能夠解析 當存在多層結構能夠正確的變成相應群組 或群組的群組
+```
+
+
+```
+1. "容器設定"的"字體大小" 快速大小 將原本的 12,14,16,20,24,32的差不多大改成 級距很大的 8, 14, 20, 32, 48, 80 更方便在不同級距間做微調
+2. 移除 "群組容器"的快捷編輯鍵 "新增子節點" 因為新增後通常必定會編輯，必定進入專注編輯 因此此項功能沒有特別意義
+3. 不知道為什麼直接用"複製來的公開連結" 連線會卡死"warn: Microsoft.EntityFrameworkCore.Query[20504]
+      Compiling a query which loads related collections for more than one collection navigation, either via 'Include' or through projection, but no 'QuerySplittingBehavior' has been configured. By default, Entity Framework will use 'QuerySplittingBehavior.SingleQuery', which can potentially result in slow query performance. See https://go.microsoft.com/fwlink/?linkid=2134277 for more information. To identify the query that's triggering this warning call 'ConfigureWarnings(w => w.Throw(RelationalEventId.MultipleCollectionIncludeWarning))'."
+但卡一陣子後還是看的到 下載後的JSON有5240行 163節點
+```
+
+
+
+""""""""
+# NodeMind 修正任務（字體級距調整、移除群組快捷新增子節點、修復公開連結查詢卡死）
+
+請在目前分支完成以下 3 項修正。
+
+> **執行硬性原則：**
+> 1. **先盤點再動工：** 動工前請實際讀取 `DiagramService.cs`、`ShareController.cs`、`DiagramsController.cs`、`DiagramDtos.cs`、`DiagramNode.cs`、`NodeMindDbContext.cs`、`canvas.js`、`modals.js`、`state.js`、`exporter.js`、`i18n.js`、`theme.css`、`Share.cshtml`。先回報：
+>    - 所有出現 `MultipleCollectionIncludeWarning` / 多重 `.Include()` 的檔案與行號。
+>    - 所有限制字體大小（如 `10`、`72`）與定義快速預設（`12, 14, 16, 20, 24, 32`）的位置。
+>    - 群組容器快捷編輯鍵「新增子節點」的渲染與事件位置。
+>    回報後再開始修改。
+> 2. **無資料庫 Schema 變更：** 本次**不需新增 EF Core Migration**，禁止修改任何既有 Migration。
+> 3. **安全與規範：** 保留既有權限檢查、XSS 防護、CSRF 與公開資料白名單（切勿為了加速而繞過公開／唯讀權限過濾）；變更文字同步檢查 `i18n.js`。
+
+---
+
+## 任務一：「容器設定」字體大小快速級距改為 `8, 14, 20, 32, 48, 80`（含放寬上下限）
+
+1. 將「容器設定」（並檢查一般節點快捷列／屬性面板若共用同一份預設清單，一併同步回報與調整）的快速字體大小預設陣列，由原本的 `12, 14, 16, 20, 24, 32` 改為 **`8, 14, 20, 32, 48, 80`**。
+2. **全面放寬字體大小驗證上下限至 `8–80`**（避免 `8` 被夾回 `10`、`80` 被夾回 `72`）：
+   - 前端：`modals.js` 的 `<input type="number" min="..." max="...">`、快捷控制列 `A-` / `A+` 的 clamp 邏輯、`canvas.js` 渲染與匯入/解析預設值、`exporter.js` 若有字級 clamp。
+   - 後端：`DiagramDtos.cs` 的 `[Range(...)]` 驗證、`DiagramService.cs` 的 clamp / 驗證邏輯，以及確認 `NodeMindDbContext.cs` 或 `DiagramNode.cs` 無衝突限制。
+3. **版面檢查：** 確認 6 個快速按鈕（尤其是 `80` 等兩位數與寬度）在桌機浮動選單與手機窄螢幕（`390px`）下皆正常換行或等寬排列，不會溢出遮擋或擠壓；同時確認數字輸入框在手機版仍保留 `font-size >= 16px` 防止 iOS 聚焦自動放大。
+4. 若編輯後該節點或群組使用 `80px` 大字級，確認畫布渲染、文字自動換行與容器高度不會嚴重破圖或無法再點選到快捷選單。
+
+---
+
+## 任務二：移除群組容器快捷編輯鍵的「新增子節點」
+
+1. 移除群組容器在快捷編輯列（`.nm-action-ring` 或對應浮層）上的 **「新增子節點」** 按鈕與對應點擊綁定。
+2. **保留其餘功能正常：**
+   - 保留群組容器其他快捷控制（編輯、形狀、字體大小、連線等）與「進入專注編輯後新增節點」、以及右鍵選單既有功能（確認不會因為刪快捷鍵而誤刪共用邏輯或共用的 `i18n.js` 鍵值）。
+   - 確認移除後 `.nm-action-ring` 剩餘按鈕的間距、置中與手機長按位置依然整齊。
+
+---
+
+## 任務三：修復公開連結（及同類多集合查詢）EF Core `[20504]` 笛卡兒積爆炸與卡死
+
+1. **全面定位觸發 `[20504]` 的查詢：**
+   - 搜尋專案內所有同時包含多個 `.Include(...)`（例如同時載入 `Nodes`、`Edges`、`Permissions`）或多重集合投影的 LINQ 查詢（涵蓋 `ShareController`、`DiagramsController`、`DiagramService` 內的公開檢視、公開區 `/explore`、匯出下載、建立副本 Fork、編輯器載入等路徑）。
+   - 若難以肉眼辨識全部位置，可於本地開發測試暫時啟用 `ConfigureWarnings(w => w.Throw(RelationalEventId.MultipleCollectionIncludeWarning))` 掃出確切來源（**測試完畢後不可留在正式環境拋例外**）。
+
+2. **修正查詢策略：**
+   - 所有多集合載入查詢補上 **`.AsSplitQuery()`**，避免 SQL `LEFT JOIN` 產生 `Nodes × Edges × Permissions` 笛卡兒積爆炸。
+   - 所有**唯讀查詢**（公開分享檢視 `Share`、公開區 `/explore` 列表、個人公開頁 `/u/{slug}`、匯出 JSON/下載讀取、權限驗證讀取等）一律加上 **`.AsNoTracking()`**（並確保列表端點只投影輕量卡片欄位，絕不載入節點/邊內容）。
+   - 若認為某處寫入/複製交易中不適合拆分查詢，請改為在單一交易內分開查詢 `Diagram`、`Nodes`、`Edges`（明確避免 Cartesian Join）。
+   - 檢查 SQL Server 查詢是否有對應索引（如 `DiagramId` 外鍵索引在 `DiagramNodes`、`DiagramEdges` 是否確實存在）。
+
+3. **順便檢查前端渲染效能（針對 163 節點 / 5,240 行 JSON）：**
+   - 檢查 `Share.cshtml` 與 `canvas.js` 載入大量節點與巢狀群組時，是否有多餘的同步量測循環（如每畫一個節點就呼叫 `getBBox()` / `getComputedTextLength()` 觸發 Layout Thrashing）、重複重繪整張畫布、或在讀取階段反覆序列化／深拷貝大物件。
+   - 若發現明顯的 $O(N^2)$ 或重複全量重繪瓶頸，以最小風險方式優化（例如批次加入 `DocumentFragment`、先寫 DOM 再一次量測、快取父子對照表 `Map` 取代 `.filter()` 掃描全陣列）；若前端沒有明顯瓶頸，請在回報中清楚說明不要過度重構。
+
+---
+
+## 驗收與回報要求
+
+1. 列出實際找到會觸發 EF Core `[20504]` 的所有查詢位置、修改檔案清單與前後端檢查結果（確認**無新增 DB Migration**）。
+2. 執行 `dotnet build NodeMind.sln --no-restore`（0 錯誤、0 警告）。
+3. 執行 `wwwroot/js/*.js` 跨檔 `import`/`export`、未宣告識別字掃描與 `i18n.js` 雙語鍵值一致性檢查。
+4. 提供驗證結果／實測步驟：
+   - 打開該 `163` 節點公開連結後，伺服器 Log **不再出現 `[20504]` 警告**（並比較修改前後的 TTFB / 載入耗時與回傳大小）。
+   - 群組容器字體快速選單顯示 `8, 14, 20, 32, 48, 80`，點擊 `8` 與 `80` 皆可正常預覽、儲存並重新整理保留（不被夾回 `10` / `72`）。
+   - 群組容器快捷編輯列已無「新增子節點」，剩餘按鈕排版整齊且進入專注編輯後仍可正常新增節點。
+""""""""
+
+
+
+
+
+
+
+
+
+
+
+

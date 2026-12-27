@@ -1462,7 +1462,9 @@ async function bootstrap() {
         try {
             const detail = await apiRequest(`/api/share/${encodeURIComponent(shareToken)}`, { skipAuthRedirect: true });
             store.loadDiagram(detail);
-            store.setMode('view');
+            if (store.mode !== 'view') {
+                store.setMode('view');
+            }
             canvas.fitView();
         } catch (err) {
             showToast(err.message, 'error');
