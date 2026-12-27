@@ -1640,3 +1640,156 @@ Uncaught (in promise) TypeError: Cannot read properties of undefined (reading 'a
 3. github顯示參訪次數異常
 4. 新增個人檔案瀏覽區 允許在公開列表及個別公開圖中上方按鈕點進唯一網址 可以看到的個人資訊是 使用者頭像、顯示名稱、個人簡介
 5. 針對4. 檢查使用條款、隱私權政策是否需要調整
+```
+
+
+```
+1. "/explore"的三點 選單會被下方的其他圖表遮擋甚至閃爍
+2. 調整"編輯模式" 中的"編輯節點屬性"排版
+- 已完成 與 標題 於同一行 "已完成"占三分之一
+- 說明 保留原樣
+- 文字顏色 字體大小(包含+-按鈕及輸入框) 放在同一水平與 X座標 和 Y座標於一水平 其中 XY一組 文字一組 1:1
+- 形狀 填色(包含透明度) 邊框(包含顏色在內 粗細 樣式 圓角半徑) 寬度高度 放在一起 
+邊框單獨一行 寬高與填色一行 寬高在右邊 填色在左邊 兩組占 1:1
+- 節點圖片色定 保持原樣
+```
+<div class="nm-modal nm-modal-lg"><div class="nm-modal-header"><h3>編輯節點屬性</h3><button type="button" class="nm-icon-btn" title="關閉">✕</button></div><div class="nm-modal-body"><div class="nm-field"><label>顯示內容（畫布標題）</label><input type="text" class="nm-input" value="新節點" maxlength="500"></div><div class="nm-field"><label>內部詳細內容（備註 / 規格說明）</label><textarea class="nm-textarea"></textarea></div><div class="nm-field-row nm-field-row-4"><div class="nm-field"><label>X 座標</label><input type="number" class="nm-input" value="400"></div><div class="nm-field"><label>Y 座標</label><input type="number" class="nm-input" value="200"></div><div class="nm-field"><label>寬度</label><input type="number" class="nm-input" min="40" max="5000" value="180"></div><div class="nm-field"><label>高度</label><input type="number" class="nm-input" min="30" max="5000" value="140"></div></div><div class="nm-field-row nm-field-row-3"><div class="nm-field"><label>形狀</label><select class="nm-select"><option value="rect">矩形</option><option value="rounded">圓角矩形</option><option value="ellipse">橢圓 / 圓形</option><option value="diamond">菱形</option><option value="pill" selected="">膠囊 / 藥丸形</option></select></div><div class="nm-field"><label>文字顏色</label><input type="color" class="nm-color-input" value="#f1f5f9"></div><div class="nm-field"><label>字級大小 (px)</label><div class="nm-color-row"><button type="button" class="nm-btn nm-btn-sm" title="縮小字級">A-</button><input type="number" class="nm-input" min="10" max="72" value="14"><button type="button" class="nm-btn nm-btn-sm" title="放大字級">A+</button></div></div></div><div class="nm-field"><label>填色</label><div class="nm-color-row"><input type="color" class="nm-color-input" value="#1e293b"><input type="text" class="nm-input nm-input-sm" value="#1e293b"><label class="nm-checkbox-label"><input type="checkbox">無填色（透明）</label></div></div><div class="nm-field-row nm-field-row-4"><div class="nm-field"><label>邊框顏色</label><input type="color" class="nm-color-input" value="#38bdf8"></div><div class="nm-field"><label>邊框粗細</label><input type="number" class="nm-input" min="0" max="20" step="0.5" value="2"></div><div class="nm-field"><label>邊框樣式</label><select class="nm-select"><option value="solid" selected="">實線</option><option value="dashed">虛線</option><option value="dotted">點線</option><option value="none">無邊框</option></select></div><div class="nm-field"><label>圓角半徑</label><input type="number" class="nm-input" min="0" max="200" value="8"></div></div><label class="nm-checkbox-label"><input type="checkbox" checked="">已完成（右下角 TODO 勾選狀態）</label><div class="nm-section-card"><h4>節點圖片設定</h4><div class="nm-field-row"><div class="nm-field"><label>圖片來源</label><select class="nm-select"><option value="none" selected="">無圖片</option><option value="upload">上傳本機圖片檔（存伺服器）</option><option value="url">貼上外部圖片 URL</option></select></div><div class="nm-field"><label>圖片填充模式</label><select class="nm-select"><option value="contain" selected="">完整顯示 (contain)</option><option value="cover">填滿裁切 (cover)</option></select></div></div><div class="nm-field" hidden=""><label>選擇圖片（PNG / JPG / WEBP / GIF，上限 10MB，禁止 SVG）</label><input type="file" class="nm-input" accept=".png,.jpg,.jpeg,.webp,.gif"><div style="font-size:12px; color:var(--text-secondary);"></div></div><div class="nm-field" hidden=""><label>外部圖片網址 (http / https)</label><input type="url" class="nm-input" value="" placeholder="https://..."></div></div></div><div class="nm-modal-footer"><button type="button" class="nm-btn">取消</button><button type="button" class="nm-btn nm-btn-primary">儲存</button></div></div>
+```
+3. 選中節點時 原先的編輯按鈕在鼠標停靠在上方或手機版長按 下上展開
+- 形狀
+- 字體大小
+點擊後在不開啟選單的情況下有按鈕或下拉選單能夠直接選擇 並看到目前樣式 這樣就不用先開編輯選單編輯後才看的到結果樣子
+```
+<div class="nm-action-ring" style="left: 368.8px; top: 207.654px;"><button type="button" class="nm-ring-btn">編輯</button><button type="button" class="nm-ring-btn">連線</button></div>
+```
+4. 新增左鍵拉框選取(像windows一樣，手機則是分為三種點擊方式 單點選中 短長按選中並允許下一個短長按多重選取 純長按相當於右鍵選項) 能夠一次複製多個與移動多個 或將選取內容全部納為一個群組
+5. 針對群組容器提供一項新功能 能夠取消群組 並將內部全部元素恢復至上層結構 吐出後預設全部被選中
+5. 新增OpenData(原始資料XML JSON 變成圖)導入功能 能夠使用原始公共資料直接自動分析成圖
+7. 大綱面板層級太高 導致其他部分無法被看到(如 使用者頭像 下載等按鈕)
+```
+""""""""""
+# NodeMind 編輯器與介面體驗批次優化（7 項）
+
+請在目前分支完成以下 7 項修正與新功能。
+
+> **執行硬性原則：**
+> 1. **先盤點再動工：** 動工前實際讀取相關檔案（`/explore` 與 `/u/{slug}` 對應 View/JS/CSS、`modals.js`、`canvas.js`、`contextmenu.js`、`outline.js`、`state.js`、`app.js`、`hints.js`、`i18n.js`、`theme.css`、`Index.cshtml`、`Diagrams.cshtml`、`DiagramNode.cs`、`DiagramService.cs`）。先回報查到的根因行號、現有平移/群組資料結構（相對座標 vs 絕對座標、是否需要 DB 欄位）、以及預計異動的檔案清單，再開始修改。
+> 2. **零破壞性 DB 變更：** 本次預期**不需新增 EF Core Migration**；絕對不可修改既有已部署之 Migration。若實作「填色透明度」發現無對應欄位，請**保留既有「無填色（透明）」勾選框**並於回報說明，勿擅自改動 DB Schema。
+> 3. **安全與規範：** 保留所有既有安全防護（CSRF、XSS 純文字渲染禁未跳脫 `innerHTML`、XML 禁 DTD/XXE、JSON 防 Prototype Pollution）；所有新增介面文案同步補入 `i18n.js` 繁中/英文鍵值；維持 Cloudflare/手機快取破壞機制正常。
+
+---
+
+## 任務一：修復 `/explore`（及共用卡片之 `/u/{slug}`）三點選單遮擋與閃爍
+
+1. 改為**單一 `document.body` 層級浮動選單（Portal + `position: fixed`）**：移除卡片 DOM 內部展開的選單結構，只留觸發按鈕與資料屬性。
+2. 依 `triggerBtn.getBoundingClientRect()` 動態定位，貼近視窗底部時自動向上翻開、左右 clamp 保留安全邊距，極矮螢幕加 `max-height` 與 `overflow-y: auto`；確認 `z-index` 高於卡片但低於確認彈窗/Modal。
+3. **純點擊觸發（禁 hover 開關）**：同按鈕再點關閉、點外部／`Escape`／捲動（`capture: true, passive: true`）／`resize`／搜尋換頁重繪時自動關閉並更新 `aria-expanded`。
+4. **CSS 防閃爍清理**：卡片避免 `transition: all`（改為指定屬性），並將桌機卡片 hover 位移包在 `@media (hover: hover)` 內避免手機黏住狀態；觸控熱區至少 `36–44px`。
+5. 若 `/u/{slug}` 共用同一套卡片與三點選單，一併套用修正。
+
+---
+
+## 任務二：重排「編輯節點屬性」彈窗排版（`modals.js` / `theme.css`）
+
+目標是減少無謂垂直捲動並對齊指定比例（保留所有既有欄位綁定、驗證規則與 `i18n.js` 鍵值，窄螢幕／手機 `< 640px` 時安全堆疊避免爆版且保持輸入框 `>= 16px`）：
+
+1. **第 1 行（`2fr : 1fr`）：** 左邊 `顯示內容（畫布標題）` 占 **2/3**，右邊 `已完成（右下角 TODO 勾選狀態）` 占 **1/3**（水平對齊輸入框高度，文字不異常換行擠壓）。
+2. **第 2 行（全寬）：** `內部詳細內容（備註 / 規格說明）` **保留原樣**（可維持合理預設高度以免擠出視窗）。
+3. **第 3 行（`1:1` 兩組並排）：** 同一水平列左右等寬：
+   - **左組（XY 組）**：`X 座標` + `Y 座標`（組內等寬並排）。
+   - **右組（文字組）**：`文字顏色`（緊湊色塊）+ `字級大小 (px)`（包含 `A-`、輸入框、`A+`）。
+4. **外觀設定區塊（用一致的 `.nm-section-card` 或群組容器將下列欄位包在一起）：**
+   - **子列 A：** `形狀`（單獨一列，方便選取）。
+   - **子列 B（`1:1` 兩組並排）：**
+     - **左側（填色組）**：`填色`（色盤＋色碼輸入＋`無填色（透明）` 勾選框，修正「無填色（透明）」折成兩行的問題，必要時微調 `.nm-modal-lg` 最大寬度並縮短內距避免擠壓）。
+     - **右側（寬高組）**：`寬度` + `高度`（組內等寬並排）。
+   - **子列 C（單獨一行 4 欄）：** `邊框顏色` | `邊框粗細` | `邊框樣式` | `圓角半徑`。
+5. **底部區塊：** `節點圖片設定`（`.nm-section-card`）**保持原樣**。
+
+---
+
+## 任務三：`.nm-action-ring`「編輯」按鈕快捷展開「形狀」與「字體大小」
+
+針對現有 `.nm-action-ring`（內含 `編輯`、`連線` 兩顆按鈕）：
+
+1. **觸發方式（避免與任務四節點長按衝突）：**
+   - **點擊「編輯」按鈕**：維持原本開啟「編輯節點屬性」Modal 的行為。
+   - **桌機滑鼠停靠在「編輯」按鈕上**（加入短延遲防誤關緩衝，確保滑鼠移向展開選單時不會立刻收合）或 **手機版長按該「編輯」按鈕**（抑制原生 `contextmenu`）：在按鈕**上方／下方展開快捷控制列**（例如上方展開「形狀」、下方展開「字體大小」；靠近視窗頂/底邊緣時自動翻轉防裁切）。
+   - 手機長按展開後維持顯示，直到點擊面板外部、選取其他節點、縮放/平移結束或按 `Escape` 才收起。
+2. **快捷控制內容（即時預覽，不開 Modal 直接生效）：**
+   - **形狀**：提供 5 種形狀（矩形、圓角矩形、橢圓、菱形、膠囊）的視覺化小圖示按鈕或清楚下拉選單，高亮顯示**目前節點使用中的形狀**，點擊即刻套用到畫布。
+   - **字體大小**：提供 `A-`、顯示目前字級之數值／快速輸入（或常用字級下拉如 12/14/16/20/24/32）、`A+`（範圍 `10–72px`），操作時畫布即時變化。
+3. 所有變更必須正確寫入 **Undo/Redo 堆疊**並標記未存檔變更（dirty / auto-save）。注意展開面板不可觸發畫布拖曳或節點誤拖。
+
+---
+
+## 任務四：左鍵拉框選取 + 手機三段式觸控多選 + 多選複製／移動／群組
+
+1. **桌機左鍵拉框選取（Marquee Box Select）：**
+   - 在空白畫布按住滑鼠左鍵拖曳時繪製半透明虛線選取框（依正確縮放／平移世界座標計算交集或包圍命中），放開後選取框內所有節點（支援 `Shift` 累加）。
+   - **保留畫布平移方式**：確認原本左鍵平移邏輯，改為支援 `Space + 左鍵拖曳`、滑鼠中鍵拖曳、觸控板雙指滾動，並提供工具列「選取 / 平移」模式切換（更新 `hints.js` 提示）。
+2. **手機三種點擊方式（作用於節點上，且不可破壞既有雙指 pinch 縮放／平移）：**
+   - **單點（Tap，`< 250ms`）**：單選該節點（單點空白處取消全選；若已處於多選提示狀態，點空白處退出多選）。
+   - **短長按（Short Hold，放開於 `~250ms–550ms`）**：選中（或切換選中）該節點，並**開啟多選模式**——允許接著對其他節點再做「短長按」進行累加／取消多重選取；畫面上須有清楚狀態回饋（如外框提示、可選 `navigator.vibrate?.(15)`、浮動多選列顯示「已選 N 項」與「複製 / 群組 / 刪除 / 完成」按鈕）。
+   - **純長按（Long Hold，`>= 650ms` 仍在按住）**：觸發相當於滑鼠右鍵的 Context Menu（在已多選節點上長按則開多選選單）。
+   - **手勢防衝突**：按住期間手指移動超過拖曳門檻（如 `8–10px`）立即取消 Hold 計時器並轉為拖曳（多選中則集體移動）；一旦偵測到第 2 指放下，立刻取消所有單指拖曳／Hold 計時器轉入雙指縮放。
+3. **多選批次操作（桌機＋手機皆可用）：**
+   - **集體移動**：拖曳已選群體中任一節點，所有已選節點同步移動（**若同時選取群組容器與其子節點，僅位移頂層祖先避免雙重位移**），放開時記錄為單筆 Undo。
+   - **集體複製**（`Ctrl+C/V`、`Ctrl+D`、右鍵選單、手機浮動列）：深層複製選中節點與內部兩端皆被選中之連線，正確重映射新 ID 與 `parentId` 階層，給予位置偏移並改為選取新副本；若含圖片，維持安全圖片參照。
+   - **全部納為一個群組**：先確認現有群組容器模型，在合適的共同父層下建立群組容器（以包圍盒 + padding 計算尺寸與相對/絕對座標轉換），將選中節點移入該群組，並防止循環嵌套；記錄為單筆 Undo。
+
+---
+
+## 任務五：群組容器「取消群組（Ungroup）」
+
+1. 在群組容器的右鍵選單（桌機右鍵 / 手機長按）與工具/大綱選單加入 **「取消群組」**。
+2. **行為規格：**
+   - 將該群組內**所有直接子元素**移回該群組的上一層（`group.parentId` 或頂層）；若子元素本身也是子群組，**保留該子群組結構完整**不強制打散。
+   - 正確換算座標（若為相對座標須轉回父層/世界座標），確保所有元素在畫布上**視覺位置分毫不動**。
+   - 保留內部與跨界連線（若有直接連在該群組容器本身的連線，妥善清理避免產生懸空連線）。
+   - 移除原本的空群組容器，整段記為**單筆原子化 Undo/Redo**。
+   - **吐出後預設將全部釋放出的元素設為「選中狀態」**，方便使用者立刻一起移動或重新編組。
+
+---
+
+## 任務六：新增 OpenData（原始 XML / JSON 轉圖）導入功能
+
+1. **入口與定位：** 在編輯器工具列 / 圖表管理匯入選單新增 **「匯入 OpenData（JSON / XML）」**（與既有 NodeMind 專案 JSON 匯入清楚區分，避免誤覆蓋）。
+2. **輸入方式：** 支援上傳本機 `.json` / `.xml` 檔，或直接貼上原始 JSON / XML 文字（第一版**不提供後端抓取任意外部 URL**，防止 SSRF 風險）。
+3. **解析與安全限制：**
+   - XML 若在前端解析請用 `DOMParser` 並檢查 `<parsererror>`；若經後端解析，須設 `DtdProcessing.Prohibit` 與 `XmlResolver = null` 防範 XXE。
+   - JSON 解析嚴格忽略 `__proto__`、`constructor`、`prototype` 鍵名。
+   - 設定合理護欄：檔案／文字上限 `2 MB`、巢狀深度上限 `8` 層、匯入節點上限預設 `150`（硬上限 `300`），超過時顯示清楚警告並允許截取前 N 筆或調整篩選。
+   - 所有匯入文字一律走純文字寫入／渲染，嚴禁 XSS。
+4. **互動預覽與自動成圖：**
+   - 匯入後先開設定預覽彈窗（不盲塞畫布）：
+     - 自動偵測常見結構：陣列紀錄（含包在 `records` / `data` / XML 重複項目內）或巢狀樹狀資料。
+     - **紀錄列表模式**：讓使用者自選「標題欄位」（自動推薦 `name`/`title`/`名稱` 等）、「分組欄位（Group By，選填）」、「備註欄位（存入內部說明）」及最大筆數。
+     - **樹狀結構模式**：自動轉為層級節點與父子連線。
+   - **自動排版**：計算不重疊的初始座標（分層樹狀或依分組群組容器內網格排列）與協調配色。
+   - 提供「建立為新圖表」與「插入目前畫布（可 Undo）」兩種匯入目標。
+
+---
+
+## 任務七：修復大綱面板層級過高遮擋頂部操作按鈕
+
+1. 全面盤點 `wwwroot/css/theme.css` 與 `outline.js` 的 `z-index` 層級，建立明確的 CSS 變數分層常數（例如：畫布層 < 選取環/節點浮層 < 大綱面板 < 頂部導覽列 Topbar < 下拉選單 Portal < Modal 彈窗 < Toast 提示）。
+2. 確認大綱面板不會遮蔽頂部列的**使用者頭像、下載、分享、匯出**等按鈕（桌機改從頂部列下方起算 `top: var(--topbar-height)` 或置於低於頂部列與下拉選單的層級；手機收折抽屜開啟時也不遮住頂部列或提供明顯關閉鈕，點頂部操作時自動收合）。
+3. 確認從頂部列展開的使用者頭像選單與下載選單皆完整浮於大綱面板上方。
+
+---
+
+## 驗收與回報要求
+
+1. 依序回報 7 項任務的修改檔案清單、設計摘要與查到的關鍵根因（特別確認**無非預期 DB Migration**、前 4/5 個既有 Migration 零修改）。
+2. 執行 `dotnet build NodeMind.sln --no-restore`（0 錯誤、0 警告）。
+3. 執行 `wwwroot/js/*.js` 跨檔 `import`/`export` 掃描、未宣告識別字檢查與 `i18n.js` 繁中／英文雙語一致性檢查。
+4. 確認 `.gitignore` 與 `.dockerignore` 已排除 `*.tar`，且未異動 `.env` 或任何既有金鑰。
+5. 提供 10–12 條本機手動驗收清單，逐項覆蓋上述 7 大功能（特別包含：`/explore` 三點不閃不擋、編輯彈窗對齊與手機寬度、快捷形狀/字級與 Undo、桌機拉框 + `Space` 平移、手機三段長按不搶雙指縮放、多選含群組不雙倍位移、取消群組後座標不動且全選、OpenData 含 XML 惡意實體/超量筆數防護、大綱面板開著仍可點擊頭像與下載選單）。
+""""""""""
+
+
+
+
+
+

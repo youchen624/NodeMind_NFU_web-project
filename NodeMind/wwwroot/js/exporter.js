@@ -444,15 +444,60 @@ export async function buildStandaloneSvgPayload(
                 const nextAncestors = new Set(ancestorPath);
                 nextAncestors.add(node.id);
 
+                const effShape = (!node.shape || node.shape === 'container') ? 'rounded' : node.shape;
+                const shapedNode = { ...node, shape: effShape };
                 const r = Math.min(node.borderRadius ?? 8, b.w / 2, b.h / 2);
+
+                let frameX = b.x;
+                let frameY = b.y;
+                let frameW = b.w;
+                let frameH = b.h;
+                let innerPadX = 6;
+                let innerPadY = 6;
+                let centerTitle = false;
+
+                if (effShape === 'ellipse') {
+                    const padX = Math.max(12, b.w * 0.145);
+                    const padY = Math.max(8, b.h * 0.13);
+                    frameX = b.x + padX;
+                    frameY = b.y + padY;
+                    frameW = Math.max(24, b.w - padX * 2);
+                    frameH = Math.max(24, b.h - padY * 2);
+                    innerPadX = 4;
+                    innerPadY = 4;
+                    centerTitle = true;
+                } else if (effShape === 'diamond') {
+                    const padX = Math.max(14, b.w * 0.23);
+                    const padY = Math.max(12, b.h * 0.22);
+                    frameX = b.x + padX;
+                    frameY = b.y + padY;
+                    frameW = Math.max(24, b.w - padX * 2);
+                    frameH = Math.max(24, b.h - padY * 2);
+                    innerPadX = 4;
+                    innerPadY = 4;
+                    centerTitle = true;
+                } else if (effShape === 'pill') {
+                    const pillR = Math.min(b.w, b.h) / 2;
+                    const padX = Math.max(8, Math.min(b.w * 0.14, pillR * 0.42));
+                    frameX = b.x + padX;
+                    frameY = b.y;
+                    frameW = Math.max(24, b.w - padX * 2);
+                    frameH = b.h;
+                    innerPadX = 4;
+                    innerPadY = 6;
+                }
+
                 const hasCustomTitle = !isDefaultContainerPlaceholderTitle(node.title);
                 const headerFs = Math.max(10, Math.min(72, Number(node.fontSize) || 14));
-                const headerH = hasCustomTitle ? Math.min(b.h * 0.48, Math.max(30, headerFs * 1.38 + 10)) : 6;
-                const innerX = b.x + 6;
-                const innerY = b.y + headerH + (hasCustomTitle ? 4 : 0);
-                const innerW = Math.max(20, b.w - 12);
-                const innerH = Math.max(16, b.h - headerH - (hasCustomTitle ? 10 : 12));
-                const innerR = Math.max(2, r - 3);
+                const headerH = hasCustomTitle ? Math.min(frameH * 0.45, Math.max(26, headerFs * 1.35 + 8)) : 0;
+                const innerX = frameX + innerPadX;
+                const innerY = hasCustomTitle ? (frameY + headerH + 4) : (frameY + innerPadY);
+                const innerW = Math.max(20, frameW - innerPadX * 2);
+                const innerH = hasCustomTitle ? Math.max(16, frameH - headerH - innerPadY - 4) : Math.max(16, frameH - innerPadY * 2);
+                const innerR = effShape === 'rect' ? 0 : Math.max(2, Math.min(r - 3, 10));
+
+                const outerClipId = nextUid('cclip');
+                defsParts.push(`<clipPath id="${outerClipId}">${renderShapeSvg(shapedNode, b, '#000', 'none', 0, '')}</clipPath>`);
 
                 let innerTransformGroup = '';
                 if (directKids.length > 0) {
@@ -502,17 +547,28 @@ export async function buildStandaloneSvgPayload(
                 if (hasCustomTitle) {
                     recordFontSize(headerFs, currentScale);
                     const hdrClipId = nextUid('hdr');
-                    defsParts.push(`<clipPath id="${hdrClipId}"><rect x="${b.x + 8}" y="${b.y}" width="${Math.max(20, b.w - 16)}" height="${headerH}" /></clipPath>`);
+                    const maxTitleW = Math.max(20, frameW - 16);
+                    defsParts.push(`<clipPath id="${hdrClipId}"><rect x="${frameX + 8}" y="${frameY}" width="${maxTitleW}" height="${headerH}" /></clipPath>`);
+                    const textX = centerTitle ? (frameX + 8 + maxTitleW / 2) : (frameX + 12);
+                    const anchorAttr = centerTitle ? ' text-anchor="middle"' : '';
                     headerSvg =
-                        `<line x1="${b.x}" y1="${b.y + headerH}" x2="${b.x + b.w}" y2="${b.y + headerH}" stroke="${xmlEscape(stroke === 'none' ? '#64748b' : stroke)}" stroke-width="1" opacity="0.45" />` +
-                        `<text x="${b.x + 12}" y="${b.y + headerH / 2 + headerFs * 0.35}" fill="${xmlEscape(textColor)}" font-size="${headerFs}" font-weight="600" font-family="${xmlEscape(EXPORT_FONT_FAMILY)}" clip-path="url(#${hdrClipId})">${xmlEscape(node.title)}</text>`;
+                        `<line x1="${b.x}" y1="${frameY + headerH}" x2="${b.x + b.w}" y2="${frameY + headerH}" stroke="${xmlEscape(stroke === 'none' ? '#64748b' : stroke)}" stroke-width="1" opacity="0.45" />` +
+                        `<text x="${textX}" y="${frameY + headerH / 2 + headerFs * 0.35}"${anchorAttr} fill="${xmlEscape(textColor)}" font-size="${headerFs}" font-weight="600" font-family="${xmlEscape(EXPORT_FONT_FAMILY)}" clip-path="url(#${hdrClipId})">${xmlEscape(node.title)}</text>`;
                 }
 
+                const baseFillSvg = renderShapeSvg(shapedNode, b, fill, 'none', 0, '');
+                const borderOverlaySvg = (stroke !== 'none' && sw > 0)
+                    ? renderShapeSvg(shapedNode, b, 'none', stroke, sw, dashAttr)
+                    : '';
+
                 return `<g>` +
-                    `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="${r}" ry="${r}" fill="${xmlEscape(fill)}" stroke="${xmlEscape(stroke)}" stroke-width="${sw}"${dashAttr} />` +
+                    baseFillSvg +
+                    `<g clip-path="url(#${outerClipId})">` +
                     headerSvg +
                     `<rect x="${innerX}" y="${innerY}" width="${innerW}" height="${innerH}" rx="${innerR}" fill="${innerStageFill}" />` +
                     innerTransformGroup +
+                    `</g>` +
+                    borderOverlaySvg +
                     renderCheckBadgeSvg(node, b) +
                     `</g>`;
             }

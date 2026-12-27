@@ -1,7 +1,7 @@
 import { applyI18n, onLangChange, t } from './i18n.js';
 import { apiRequest, showToast } from './api.js';
 import { ModalManager } from './modals.js';
-import { initPublicNavChrome, renderPublicDiagramCard, renderPaginationBar } from './explore.js';
+import { initPublicNavChrome, renderPublicDiagramCard, renderPaginationBar, closePublicMenus } from './explore.js';
 
 const PAGE_SIZE = 12;
 
@@ -33,6 +33,7 @@ function initPublicProfilePage() {
     }
 
     function renderList(data) {
+        closePublicMenus();
         lastData = data;
         if (!gridEl) return;
         gridEl.replaceChildren();

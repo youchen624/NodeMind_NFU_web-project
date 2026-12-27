@@ -746,6 +746,37 @@ function bindEvents() {
             }
         });
     });
+
+    document.getElementById('btn-mgr-import-opendata')?.addEventListener('click', () => {
+        modals.openOpenDataImport({
+            canInsertCurrent: false,
+            onCreateNew: async (built) => {
+                try {
+                    const payload = {
+                        title: built.title,
+                        description: t('opendata.importedDesc'),
+                        gridEnabled: true,
+                        gridSnapEnabled: true,
+                        gridSize: 20,
+                        gridStyle: 'dots',
+                        defaultEdgeCurve: 'bezier',
+                        defaultEdgeLineStyle: 'solid',
+                        defaultEdgeArrowType: 'forward',
+                        viewportX: 0,
+                        viewportY: 0,
+                        viewportZoom: 1,
+                        nodes: built.nodes,
+                        edges: built.edges
+                    };
+                    const created = await apiRequest('/api/diagrams/import', { method: 'POST', body: payload });
+                    showToast(t('opendata.successNew', { count: built.nodes.length }), 'success');
+                    window.location.href = `/editor/${created.id}`;
+                } catch (err) {
+                    showToast(err.message || t('err.UNKNOWN'), 'error');
+                }
+            }
+        });
+    });
 }
 
 async function init() {

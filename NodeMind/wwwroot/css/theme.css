@@ -41,6 +41,20 @@
     --container-default-border: #64748b;
     --edge-default-color: #94a3b8;
     --edge-label-bg: rgba(15, 23, 42, 0.9);
+
+    /* Explicit Layered Z-Index Hierarchy (Canvas < Overlay < Toolbar < Outline < Topbar < Portal/Ctx < Modal < Toast) */
+    --topbar-height: 52px;
+    --z-canvas: 1;
+    --z-overlay: 22;
+    --z-toolbar: 30;
+    --z-outline-backdrop: 42;
+    --z-outline: 45;
+    --z-topbar: 60;
+    --z-dropdown: 90;
+    --z-dropdown-portal: 95;
+    --z-ctx-menu: 105;
+    --z-modal: 150;
+    --z-toast: 220;
 }
 
 [data-theme="light"] {
@@ -139,7 +153,8 @@ body.nm-canvas-page {
 }
 
 .nm-nav {
-    height: 52px;
+    height: var(--topbar-height, 52px);
+    position: relative;
     flex-shrink: 0;
     display: flex;
     align-items: center;
@@ -148,7 +163,7 @@ body.nm-canvas-page {
     padding: 0 14px;
     background: var(--bg-surface);
     border-bottom: 1px solid var(--border-subtle);
-    z-index: 40;
+    z-index: var(--z-topbar, 60);
     user-select: none;
 }
 
@@ -629,7 +644,7 @@ body.nm-canvas-page {
     border-radius: 10px;
     box-shadow: var(--shadow-md);
     padding: 6px;
-    z-index: 88;
+    z-index: var(--z-dropdown, 90);
 }
 
 .nm-dropdown-right,
@@ -981,7 +996,7 @@ body.nm-canvas-page {
     background: var(--bg-surface);
     border-left: 1px solid var(--border-subtle);
     box-shadow: var(--shadow-lg);
-    z-index: 70;
+    z-index: var(--z-outline, 45);
     display: flex;
     flex-direction: column;
     transform: translateX(100%);
@@ -1110,7 +1125,7 @@ body.nm-canvas-page {
     inset: 0;
     background: rgba(2, 6, 23, 0.65);
     backdrop-filter: blur(3px);
-    z-index: 110;
+    z-index: var(--z-modal, 150);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1132,7 +1147,7 @@ body.nm-canvas-page {
 }
 
 .nm-modal-lg {
-    max-width: 680px;
+    max-width: 760px;
 }
 
 .nm-modal-header {
@@ -1436,7 +1451,7 @@ body.nm-canvas-page {
     bottom: calc(18px + env(safe-area-inset-bottom, 0px));
     left: 50%;
     transform: translateX(-50%);
-    z-index: 200;
+    z-index: var(--z-toast, 220);
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -1941,18 +1956,18 @@ body.nm-canvas-page {
         display: flex;
     }
 
-    /* Mobile Outline Drawer + Backdrop */
+    /* Mobile Outline Drawer + Backdrop (strictly below Topbar & Topbar dropdowns) */
     .nm-outline-backdrop {
         display: block;
         position: absolute;
         inset: 0;
         background: rgba(2, 6, 23, 0.45);
-        z-index: 68;
+        z-index: var(--z-outline-backdrop, 42);
     }
 
     .nm-outline-panel {
         width: min(85vw, 320px);
-        z-index: 70;
+        z-index: var(--z-outline, 45);
     }
 
     /* Status Pill & Modals Mobile Safety */
@@ -2024,7 +2039,7 @@ body.nm-canvas-page {
     background: var(--bg-surface);
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-lg);
-    z-index: 150;
+    z-index: var(--z-ctx-menu, 105);
     user-select: none;
 }
 
@@ -2233,13 +2248,15 @@ body.nm-canvas-page {
     border: 1px solid var(--border-subtle);
     overflow: hidden;
     cursor: pointer;
-    transition: border-color 0.16s, transform 0.16s, box-shadow 0.16s;
+    transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
 }
 
-.nm-diagram-card:hover {
-    border-color: var(--accent);
-    transform: translateY(-2px);
-    box-shadow: var(--shadow-md);
+@media (hover: hover) and (pointer: fine) {
+    .nm-diagram-card:hover {
+        border-color: var(--accent);
+        transform: translateY(-2px);
+        box-shadow: var(--shadow-md);
+    }
 }
 
 .nm-card-thumb {
@@ -3725,7 +3742,7 @@ body.nm-canvas-page {
 .nm-modal-subbackdrop {
     position: fixed;
     inset: 0;
-    z-index: 125;
+    z-index: 165;
     background: rgba(2, 6, 23, 0.58);
     backdrop-filter: blur(2px);
     display: flex;
@@ -4963,12 +4980,7 @@ body.nm-canvas-page {
     border-top: 1px solid var(--border-subtle);
 }
 
-/* 3-Dot Kebab Menu */
-.nm-kebab-wrap {
-    position: relative;
-    flex-shrink: 0;
-}
-
+/* 3-Dot Kebab Trigger & Fixed Body Portal Menu (zero stacking occlusion / zero hover flicker) */
 .nm-kebab-btn {
     width: 36px;
     height: 36px;
@@ -4982,26 +4994,31 @@ body.nm-canvas-page {
     align-items: center;
     justify-content: center;
     cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
-.nm-kebab-btn:hover,
+@media (hover: hover) and (pointer: fine) {
+    .nm-kebab-btn:hover {
+        background: var(--bg-hover);
+        border-color: var(--border-subtle);
+        color: var(--text-primary);
+    }
+}
+
 .nm-kebab-btn[aria-expanded="true"] {
     background: var(--bg-hover);
-    border-color: var(--border-subtle);
+    border-color: var(--accent);
     color: var(--text-primary);
 }
 
-.nm-kebab-menu {
-    position: absolute;
-    top: calc(100% + 4px);
-    right: 0;
-    min-width: 186px;
-    z-index: 120;
-}
-
-.nm-kebab-menu.is-open-up {
-    top: auto;
-    bottom: calc(100% + 4px);
+.nm-kebab-portal {
+    position: fixed !important;
+    right: auto !important;
+    min-width: 192px;
+    max-width: calc(100vw - 16px);
+    overflow-y: auto;
+    z-index: var(--z-dropdown-portal, 95) !important;
 }
 
 /* Author Chip (Explore Card & Share Navbar) */
@@ -5293,4 +5310,363 @@ body.nm-canvas-page {
         text-align: center;
         margin-left: 0;
     }
+}
+
+/* ==========================================================================
+   v1.3 UX Batch: Node Properties Modal Layout, Action-Ring Quick Edit Popover,
+   Floating Multi-Select Bar & OpenData Import Preview Wizard
+   ========================================================================== */
+
+/* Task 2: Node Properties Modal Redesigned Grid */
+.nm-node-row-title {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    gap: 12px;
+    align-items: end;
+}
+
+.nm-sr-placeholder {
+    visibility: hidden;
+    user-select: none;
+}
+
+.nm-node-checked-box {
+    min-height: 36px;
+    padding: 0 10px;
+    border-radius: 7px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nm-node-content-textarea {
+    min-height: 76px;
+    max-height: 180px;
+}
+
+.nm-node-row-split {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    align-items: end;
+}
+
+.nm-node-text-group {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 10px;
+    align-items: end;
+}
+
+.nm-node-text-color-field .nm-color-input {
+    width: 40px;
+    min-width: 40px;
+    height: 36px;
+}
+
+.nm-font-size-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: nowrap;
+}
+
+.nm-font-size-input {
+    width: 62px;
+    max-width: 72px;
+    min-width: 0;
+    flex: 0 0 62px;
+    text-align: center;
+    padding: 6px 4px;
+    height: 36px;
+    -moz-appearance: textfield;
+}
+
+.nm-font-size-input::-webkit-outer-spin-button,
+.nm-font-size-input::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
+.nm-node-appearance-card {
+    gap: 12px;
+}
+
+.nm-node-fill-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: nowrap;
+    min-width: 0;
+    min-height: 36px;
+}
+
+.nm-node-fill-row .nm-color-input {
+    width: 44px;
+    min-width: 44px;
+    height: 36px;
+    flex-shrink: 0;
+}
+
+.nm-no-wrap-check {
+    white-space: nowrap;
+    flex-shrink: 0;
+    font-size: 13px;
+    gap: 6px;
+}
+
+@media (max-width: 640px) {
+    .nm-node-row-title,
+    .nm-node-row-split {
+        grid-template-columns: 1fr;
+    }
+
+    .nm-sr-placeholder {
+        display: none;
+    }
+
+    .nm-node-checked-box {
+        white-space: normal;
+        padding: 8px 10px;
+    }
+
+    .nm-node-fill-row {
+        flex-wrap: nowrap;
+    }
+
+    .nm-font-size-input {
+        width: 68px;
+        flex: 0 0 68px;
+        font-size: 16px;
+    }
+
+    .nm-node-row-title .nm-input,
+    .nm-node-row-split .nm-input,
+    .nm-node-appearance-card .nm-input,
+    .nm-node-appearance-card .nm-select {
+        font-size: 16px;
+    }
+}
+
+/* Task 3: Action Ring Quick Edit (Shape + Font Size) Fixed Popover */
+.nm-quick-edit-popover {
+    position: fixed;
+    z-index: var(--z-dropdown-portal, 95);
+    width: 244px;
+    max-width: calc(100vw - 16px);
+    padding: 10px;
+    border-radius: 12px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-lg);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    user-select: none;
+}
+
+.nm-quick-edit-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.nm-quick-edit-label {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-secondary);
+    letter-spacing: 0.02em;
+}
+
+.nm-quick-shape-row {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 5px;
+}
+
+.nm-quick-shape-btn {
+    height: 36px;
+    min-height: 36px;
+    border-radius: 8px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.nm-quick-shape-btn:hover {
+    border-color: var(--accent);
+    color: var(--text-primary);
+}
+
+.nm-quick-shape-btn.is-active {
+    border-color: var(--accent);
+    background: var(--bg-active);
+    color: var(--accent);
+}
+
+.nm-quick-font-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.nm-quick-font-step {
+    min-width: 36px;
+    height: 34px;
+    justify-content: center;
+    font-weight: 700;
+}
+
+.nm-quick-font-input {
+    text-align: center;
+    height: 34px;
+    flex: 1;
+    min-width: 52px;
+}
+
+.nm-quick-font-presets {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 4px;
+}
+
+.nm-quick-preset-btn {
+    height: 28px;
+    border-radius: 6px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+
+.nm-quick-preset-btn:hover {
+    border-color: var(--accent);
+    color: var(--text-primary);
+}
+
+.nm-quick-preset-btn.is-active {
+    border-color: var(--accent);
+    background: var(--bg-active);
+    color: var(--accent);
+}
+
+/* Task 4: Floating Multi-Selection Batch Action Bar */
+.nm-multi-bar {
+    position: absolute;
+    left: 50%;
+    bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border-radius: 12px;
+    background: var(--bg-surface);
+    border: 1px solid var(--accent);
+    box-shadow: var(--shadow-lg);
+    pointer-events: auto;
+    max-width: calc(100vw - 20px);
+    overflow-x: auto;
+    white-space: nowrap;
+}
+
+.nm-multi-count {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--accent);
+    padding: 0 6px;
+}
+
+.nm-ring-btn-primary {
+    background: var(--accent);
+    color: var(--accent-contrast);
+    font-weight: 600;
+}
+
+.nm-ring-btn-primary:hover {
+    background: var(--accent-hover);
+    color: var(--accent-contrast);
+}
+
+@media (max-width: 768px) {
+    .nm-multi-bar .nm-ring-btn {
+        min-height: 36px;
+        padding: 0 10px;
+        font-size: 13px;
+    }
+}
+
+/* Task 6: OpenData Import Preview Wizard */
+.nm-opendata-textarea {
+    min-height: 112px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+}
+
+.nm-opendata-analyze-row {
+    display: flex;
+    justify-content: flex-end;
+}
+
+.nm-opendata-preview-summary {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.nm-opendata-preview-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.nm-opendata-sample-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    font-size: 12px;
+    color: var(--text-primary);
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.nm-opendata-sample-chip.is-group {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.nm-opendata-sample-more {
+    font-size: 12px;
+    color: var(--text-muted);
+    align-self: center;
+}
+
+.nm-alert-info {
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    color: var(--text-primary);
+}
+
+.nm-alert-danger {
+    background: var(--danger-bg);
+    border: 1px solid rgba(239, 68, 68, 0.45);
+    color: var(--danger);
 }

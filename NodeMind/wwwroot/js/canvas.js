@@ -15,8 +15,10 @@ import {
     getStrokeDashArray,
     wrapTextLines,
     measureTextWidth,
+    getAncestorIds,
     getDescendantIds,
     getDirectChildren,
+    isCircularNesting,
     computeNodesBoundingBox,
     simplifyOrthogonalWaypoints,
     snapOrthogonalAxis,
@@ -34,8 +36,12 @@ const MIN_ZOOM = 0.15;
 const MAX_ZOOM = 6.5;
 const DOUBLE_TAP_MAX_MS = 320;
 const DOUBLE_TAP_MAX_DIST = 26;
-const LONG_PRESS_MS = 480;
-const LONG_PRESS_MOVE_LIMIT = 8;
+const SHORT_HOLD_MIN_MS = 250;
+const SHORT_HOLD_MAX_MS = 580;
+const LONG_HOLD_CTX_MS = 650;
+const LONG_PRESS_MOVE_LIMIT = 9;
+const QUICK_EDIT_HOLD_MS = 340;
+const QUICK_FONT_PRESETS = [12, 14, 16, 20, 24, 32];
 
 function svgEl(tag, attrs = {}) {
     const el = document.createElementNS(SVG_NS, tag);
@@ -81,13 +87,22 @@ export class CanvasEngine {
         this._viewClickTimer = null;
         this.edgeGeomCache = new Map();
 
-        // Unified multi-touch & gesture state
+        // Unified multi-touch & 3-stage gesture state
         this.activePointers = new Map(); // pointerId -> { x, y, pointerType }
+        this._shortHoldTimer = null;
         this._longPressTimer = null;
         this._longPressOrigin = null;
         this._longPressFired = false;
+        this._holdArmedNodeId = null;
         this._lastTap = null;
         this._lastTouchDoubleTapAt = 0;
+
+        // Action-ring Quick Edit (Shape + Font Size) floating portal state
+        this._quickEditEl = null;
+        this._quickEditNodeId = null;
+        this._quickEditPinned = false;
+        this._quickEditCloseTimer = null;
+        this._quickEditAnchorBtn = null;
 
         this.bindEvents();
     }
@@ -173,10 +188,10 @@ export class CanvasEngine {
                 return;
             }
 
-            // 3. Trackpad native horizontal scroll (deltaX dominant) -> Horizontal pan
-            if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 0) {
+            // 3. Trackpad native two-finger scroll (non-zero deltaX) -> Smooth 2D canvas pan
+            if (Math.abs(e.deltaX) > 0) {
                 const vp = this.store.getCurrentViewport();
-                this.store.setCurrentViewport(vp.x - e.deltaX, vp.y, vp.zoom);
+                this.store.setCurrentViewport(vp.x - e.deltaX, vp.y - e.deltaY, vp.zoom);
                 this.updateViewportTransform();
                 this.renderHtmlOverlay();
                 return;
@@ -247,7 +262,17 @@ export class CanvasEngine {
                 this.updateCursorClass();
             }
         });
-        window.addEventListener('resize', () => this.renderHtmlOverlay());
+        window.addEventListener('pointerdown', (e) => {
+            if (this._quickEditEl && !this._quickEditEl.hidden) {
+                if (!this._quickEditEl.contains(e.target) && !e.target.closest?.('.nm-ring-btn-edit')) {
+                    this.closeQuickEditPopover();
+                }
+            }
+        });
+        window.addEventListener('resize', () => {
+            this.closeQuickEditPopover();
+            this.renderHtmlOverlay();
+        });
     }
 
     isTypingInInput(el) {
@@ -414,6 +439,7 @@ export class CanvasEngine {
         }
 
         this.store.setCurrentViewport(newVx, newVy, newZoom);
+        this.closeQuickEditPopover();
         this.updateViewportTransform();
 
         // Re-render layers when expanded containers exist in scope so screen-pixel LOD updates live
@@ -691,27 +717,58 @@ export class CanvasEngine {
     }
 
     cancelLongPress() {
+        if (this._shortHoldTimer) {
+            clearTimeout(this._shortHoldTimer);
+            this._shortHoldTimer = null;
+        }
         if (this._longPressTimer) {
             clearTimeout(this._longPressTimer);
             this._longPressTimer = null;
         }
         this._longPressOrigin = null;
+        if (this._holdArmedNodeId) {
+            this._holdArmedNodeId = null;
+            this.renderOverlayLayer();
+        }
     }
 
     scheduleLongPress(e) {
         this.cancelLongPress();
         if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
-        // Never trigger long-press context menu on explicit interactive handles/buttons
+        // Never trigger hold gestures on explicit interactive handles/buttons
         if (e.target.closest('[data-toggle-check-id], [data-enter-scope-id], [data-collapse-node-id], [data-resize-handle], [data-port-node-id], [data-edge-end], [data-waypoint-index], [data-insert-waypoint-index], [data-ortho-seg-index]')) {
             return;
         }
+        const nodeEl = e.target.closest('[data-node-id]');
+        const targetNodeId = nodeEl ? nodeEl.getAttribute('data-node-id') : null;
         const origin = {
             pointerId: e.pointerId,
             clientX: e.clientX,
             clientY: e.clientY,
-            target: e.target
+            target: e.target,
+            nodeId: targetNodeId
         };
         this._longPressOrigin = origin;
+
+        // Stage 2 cue (250ms on a node in Edit mode): arm Short-Hold multi-select with haptic + visual ring
+        if (targetNodeId && this.store.isEditMode() && this.store.tool === 'select') {
+            this._shortHoldTimer = setTimeout(() => {
+                this._shortHoldTimer = null;
+                if (!this._longPressOrigin || this._longPressOrigin.pointerId !== origin.pointerId) return;
+                if (this.activePointers.size !== 1 || !this.activePointers.has(origin.pointerId)) return;
+                if (this.interaction && (this.interaction.moved || this.interaction.changed || this.interaction.panned || this.interaction.type === 'pinch')) {
+                    return;
+                }
+                if (this.interaction && this.interaction.type === 'dragNode') {
+                    this.interaction.shortHoldArmed = true;
+                }
+                this._holdArmedNodeId = targetNodeId;
+                try { navigator.vibrate?.(15); } catch {}
+                this.renderOverlayLayer();
+            }, SHORT_HOLD_MIN_MS);
+        }
+
+        // Stage 3 (>= 650ms still holding): trigger Context Menu (Multi-Select menu if holding a multi-selected node)
         this._longPressTimer = setTimeout(() => {
             this._longPressTimer = null;
             if (!this._longPressOrigin || this._longPressOrigin.pointerId !== origin.pointerId) return;
@@ -721,9 +778,15 @@ export class CanvasEngine {
             }
             this._longPressFired = true;
             this._longPressOrigin = null;
+            this._holdArmedNodeId = null;
             this.abortCurrentInteraction(false);
-            this.callbacks.openContextMenuAt?.(origin.clientX, origin.clientY, origin.target);
-        }, LONG_PRESS_MS);
+            try { navigator.vibrate?.(25); } catch {}
+            if (targetNodeId && this.store.selectedNodeIds.size > 1 && this.store.isNodeSelected(targetNodeId)) {
+                this.callbacks.openMultiContextMenu?.(origin.clientX, origin.clientY);
+            } else {
+                this.callbacks.openContextMenuAt?.(origin.clientX, origin.clientY, origin.target);
+            }
+        }, LONG_HOLD_CTX_MS);
     }
 
     restoreSnapshotSilently(snapshot) {
@@ -779,6 +842,7 @@ export class CanvasEngine {
             worldMidY: (midY - vp.y) / startZoom
         };
         // Avoid HTML overlay layout thrashing while actively pinching
+        this.closeQuickEditPopover();
         this.htmlOverlay.replaceChildren();
         this.updateCursorClass();
     }
@@ -875,6 +939,7 @@ export class CanvasEngine {
         }
 
         this.callbacks.onCanvasPointerDown?.();
+        this.closeQuickEditPopover();
         this._longPressFired = false;
 
         // Track active pointers for unified single/multi-touch gesture handling
@@ -1221,45 +1286,141 @@ export class CanvasEngine {
             return;
         }
 
-        // 10. Select Tool: Node click & drag (v2: independent local coordinates - moving a container NEVER shifts children!)
+        // 10. Select Tool: Node click & drag (single or collective multi-selection; 3-stage touch hold on mobile)
         const nodeEl = e.target.closest('[data-node-id]');
         if (nodeEl) {
             e.stopPropagation();
             const nid = nodeEl.getAttribute('data-node-id');
             const node = d.nodes.find(n => n.id === nid);
             if (!node) return;
-            this.store.selectNode(nid);
-            this.capturePointer(e.pointerId);
+            const pType = e.pointerType || 'mouse';
 
+            if (pType === 'mouse') {
+                if (e.shiftKey) {
+                    this.store.toggleNodeSelection(nid);
+                    return;
+                }
+                const alreadyInMulti = this.store.selectedNodeIds.size > 1 && this.store.isNodeSelected(nid);
+                if (!alreadyInMulti) {
+                    this.store.selectNode(nid);
+                }
+                this.capturePointer(e.pointerId);
+                const dragIds = alreadyInMulti ? this.store.getSelectedNodeIds() : [nid];
+                this.interaction = this.buildDragNodeInteraction(nid, dragIds, e, world, {
+                    collapseToSingleOnClick: alreadyInMulti
+                });
+                return;
+            }
+
+            // Touch / Pen: defer selection mutation until drag start (>9px) or pointerup (Tap vs Short Hold vs Long Hold)
+            this.capturePointer(e.pointerId);
+            const inMulti = this.store.selectedNodeIds.size > 1 && this.store.isNodeSelected(nid);
+            const dragIds = inMulti ? this.store.getSelectedNodeIds() : [nid];
+            this.interaction = this.buildDragNodeInteraction(nid, dragIds, e, world, {
+                downAt: performance.now(),
+                shortHoldArmed: false,
+                wasInMulti: inMulti
+            });
+            return;
+        }
+
+        // 11. Empty canvas click:
+        // - Desktop mouse (Edit + Select tool): Left-drag Marquee Box Select (Space / Middle mouse / Pan tool still pans!)
+        // - Touch / Pen: 1-finger Pan (tap clears selection & exits multi-select mode)
+        if ((e.pointerType || 'mouse') === 'mouse') {
+            this.capturePointer(e.pointerId);
+            const baseSelected = e.shiftKey ? new Set(this.store.selectedNodeIds) : new Set();
+            if (!e.shiftKey) {
+                this.store.clearSelection();
+            }
             this.interaction = {
-                type: 'dragNode',
-                nodeId: nid,
+                type: 'marquee',
                 pointerId: e.pointerId,
-                pointerType: e.pointerType || 'mouse',
                 startClientX: e.clientX,
                 startClientY: e.clientY,
                 startWorldX: world.x,
                 startWorldY: world.y,
-                origX: node.posX,
-                origY: node.posY,
-                beforeSnapshot: this.store.captureSnapshotForUndo(),
-                moved: false
+                currWorldX: world.x,
+                currWorldY: world.y,
+                shiftKey: Boolean(e.shiftKey),
+                baseSelected,
+                dragged: false
             };
             return;
         }
 
-        // 11. Empty canvas click -> clear selection & pan
-        this.store.clearSelection();
         this.capturePointer(e.pointerId);
         this.interaction = {
             type: 'pan',
             pointerId: e.pointerId,
+            pointerType: e.pointerType || 'touch',
             startClientX: e.clientX,
             startClientY: e.clientY,
             startVx: vp.x,
-            startVy: vp.y
+            startVy: vp.y,
+            panned: false
         };
         this.updateCursorClass();
+    }
+
+    filterTopLevelNodeIds(nodeIds) {
+        const d = this.store.diagram;
+        if (!d) return [];
+        const idSet = new Set(nodeIds);
+        const result = [];
+        for (const id of idSet) {
+            const ancestors = getAncestorIds(d.nodes, id);
+            let hasSelectedAncestor = false;
+            for (const aid of ancestors) {
+                if (idSet.has(aid)) {
+                    hasSelectedAncestor = true;
+                    break;
+                }
+            }
+            if (!hasSelectedAncestor) result.push(id);
+        }
+        return result;
+    }
+
+    buildDragNodeInteraction(primaryNodeId, selectedIds, e, world, extra = {}) {
+        const d = this.store.diagram;
+        const topIds = this.filterTopLevelNodeIds(selectedIds);
+        const topIdSet = new Set(topIds);
+        const nodeOrig = new Map();
+        for (const id of topIds) {
+            const n = d.nodes.find(x => x.id === id);
+            if (n) nodeOrig.set(id, { x: n.posX, y: n.posY });
+        }
+        const edgeOrig = new Map();
+        if (topIds.length > 1) {
+            for (const ed of d.edges) {
+                if (topIdSet.has(ed.sourceNodeId) && topIdSet.has(ed.targetNodeId) && ed.waypointsJson) {
+                    const wps = parseWaypoints(ed);
+                    if (wps.length > 0) {
+                        edgeOrig.set(ed.id, wps.map(p => ({ x: p.x, y: p.y })));
+                    }
+                }
+            }
+        }
+        const primary = d.nodes.find(x => x.id === primaryNodeId);
+        return {
+            type: 'dragNode',
+            nodeId: primaryNodeId,
+            dragIds: topIds,
+            nodeOrig,
+            edgeOrig,
+            pointerId: e.pointerId,
+            pointerType: e.pointerType || 'mouse',
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            startWorldX: world.x,
+            startWorldY: world.y,
+            origX: primary ? primary.posX : 0,
+            origY: primary ? primary.posY : 0,
+            beforeSnapshot: this.store.captureSnapshotForUndo(),
+            moved: false,
+            ...extra
+        };
     }
 
     onPointerMove(e) {
@@ -1349,6 +1510,10 @@ export class CanvasEngine {
         }
 
         if (inter.type === 'pan') {
+            if (!inter.panned && Math.hypot(e.clientX - inter.startClientX, e.clientY - inter.startClientY) >= 6) {
+                inter.panned = true;
+                this.cancelLongPress();
+            }
             const vp = this.store.getCurrentViewport();
             this.store.setCurrentViewport(
                 inter.startVx + (e.clientX - inter.startClientX),
@@ -1362,19 +1527,66 @@ export class CanvasEngine {
 
         const world = this.screenToWorld(e.clientX, e.clientY);
 
+        if (inter.type === 'marquee') {
+            const screenMove = Math.hypot(e.clientX - inter.startClientX, e.clientY - inter.startClientY);
+            if (!inter.dragged && screenMove < 4) return;
+            inter.dragged = true;
+            inter.currWorldX = world.x;
+            inter.currWorldY = world.y;
+
+            const rx = Math.min(inter.startWorldX, inter.currWorldX);
+            const ry = Math.min(inter.startWorldY, inter.currWorldY);
+            const rw = Math.abs(inter.currWorldX - inter.startWorldX);
+            const rh = Math.abs(inter.currWorldY - inter.startWorldY);
+
+            const hitIds = new Set(inter.baseSelected);
+            for (const n of this.store.getScopeNodes()) {
+                if (n.nodeType === 'sticky' && !this.store.showStickyNotes) continue;
+                const b = getEffectiveBox(n);
+                const overlaps = !(b.x + b.w < rx || b.x > rx + rw || b.y + b.h < ry || b.y > ry + rh);
+                if (overlaps) hitIds.add(n.id);
+            }
+            this.store.selectNodes(Array.from(hitIds));
+            this.renderOverlayLayer();
+            this.renderHtmlOverlay();
+            return;
+        }
+
         if (inter.type === 'dragNode') {
             const screenMove = Math.hypot(e.clientX - inter.startClientX, e.clientY - inter.startClientY);
             const rawDx = world.x - inter.startWorldX;
             const rawDy = world.y - inter.startWorldY;
-            const thresholdPx = inter.pointerType === 'touch' ? 7 : 3;
+            const thresholdPx = inter.pointerType === 'touch' ? LONG_PRESS_MOVE_LIMIT : 3;
             if (!inter.moved && screenMove < thresholdPx) return;
-            inter.moved = true;
-            this.cancelLongPress();
+            if (!inter.moved) {
+                inter.moved = true;
+                this.cancelLongPress();
+                // On touch drag start, if dragging a single unselected node outside multi-select, select it cleanly
+                if (inter.pointerType !== 'mouse' && !inter.wasInMulti && !this.store.isNodeSelected(inter.nodeId)) {
+                    this.store.selectNode(inter.nodeId);
+                }
+            }
 
-            const node = d.nodes.find(n => n.id === inter.nodeId);
-            if (!node) return;
-            node.posX = snapValue(inter.origX + rawDx, d.gridSize, d.gridSnapEnabled, e.ctrlKey);
-            node.posY = snapValue(inter.origY + rawDy, d.gridSize, d.gridSnapEnabled, e.ctrlKey);
+            const snappedPrimaryX = snapValue(inter.origX + rawDx, d.gridSize, d.gridSnapEnabled, e.ctrlKey);
+            const snappedPrimaryY = snapValue(inter.origY + rawDy, d.gridSize, d.gridSnapEnabled, e.ctrlKey);
+            const deltaX = snappedPrimaryX - inter.origX;
+            const deltaY = snappedPrimaryY - inter.origY;
+
+            for (const [id, orig] of inter.nodeOrig.entries()) {
+                const target = d.nodes.find(n => n.id === id);
+                if (target) {
+                    target.posX = orig.x + deltaX;
+                    target.posY = orig.y + deltaY;
+                }
+            }
+            if (inter.edgeOrig && inter.edgeOrig.size > 0) {
+                for (const [eid, origWps] of inter.edgeOrig.entries()) {
+                    const edge = d.edges.find(ed => ed.id === eid);
+                    if (edge) {
+                        edge.waypointsJson = serializeWaypoints(origWps.map(p => ({ x: p.x + deltaX, y: p.y + deltaY })));
+                    }
+                }
+            }
 
             this.renderDiagramLayers();
             this.renderOverlayLayer();
@@ -1720,6 +1932,19 @@ export class CanvasEngine {
 
         if (inter.type === 'pan') {
             this.updateCursorClass();
+            if (!inter.panned && inter.pointerType !== 'mouse') {
+                // Single tap on empty canvas exits multi-select / clears selection
+                this.store.clearSelection();
+            }
+            return;
+        }
+
+        if (inter.type === 'marquee') {
+            if (!inter.dragged && !inter.shiftKey) {
+                this.store.clearSelection();
+            }
+            this.renderOverlayLayer();
+            this.renderHtmlOverlay();
             return;
         }
 
@@ -1751,11 +1976,27 @@ export class CanvasEngine {
         if (inter.type === 'dragNode') {
             if (inter.moved) {
                 this.store.commitDeferredUndo(inter.beforeSnapshot);
-            } else if (inter.pointerType !== 'mouse' && this.checkTouchDoubleTap('node', inter.nodeId, e.clientX, e.clientY)) {
-                this.handleDoubleActivateNode(inter.nodeId);
-                return;
+            } else if (inter.pointerType !== 'mouse') {
+                // Mobile 3-stage touch release:
+                // - Short Hold (~250ms–580ms): toggle multi-selection & keep multi-select mode active
+                // - Quick Tap (<250ms): double-tap activates node, single tap selects node (exits multi-select)
+                const heldMs = inter.downAt ? (performance.now() - inter.downAt) : 0;
+                if (inter.shortHoldArmed || (heldMs >= SHORT_HOLD_MIN_MS && heldMs <= SHORT_HOLD_MAX_MS)) {
+                    this._lastTap = null;
+                    this.store.toggleNodeSelection(inter.nodeId, { enableMobileMultiMode: true });
+                } else if (this.checkTouchDoubleTap('node', inter.nodeId, e.clientX, e.clientY)) {
+                    this.store.selectNode(inter.nodeId);
+                    this.handleDoubleActivateNode(inter.nodeId);
+                    return;
+                } else {
+                    this.store.selectNode(inter.nodeId);
+                }
+            } else if (inter.collapseToSingleOnClick) {
+                // Desktop click without drag inside multi-selection collapses to that single node
+                this.store.selectNode(inter.nodeId);
             }
             this.renderOverlayLayer();
+            this.renderHtmlOverlay();
             return;
         }
 
@@ -2138,38 +2379,93 @@ export class CanvasEngine {
             if (allowPreview) {
                 const nextVisited = new Set(visitedIds);
                 nextVisited.add(node.id);
+                const effShape = (!node.shape || node.shape === 'container') ? 'rounded' : node.shape;
                 const r = Math.min(node.borderRadius ?? 8, b.w / 2, b.h / 2);
-                g.appendChild(svgEl('rect', { x: b.x, y: b.y, width: b.w, height: b.h, rx: r, ry: r, ...shapeAttrs }));
+
+                // Compute shape-safe inner content frame so title, preview, and corner buttons stay inside non-rect shapes
+                let frameX = b.x;
+                let frameY = b.y;
+                let frameW = b.w;
+                let frameH = b.h;
+                let innerPadX = 6;
+                let innerPadY = 6;
+                let centerTitle = false;
+
+                if (effShape === 'ellipse') {
+                    const padX = Math.max(12, b.w * 0.145);
+                    const padY = Math.max(8, b.h * 0.13);
+                    frameX = b.x + padX;
+                    frameY = b.y + padY;
+                    frameW = Math.max(24, b.w - padX * 2);
+                    frameH = Math.max(24, b.h - padY * 2);
+                    innerPadX = 4;
+                    innerPadY = 4;
+                    centerTitle = true;
+                } else if (effShape === 'diamond') {
+                    const padX = Math.max(14, b.w * 0.23);
+                    const padY = Math.max(12, b.h * 0.22);
+                    frameX = b.x + padX;
+                    frameY = b.y + padY;
+                    frameW = Math.max(24, b.w - padX * 2);
+                    frameH = Math.max(24, b.h - padY * 2);
+                    innerPadX = 4;
+                    innerPadY = 4;
+                    centerTitle = true;
+                } else if (effShape === 'pill') {
+                    const pillR = Math.min(b.w, b.h) / 2;
+                    const padX = Math.max(8, Math.min(b.w * 0.14, pillR * 0.42));
+                    frameX = b.x + padX;
+                    frameY = b.y;
+                    frameW = Math.max(24, b.w - padX * 2);
+                    frameH = b.h;
+                    innerPadX = 4;
+                    innerPadY = 6;
+                }
+
+                // Base outer shape (receives hit-testing and renders fill + border)
+                const baseShapeAttrs = { ...shapeAttrs, stroke: 'none' };
+                g.appendChild(this.buildShapeElement({ ...node, shape: effShape }, b, baseShapeAttrs));
+
+                // Clip interior layers to outer shape so divider / preview never bleed past curves or corners
+                const outerClipId = `nm-cclip-${depth}-${node.id.replace(/[^a-zA-Z0-9]/g, '')}`;
+                const outerClip = svgEl('clipPath', { id: outerClipId, 'data-dynamic-def': '1' });
+                outerClip.appendChild(this.buildShapeElement({ ...node, shape: effShape }, b, {}));
+                this.defs.appendChild(outerClip);
+
+                const interiorG = svgEl('g', { 'clip-path': `url(#${outerClipId})` });
 
                 const rawTitle = (node.title || '').trim();
                 const isPlaceholderTitle = !rawTitle || rawTitle === '群組容器' || rawTitle === 'Group Container' || rawTitle === t('node.defaultContainerTitle');
                 const showCustomHeader = !isPlaceholderTitle;
                 const headerFs = Math.max(10, Math.min(72, Number(node.fontSize) || 14));
                 const headerH = showCustomHeader
-                    ? Math.min(b.h * 0.48, Math.max(30, headerFs * 1.38 + 10))
+                    ? Math.min(frameH * 0.45, Math.max(26, headerFs * 1.35 + 8))
                     : 0;
 
                 if (showCustomHeader) {
-                    // Subtle header divider
-                    g.appendChild(svgEl('line', {
-                        x1: b.x, y1: b.y + headerH, x2: b.x + b.w, y2: b.y + headerH,
+                    // Subtle header divider clipped by outer shape
+                    interiorG.appendChild(svgEl('line', {
+                        x1: b.x, y1: frameY + headerH, x2: b.x + b.w, y2: frameY + headerH,
                         stroke: stroke === 'none' ? 'rgba(148,163,184,0.35)' : stroke,
                         'stroke-width': 1,
-                        opacity: 0.45
+                        opacity: 0.45,
+                        'pointer-events': 'none'
                     }));
 
                     // Header title (skip unreadable header text when LOD is simplified)
                     if (!isPreview || minScreenDim >= LOD_FULL_DETAIL_PX) {
-                        const titleRightReserve = isPreview ? 14 : 54;
-                        const maxTitleW = Math.max(24, b.w - 14 - titleRightReserve);
+                        const titleRightReserve = isPreview ? 10 : (centerTitle ? 48 : 54);
+                        const titleLeftPad = centerTitle ? 10 : 10;
+                        const maxTitleW = Math.max(20, frameW - titleLeftPad - titleRightReserve);
                         const clipHdrId = `nm-hdr-${depth}-${node.id.replace(/[^a-zA-Z0-9]/g, '')}`;
                         const hdrClip = svgEl('clipPath', { id: clipHdrId, 'data-dynamic-def': '1' });
-                        hdrClip.appendChild(svgEl('rect', { x: b.x + 8, y: b.y, width: maxTitleW, height: headerH }));
+                        hdrClip.appendChild(svgEl('rect', { x: frameX + 6, y: frameY, width: maxTitleW, height: headerH }));
                         this.defs.appendChild(hdrClip);
 
                         const titleEl = svgEl('text', {
-                            x: b.x + 10,
-                            y: b.y + headerH / 2 + headerFs * 0.34,
+                            x: centerTitle ? (frameX + 6 + maxTitleW / 2) : (frameX + 10),
+                            y: frameY + headerH / 2 + headerFs * 0.34,
+                            'text-anchor': centerTitle ? 'middle' : 'start',
                             fill: node.textColor || '#f1f5f9',
                             'font-size': headerFs,
                             'font-weight': '600',
@@ -2177,19 +2473,20 @@ export class CanvasEngine {
                             'pointer-events': 'none'
                         });
                         titleEl.textContent = rawTitle;
-                        g.appendChild(titleEl);
+                        interiorG.appendChild(titleEl);
                     }
                 }
 
                 // Inner Scaled SVG Viewport (vector proportional fit! Maximum space when default title is hidden)
-                const innerX = b.x + 6;
-                const innerY = showCustomHeader ? (b.y + headerH + 4) : (b.y + 6);
-                const innerW = Math.max(20, b.w - 12);
-                const innerH = showCustomHeader ? Math.max(16, b.h - headerH - 10) : Math.max(16, b.h - 12);
+                const innerX = frameX + innerPadX;
+                const innerY = showCustomHeader ? (frameY + headerH + 4) : (frameY + innerPadY);
+                const innerW = Math.max(20, frameW - innerPadX * 2);
+                const innerH = showCustomHeader ? Math.max(16, frameH - headerH - innerPadY - 4) : Math.max(16, frameH - innerPadY * 2);
 
                 // Subtle recessed preview background
-                g.appendChild(svgEl('rect', {
-                    x: innerX, y: innerY, width: innerW, height: innerH, rx: Math.max(2, r - 3),
+                const innerRx = effShape === 'rect' ? 0 : Math.max(2, Math.min(r - 3, 10));
+                interiorG.appendChild(svgEl('rect', {
+                    x: innerX, y: innerY, width: innerW, height: innerH, rx: innerRx,
                     fill: 'rgba(15,23,42,0.22)',
                     'pointer-events': 'none'
                 }));
@@ -2205,7 +2502,7 @@ export class CanvasEngine {
                             'pointer-events': 'none'
                         });
                         emptyTxt.textContent = t('container.emptyHint');
-                        g.appendChild(emptyTxt);
+                        interiorG.appendChild(emptyTxt);
                     }
                 } else {
                     const childIds = new Set(directKids.map(c => c.id));
@@ -2240,18 +2537,27 @@ export class CanvasEngine {
                         nestedSvg.appendChild(this.buildNodeSvgElement(kid, depth + 1, childEffectiveScale, nextVisited, childLodDetail));
                     }
 
-                    g.appendChild(nestedSvg);
+                    interiorG.appendChild(nestedSvg);
                 }
 
-                // Compact top-right corner controls (Collapse + Enter) rendered on top at depth 0
+                g.appendChild(interiorG);
+
+                // Crisp outer shape border rendered on top of clipped interior
+                if (stroke !== 'none' && (node.borderWidth ?? 2) > 0) {
+                    const borderAttrs = { ...shapeAttrs, fill: 'none', 'pointer-events': 'none' };
+                    g.appendChild(this.buildShapeElement({ ...node, shape: effShape }, b, borderAttrs));
+                }
+
+                // Compact top-right corner controls (Collapse + Enter) rendered on top at depth 0 inside shape-safe frame
                 if (!isPreview) {
                     const isTouch = this.isCoarsePointer();
                     const btnSize = isTouch ? 22 : 18;
-                    const btnY = showCustomHeader ? (b.y + Math.max(4, (headerH - btnSize) / 2)) : (b.y + 6);
+                    const btnY = showCustomHeader ? (frameY + Math.max(3, (headerH - btnSize) / 2)) : (frameY + 6);
                     const hitPad = isTouch ? 6 : 2;
+                    const rightAnchor = frameX + frameW;
 
                     // Collapse button
-                    const cx = b.x + b.w - (btnSize * 2 + 10);
+                    const cx = rightAnchor - (btnSize * 2 + 10);
                     const toggleG = svgEl('g', { 'data-collapse-node-id': node.id, style: 'cursor:pointer' });
                     const toggleTitle = svgEl('title');
                     toggleTitle.textContent = t('ring.collapsePreview');
@@ -2273,7 +2579,7 @@ export class CanvasEngine {
                     g.appendChild(toggleG);
 
                     // Enter subflow button
-                    const ex = b.x + b.w - (btnSize + 6);
+                    const ex = rightAnchor - (btnSize + 6);
                     const enterG = svgEl('g', { 'data-enter-scope-id': node.id, style: 'cursor:pointer' });
                     const enterTitle = svgEl('title');
                     enterTitle.textContent = t('ring.focusEditContainer');
@@ -2692,8 +2998,73 @@ export class CanvasEngine {
             this.layerOverlay.appendChild(ghostG);
         }
 
-        // 1. Selected Node highlight box + 8 Resize Handles + 4 Default Ports (no ports on sticky notes!)
-        if (this.store.selectedNodeId) {
+        // 0b. Marquee Box Selection rectangle
+        if (this.interaction?.type === 'marquee' && this.interaction.dragged) {
+            const rx = Math.min(this.interaction.startWorldX, this.interaction.currWorldX);
+            const ry = Math.min(this.interaction.startWorldY, this.interaction.currWorldY);
+            const rw = Math.abs(this.interaction.currWorldX - this.interaction.startWorldX);
+            const rh = Math.abs(this.interaction.currWorldY - this.interaction.startWorldY);
+            this.layerOverlay.appendChild(svgEl('rect', {
+                x: rx, y: ry, width: rw, height: rh, rx: 4 / zoom,
+                fill: 'rgba(56, 189, 248, 0.14)',
+                stroke: 'var(--accent)',
+                'stroke-width': 1.6 / zoom,
+                'stroke-dasharray': `${6 / zoom} ${4 / zoom}`,
+                'pointer-events': 'none'
+            }));
+        }
+
+        // 0c. Mobile Short-Hold Armed Pulse Cue (250ms–650ms)
+        if (this._holdArmedNodeId) {
+            const armed = this.store.getScopeNodes().find(n => n.id === this._holdArmedNodeId);
+            if (armed) {
+                const b = getEffectiveBox(armed);
+                this.layerOverlay.appendChild(svgEl('rect', {
+                    x: b.x - 6 / zoom, y: b.y - 6 / zoom,
+                    width: b.w + 12 / zoom, height: b.h + 12 / zoom,
+                    rx: 10 / zoom,
+                    fill: 'rgba(16, 185, 129, 0.12)',
+                    stroke: '#10b981',
+                    'stroke-width': 2.4 / zoom,
+                    'pointer-events': 'none'
+                }));
+            }
+        }
+
+        // 1. Multi-Selection Highlight OR Single Selected Node highlight + 8 Resize Handles + 4 Ports
+        const selectedIds = this.store.getSelectedNodeIds();
+        if (selectedIds.length > 1 || (this.store.mobileMultiSelectMode && selectedIds.length > 0)) {
+            const scopeById = new Map(this.store.getScopeNodes().map(n => [n.id, n]));
+            const selNodes = [];
+            for (const sid of selectedIds) {
+                const sn = scopeById.get(sid);
+                if (!sn || (sn.nodeType === 'sticky' && !this.store.showStickyNotes)) continue;
+                selNodes.push(sn);
+                const b = getEffectiveBox(sn);
+                this.layerOverlay.appendChild(svgEl('rect', {
+                    x: b.x - 3, y: b.y - 3, width: b.w + 6, height: b.h + 6,
+                    rx: 6,
+                    fill: 'rgba(56, 189, 248, 0.08)',
+                    stroke: 'var(--accent)',
+                    'stroke-width': 2 / zoom,
+                    'pointer-events': 'none'
+                }));
+            }
+            if (selNodes.length > 1) {
+                const gbox = computeNodesBoundingBox(selNodes);
+                this.layerOverlay.appendChild(svgEl('rect', {
+                    x: gbox.x - 8 / zoom, y: gbox.y - 8 / zoom,
+                    width: gbox.w + 16 / zoom, height: gbox.h + 16 / zoom,
+                    rx: 8 / zoom,
+                    fill: 'none',
+                    stroke: 'var(--accent)',
+                    'stroke-width': 1.4 / zoom,
+                    'stroke-dasharray': `${6 / zoom} ${4 / zoom}`,
+                    opacity: 0.72,
+                    'pointer-events': 'none'
+                }));
+            }
+        } else if (this.store.selectedNodeId) {
             const node = this.store.getScopeNodes().find(n => n.id === this.store.selectedNodeId);
             if (node && (node.nodeType !== 'sticky' || this.store.showStickyNotes)) {
                 const b = getEffectiveBox(node);
@@ -3081,17 +3452,58 @@ export class CanvasEngine {
         const d = this.store.diagram;
         if (!d || !this.store.isEditMode()) return;
 
-        // Hide floating action rings during active edge drawing / endpoint dragging / pinch zoom
+        // Hide floating action rings during active edge drawing / endpoint dragging / pinch zoom / marquee
         if (this.interaction?.type === 'drawEdge' ||
             this.interaction?.type === 'dragEdgeEnd' ||
-            this.interaction?.type === 'pinch') {
+            this.interaction?.type === 'pinch' ||
+            (this.interaction?.type === 'marquee' && this.interaction.dragged)) {
+            this.closeQuickEditPopover();
             return;
         }
 
-        // Selected Node Floating Action Ring
+        // Multi-Selection Floating Batch Bar (Desktop & Mobile)
+        if (this.store.hasMultiSelection()) {
+            this.closeQuickEditPopover();
+            const count = this.store.selectedNodeIds.size;
+            const bar = document.createElement('div');
+            bar.className = 'nm-multi-bar';
+            bar.setAttribute('role', 'toolbar');
+            bar.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+
+            const badge = document.createElement('span');
+            badge.className = 'nm-multi-count';
+            badge.textContent = t('multi.selectedCount', { count });
+            bar.appendChild(badge);
+
+            const addMultiBtn = (label, onClick, extraClass = '') => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = `nm-ring-btn ${extraClass}`.trim();
+                btn.textContent = label;
+                btn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+                btn.addEventListener('click', (ev) => { ev.stopPropagation(); onClick(ev); });
+                bar.appendChild(btn);
+            };
+
+            addMultiBtn(t('multi.duplicate'), () => this.callbacks.duplicateSelectedNodes?.());
+            addMultiBtn(t('multi.group'), () => this.groupSelectedNodes());
+            addMultiBtn(t('ring.delete'), () => this.requestDeleteSelectedNodes(), 'nm-ring-btn-danger');
+            addMultiBtn(t('multi.done'), () => this.store.clearSelection(), 'nm-ring-btn-primary');
+
+            this.htmlOverlay.appendChild(bar);
+            return;
+        }
+
+        // Selected Single Node Floating Action Ring
         if (this.store.selectedNodeId) {
             const node = this.store.getScopeNodes().find(n => n.id === this.store.selectedNodeId);
-            if (!node || (node.nodeType === 'sticky' && !this.store.showStickyNotes)) return;
+            if (!node || (node.nodeType === 'sticky' && !this.store.showStickyNotes)) {
+                this.closeQuickEditPopover();
+                return;
+            }
+            if (this._quickEditNodeId && this._quickEditNodeId !== node.id) {
+                this.closeQuickEditPopover();
+            }
             const b = getEffectiveBox(node);
             const topCenter = this.worldToStage(b.x + b.w / 2, b.y);
             const bottomCenter = this.worldToStage(b.x + b.w / 2, b.y + b.h);
@@ -3102,14 +3514,15 @@ export class CanvasEngine {
             const dodgeTop = isEdgeTool && this.lastPointerWorld && this.lastPointerWorld.y <= midY;
             const dodgeBottom = isEdgeTool && this.lastPointerWorld && this.lastPointerWorld.y > midY;
 
-            const addBtn = (bar, label, onClick, isDanger = false) => {
+            const addBtn = (bar, label, onClick, isDanger = false, extraClass = '') => {
                 const btn = document.createElement('button');
                 btn.type = 'button';
-                btn.className = isDanger ? 'nm-ring-btn nm-ring-btn-danger' : 'nm-ring-btn';
+                btn.className = `${isDanger ? 'nm-ring-btn nm-ring-btn-danger' : 'nm-ring-btn'} ${extraClass}`.trim();
                 btn.textContent = label;
                 btn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
                 btn.addEventListener('click', (ev) => { ev.stopPropagation(); onClick(ev); });
                 bar.appendChild(btn);
+                return btn;
             };
 
             if (!dodgeTop) {
@@ -3123,8 +3536,84 @@ export class CanvasEngine {
                     addBtn(topBar, t('ring.focusEditContainer'), () => this.enterScopeAndFitIfNeeded(node.id, { animate: true }));
                     addBtn(topBar, node.isCollapsed ? t('ring.expandPreview') : t('ring.collapsePreview'), () => this.toggleContainerCollapse(node.id));
                     addBtn(topBar, t('ring.addChild'), () => this.addChildToContainer(node.id));
+                    addBtn(topBar, t('ring.ungroup'), () => this.ungroupContainer(node.id));
                 }
-                addBtn(topBar, node.nodeType === 'container' ? t('ring.containerSettings') : t('ring.edit'), () => this.callbacks.openNodeModal?.(node.id));
+
+                // Edit button with hover (desktop) & long-press (mobile) Quick Shape + Font Size expansion!
+                const editBtn = document.createElement('button');
+                editBtn.type = 'button';
+                editBtn.className = 'nm-ring-btn nm-ring-btn-edit';
+                editBtn.textContent = node.nodeType === 'container' ? t('ring.containerSettings') : t('ring.edit');
+                editBtn.title = t('quickEdit.editBtnHint');
+
+                let holdTimer = null;
+                let holdOpened = false;
+                let holdStartX = 0;
+                let holdStartY = 0;
+
+                const clearHold = () => {
+                    if (holdTimer) {
+                        clearTimeout(holdTimer);
+                        holdTimer = null;
+                    }
+                };
+
+                editBtn.addEventListener('contextmenu', (ev) => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                });
+
+                editBtn.addEventListener('pointerenter', (ev) => {
+                    if (ev.pointerType !== 'mouse') return;
+                    this.cancelQuickEditCloseTimer();
+                    this.openQuickEditPopover(node.id, editBtn, { pinned: false });
+                });
+
+                editBtn.addEventListener('pointerleave', (ev) => {
+                    if (ev.pointerType !== 'mouse') return;
+                    if (!this._quickEditPinned) {
+                        this.scheduleQuickEditClose();
+                    }
+                });
+
+                editBtn.addEventListener('pointerdown', (ev) => {
+                    ev.stopPropagation();
+                    holdOpened = false;
+                    clearHold();
+                    if (ev.pointerType === 'touch' || ev.pointerType === 'pen') {
+                        holdStartX = ev.clientX;
+                        holdStartY = ev.clientY;
+                        holdTimer = setTimeout(() => {
+                            holdTimer = null;
+                            holdOpened = true;
+                            try { navigator.vibrate?.(12); } catch {}
+                            this.openQuickEditPopover(node.id, editBtn, { pinned: true });
+                        }, QUICK_EDIT_HOLD_MS);
+                    }
+                });
+
+                editBtn.addEventListener('pointermove', (ev) => {
+                    if (holdTimer && Math.hypot(ev.clientX - holdStartX, ev.clientY - holdStartY) > 8) {
+                        clearHold();
+                    }
+                });
+
+                editBtn.addEventListener('pointerup', clearHold);
+                editBtn.addEventListener('pointercancel', clearHold);
+
+                editBtn.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    clearHold();
+                    if (holdOpened) {
+                        holdOpened = false;
+                        return;
+                    }
+                    this.closeQuickEditPopover();
+                    this.callbacks.openNodeModal?.(node.id);
+                });
+
+                topBar.appendChild(editBtn);
+
                 if (node.nodeType !== 'sticky') {
                     addBtn(topBar, t('ring.connect'), () => this.startEdgeFromNode(node.id));
                 }
@@ -3133,6 +3622,12 @@ export class CanvasEngine {
                 }
                 this.htmlOverlay.appendChild(topBar);
                 this.clampActionBarToStage(topBar, topCenter.x, desiredTopY, 'top');
+
+                // Keep already-open quick edit popover aligned with the newly rendered Edit button
+                if (this._quickEditEl && !this._quickEditEl.hidden && this._quickEditNodeId === node.id) {
+                    this._quickEditAnchorBtn = editBtn;
+                    this.positionQuickEditPopover(editBtn);
+                }
             }
 
             if (!dodgeBottom) {
@@ -3165,6 +3660,8 @@ export class CanvasEngine {
             }
             return;
         }
+
+        this.closeQuickEditPopover();
 
         // Selected Edge Floating Action Bar (Smart Non-Overlapping Placement!)
         if (this.store.selectedEdgeId) {
@@ -3326,5 +3823,460 @@ export class CanvasEngine {
         } else {
             executeDelete();
         }
+    }
+
+    requestDeleteSelectedNodes() {
+        const d = this.store.diagram;
+        if (!d || !this.store.isEditMode()) return;
+        const selected = this.filterTopLevelNodeIds(this.store.getSelectedNodeIds());
+        if (selected.length === 0) return;
+        if (selected.length === 1) {
+            this.requestDeleteNode(selected[0]);
+            return;
+        }
+
+        const toRemove = new Set(selected);
+        let descCount = 0;
+        for (const sid of selected) {
+            const node = d.nodes.find(n => n.id === sid);
+            if (node?.nodeType === 'container') {
+                const desc = getDescendantIds(d.nodes, sid);
+                for (const did of desc) {
+                    if (!toRemove.has(did)) {
+                        toRemove.add(did);
+                        descCount++;
+                    }
+                }
+            }
+        }
+
+        const executeDelete = () => {
+            this.store.mutate(diag => {
+                diag.edges = diag.edges.filter(e => !toRemove.has(e.sourceNodeId) && !toRemove.has(e.targetNodeId));
+                diag.nodes = diag.nodes.filter(n => !toRemove.has(n.id));
+            });
+            this.store.clearSelection();
+        };
+
+        if (descCount > 0 && this.callbacks.confirmDeleteContainer) {
+            this.callbacks.confirmDeleteContainer(descCount, executeDelete);
+        } else {
+            executeDelete();
+        }
+    }
+
+    // =========================================================================
+    // GROUP SELECTED NODES & UNGROUP CONTAINER (Atomic Single-Undo Operations)
+    // =========================================================================
+    groupSelectedNodes(explicitIds = null) {
+        const d = this.store.diagram;
+        if (!d || !this.store.isEditMode()) return null;
+
+        const rawIds = explicitIds || this.store.getSelectedNodeIds();
+        const scopeParentId = this.store.currentScopeParentId || null;
+        const topIds = this.filterTopLevelNodeIds(rawIds).filter(id => {
+            const n = d.nodes.find(x => x.id === id);
+            return n && (n.parentNodeId || null) === scopeParentId;
+        });
+
+        if (topIds.length === 0) return null;
+        const targets = topIds.map(id => d.nodes.find(n => n.id === id)).filter(Boolean);
+        const topIdSet = new Set(topIds);
+        const internalEdges = d.edges.filter(e => topIdSet.has(e.sourceNodeId) && topIdSet.has(e.targetNodeId));
+        const bbox = computeNodesBoundingBox(targets, internalEdges);
+
+        const padX = 28;
+        const padY = 36;
+        const containerW = Math.max(220, Math.round(bbox.w + padX * 2));
+        const containerH = Math.max(140, Math.round(bbox.h + padY * 2));
+        const containerX = Math.round((bbox.x + bbox.w / 2) - containerW / 2);
+        const containerY = Math.round((bbox.y + bbox.h / 2) - containerH / 2);
+
+        const newContainerId = createUuid();
+        let removedCrossEdges = 0;
+
+        this.store.mutate(diag => {
+            const newContainer = {
+                id: newContainerId,
+                parentNodeId: scopeParentId,
+                nodeType: 'container',
+                shape: 'rounded',
+                title: t('node.defaultContainerTitle'),
+                content: '',
+                imageSourceType: 'none',
+                imageFileName: null,
+                imageExternalUrl: null,
+                imageFit: 'contain',
+                posX: containerX,
+                posY: containerY,
+                width: containerW,
+                height: containerH,
+                zIndex: this.store.getNextZIndex(scopeParentId),
+                fillColor: this.getThemeVar('--node-default-fill') || '#1e293b',
+                textColor: this.getThemeVar('--node-default-text') || '#f1f5f9',
+                borderColor: this.getThemeVar('--node-default-border') || '#38bdf8',
+                borderWidth: 2,
+                borderStyle: 'solid',
+                borderRadius: 10,
+                fontSize: 14,
+                isCollapsed: false,
+                collapsedWidth: null,
+                collapsedHeight: null,
+                innerViewX: 0,
+                innerViewY: 0,
+                innerViewZoom: 1.0,
+                showChildBadge: true,
+                isChecked: false
+            };
+            diag.nodes.push(newContainer);
+
+            for (const id of topIds) {
+                const n = diag.nodes.find(x => x.id === id);
+                if (!n || isCircularNesting(diag.nodes, n.id, newContainerId)) continue;
+                n.parentNodeId = newContainerId;
+            }
+
+            // Preserve internal edges (same parent = newContainerId); prune cross-level edges prohibited by schema
+            const beforeEdgeCount = diag.edges.length;
+            diag.edges = diag.edges.filter(ed => {
+                const s = diag.nodes.find(x => x.id === ed.sourceNodeId);
+                const tg = diag.nodes.find(x => x.id === ed.targetNodeId);
+                return s && tg && (s.parentNodeId || null) === (tg.parentNodeId || null);
+            });
+            removedCrossEdges = beforeEdgeCount - diag.edges.length;
+        });
+
+        this.store.selectNode(newContainerId);
+        showToast(
+            removedCrossEdges > 0 ? t('multi.groupedWithPrunedEdges', { count: removedCrossEdges }) : t('multi.groupedSuccess'),
+            removedCrossEdges > 0 ? 'warning' : 'success'
+        );
+        return newContainerId;
+    }
+
+    ungroupContainer(containerId) {
+        const d = this.store.diagram;
+        if (!d || !this.store.isEditMode()) return;
+        const group = d.nodes.find(n => n.id === containerId && n.nodeType === 'container');
+        if (!group) return;
+
+        const targetParentId = group.parentNodeId || null;
+        const directKids = getDirectChildren(d.nodes, group.id);
+        const directKidIds = directKids.map(k => k.id);
+        const kidIdSet = new Set(directKidIds);
+        const wasInsideGroup = this.store.currentScopeParentId === group.id;
+
+        // Compute offset so released children remain visually anchored at the group's exact center
+        let dx = 0;
+        let dy = 0;
+        if (directKids.length > 0) {
+            const internalEdges = d.edges.filter(e => kidIdSet.has(e.sourceNodeId) && kidIdSet.has(e.targetNodeId));
+            const kidsBox = computeNodesBoundingBox(directKids, internalEdges);
+            const groupCenterX = group.posX + group.width / 2;
+            const groupCenterY = group.posY + group.height / 2;
+            const kidsCenterX = kidsBox.x + kidsBox.w / 2;
+            const kidsCenterY = kidsBox.y + kidsBox.h / 2;
+            dx = Math.round(groupCenterX - kidsCenterX);
+            dy = Math.round(groupCenterY - kidsCenterY);
+        }
+
+        let nextZ = this.store.getNextZIndex(targetParentId);
+
+        this.store.mutate(diag => {
+            // 1. Reparent direct children to group's parent (preserving any nested sub-containers intact!)
+            for (const kid of diag.nodes) {
+                if (kid.parentNodeId === group.id) {
+                    kid.parentNodeId = targetParentId;
+                    kid.posX += dx;
+                    kid.posY += dy;
+                    kid.zIndex = nextZ++;
+                }
+            }
+
+            // 2. Shift waypoints of edges between released direct children by exact same (dx, dy)
+            if (dx !== 0 || dy !== 0) {
+                for (const ed of diag.edges) {
+                    if (kidIdSet.has(ed.sourceNodeId) && kidIdSet.has(ed.targetNodeId) && ed.waypointsJson) {
+                        const wps = parseWaypoints(ed);
+                        if (wps.length > 0) {
+                            ed.waypointsJson = serializeWaypoints(wps.map(p => ({ x: p.x + dx, y: p.y + dy })));
+                        }
+                    }
+                }
+            }
+
+            // 3. Remove edges directly attached to the group container itself (prevent dangling edges)
+            diag.edges = diag.edges.filter(e => e.sourceNodeId !== group.id && e.targetNodeId !== group.id);
+
+            // 4. Remove the now-empty group container
+            diag.nodes = diag.nodes.filter(n => n.id !== group.id);
+        });
+
+        if (wasInsideGroup) {
+            this.store.setScope(targetParentId);
+        }
+
+        // Select all released elements immediately so user can move or re-group them
+        if (directKidIds.length > 0) {
+            this.store.selectNodes(directKidIds);
+        } else {
+            this.store.clearSelection();
+        }
+        showToast(t('multi.ungroupedSuccess'), 'success');
+    }
+
+    // =========================================================================
+    // ACTION RING QUICK EDIT POPOVER (Shape + Font Size, Zero Modal, Full Undo)
+    // =========================================================================
+    cancelQuickEditCloseTimer() {
+        if (this._quickEditCloseTimer) {
+            clearTimeout(this._quickEditCloseTimer);
+            this._quickEditCloseTimer = null;
+        }
+    }
+
+    scheduleQuickEditClose(delayMs = 200) {
+        this.cancelQuickEditCloseTimer();
+        this._quickEditCloseTimer = setTimeout(() => {
+            this._quickEditCloseTimer = null;
+            if (!this._quickEditPinned) {
+                this.closeQuickEditPopover();
+            }
+        }, delayMs);
+    }
+
+    closeQuickEditPopover() {
+        this.cancelQuickEditCloseTimer();
+        this._quickEditNodeId = null;
+        this._quickEditPinned = false;
+        this._quickEditAnchorBtn = null;
+        if (this._quickEditEl) {
+            this._quickEditEl.hidden = true;
+            this._quickEditEl.replaceChildren();
+        }
+    }
+
+    ensureQuickEditPopover() {
+        if (this._quickEditEl && document.body.contains(this._quickEditEl)) {
+            return this._quickEditEl;
+        }
+        const el = document.createElement('div');
+        el.id = 'nm-quick-edit-popover';
+        el.className = 'nm-quick-edit-popover';
+        el.hidden = true;
+        el.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+        el.addEventListener('click', (ev) => ev.stopPropagation());
+        el.addEventListener('pointerenter', (ev) => {
+            if (ev.pointerType === 'mouse') this.cancelQuickEditCloseTimer();
+        });
+        el.addEventListener('pointerleave', (ev) => {
+            if (ev.pointerType === 'mouse' && !this._quickEditPinned) {
+                this.scheduleQuickEditClose();
+            }
+        });
+        document.body.appendChild(el);
+        this._quickEditEl = el;
+        return el;
+    }
+
+    buildShapeGlyphSvg(shape) {
+        const svg = svgEl('svg', { viewBox: '0 0 24 18', width: 22, height: 16, 'aria-hidden': 'true' });
+        const attrs = { fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8 };
+        if (shape === 'rect') {
+            svg.appendChild(svgEl('rect', { x: 2.5, y: 2.5, width: 19, height: 13, rx: 0, ...attrs }));
+        } else if (shape === 'rounded') {
+            svg.appendChild(svgEl('rect', { x: 2.5, y: 2.5, width: 19, height: 13, rx: 4, ...attrs }));
+        } else if (shape === 'ellipse') {
+            svg.appendChild(svgEl('ellipse', { cx: 12, cy: 9, rx: 9.5, ry: 6.5, ...attrs }));
+        } else if (shape === 'diamond') {
+            svg.appendChild(svgEl('polygon', { points: '12,2 22,9 12,16 2,9', ...attrs }));
+        } else {
+            svg.appendChild(svgEl('rect', { x: 2.5, y: 2.5, width: 19, height: 13, rx: 6.5, ...attrs }));
+        }
+        return svg;
+    }
+
+    openQuickEditPopover(nodeId, anchorBtn, { pinned = false } = {}) {
+        const d = this.store.diagram;
+        if (!d || !this.store.isEditMode()) return;
+        const node = d.nodes.find(n => n.id === nodeId);
+        if (!node) return;
+
+        this.cancelQuickEditCloseTimer();
+        this._quickEditNodeId = nodeId;
+        this._quickEditPinned = Boolean(pinned || this._quickEditPinned);
+        this._quickEditAnchorBtn = anchorBtn;
+
+        const pop = this.ensureQuickEditPopover();
+        pop.replaceChildren();
+
+        const isSticky = node.nodeType === 'sticky';
+
+        // Upper strip: Shape Picker (5 visual shapes, available for both regular nodes and containers; hidden for sticky notes)
+        if (!isSticky) {
+            const shapeSec = document.createElement('div');
+            shapeSec.className = 'nm-quick-edit-section';
+
+            const shapeTitle = document.createElement('div');
+            shapeTitle.className = 'nm-quick-edit-label';
+            shapeTitle.textContent = t('node.shape');
+            shapeSec.appendChild(shapeTitle);
+
+            const shapeRow = document.createElement('div');
+            shapeRow.className = 'nm-quick-shape-row';
+
+            const currentShape = node.shape === 'container' ? 'rounded' : (node.shape || 'rounded');
+            const shapes = [
+                ['rect', 'node.shapeRect'],
+                ['rounded', 'node.shapeRounded'],
+                ['ellipse', 'node.shapeEllipse'],
+                ['diamond', 'node.shapeDiamond'],
+                ['pill', 'node.shapePill']
+            ];
+
+            for (const [val, labelKey] of shapes) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'nm-quick-shape-btn' + (currentShape === val ? ' is-active' : '');
+                btn.title = t(labelKey);
+                btn.setAttribute('aria-label', t(labelKey));
+                btn.setAttribute('aria-pressed', String(currentShape === val));
+                btn.appendChild(this.buildShapeGlyphSvg(val));
+                btn.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    this.store.mutate(diag => {
+                        const target = diag.nodes.find(x => x.id === nodeId);
+                        if (target) target.shape = val;
+                    });
+                    // Keep popover live & refresh active highlight
+                    if (this._quickEditAnchorBtn && document.body.contains(this._quickEditAnchorBtn)) {
+                        this.openQuickEditPopover(nodeId, this._quickEditAnchorBtn, { pinned: this._quickEditPinned });
+                    }
+                });
+                shapeRow.appendChild(btn);
+            }
+
+            shapeSec.appendChild(shapeRow);
+            pop.appendChild(shapeSec);
+        }
+
+        // Lower strip: Font Size (A- / Input / A+ + Quick Presets)
+        const fontSec = document.createElement('div');
+        fontSec.className = 'nm-quick-edit-section';
+
+        const fontTitle = document.createElement('div');
+        fontTitle.className = 'nm-quick-edit-label';
+        fontTitle.textContent = t('node.fontSize');
+        fontSec.appendChild(fontTitle);
+
+        const currFont = Math.max(10, Math.min(72, Number(node.fontSize) || 14));
+        const applyFontSize = (nextVal) => {
+            const clamped = Math.max(10, Math.min(72, Math.round(Number(nextVal) || 14)));
+            const currentNode = this.store.diagram?.nodes.find(x => x.id === nodeId);
+            if (!currentNode || currentNode.fontSize === clamped) return;
+            this.store.mutate(diag => {
+                const target = diag.nodes.find(x => x.id === nodeId);
+                if (target) target.fontSize = clamped;
+            });
+            if (this._quickEditAnchorBtn && document.body.contains(this._quickEditAnchorBtn)) {
+                this.openQuickEditPopover(nodeId, this._quickEditAnchorBtn, { pinned: this._quickEditPinned });
+            }
+        };
+
+        const fontCtrlRow = document.createElement('div');
+        fontCtrlRow.className = 'nm-quick-font-row';
+
+        const decBtn = document.createElement('button');
+        decBtn.type = 'button';
+        decBtn.className = 'nm-btn nm-btn-sm nm-quick-font-step';
+        decBtn.textContent = 'A-';
+        decBtn.title = t('node.fontSmaller');
+        decBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            applyFontSize(currFont - 2);
+        });
+
+        const sizeInput = document.createElement('input');
+        sizeInput.type = 'number';
+        sizeInput.className = 'nm-input nm-input-sm nm-quick-font-input';
+        sizeInput.min = '10';
+        sizeInput.max = '72';
+        sizeInput.value = String(currFont);
+        sizeInput.setAttribute('aria-label', t('node.fontSize'));
+        sizeInput.addEventListener('change', () => applyFontSize(sizeInput.value));
+        sizeInput.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') {
+                ev.preventDefault();
+                applyFontSize(sizeInput.value);
+            }
+        });
+
+        const incBtn = document.createElement('button');
+        incBtn.type = 'button';
+        incBtn.className = 'nm-btn nm-btn-sm nm-quick-font-step';
+        incBtn.textContent = 'A+';
+        incBtn.title = t('node.fontLarger');
+        incBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            applyFontSize(currFont + 2);
+        });
+
+        fontCtrlRow.append(decBtn, sizeInput, incBtn);
+        fontSec.appendChild(fontCtrlRow);
+
+        const presetsRow = document.createElement('div');
+        presetsRow.className = 'nm-quick-font-presets';
+        for (const sz of QUICK_FONT_PRESETS) {
+            const pBtn = document.createElement('button');
+            pBtn.type = 'button';
+            pBtn.className = 'nm-quick-preset-btn' + (currFont === sz ? ' is-active' : '');
+            pBtn.textContent = String(sz);
+            pBtn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                applyFontSize(sz);
+            });
+            presetsRow.appendChild(pBtn);
+        }
+        fontSec.appendChild(presetsRow);
+        pop.appendChild(fontSec);
+
+        this.positionQuickEditPopover(anchorBtn);
+    }
+
+    positionQuickEditPopover(anchorBtn) {
+        if (!this._quickEditEl || !anchorBtn) return;
+        const pop = this._quickEditEl;
+        const rect = anchorBtn.getBoundingClientRect();
+        const pad = 8;
+        const gap = 8;
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+
+        pop.style.left = '0px';
+        pop.style.top = '0px';
+        pop.style.visibility = 'hidden';
+        pop.hidden = false;
+
+        const popRect = pop.getBoundingClientRect();
+        const popW = popRect.width || 226;
+        const popH = popRect.height || 130;
+
+        let left = rect.left + rect.width / 2 - popW / 2;
+        if (left < pad) left = pad;
+        if (left + popW > vw - pad) left = Math.max(pad, vw - popW - pad);
+
+        // Prefer above the Edit button; auto-flip below when near top viewport edge
+        const spaceAbove = rect.top - pad - gap;
+        const spaceBelow = vh - rect.bottom - pad - gap;
+        let top;
+        if (spaceAbove >= popH || spaceAbove >= spaceBelow) {
+            top = Math.max(pad, rect.top - popH - gap);
+        } else {
+            top = Math.min(vh - popH - pad, rect.bottom + gap);
+        }
+
+        pop.style.left = `${Math.round(left)}px`;
+        pop.style.top = `${Math.round(top)}px`;
+        pop.style.visibility = '';
     }
 }

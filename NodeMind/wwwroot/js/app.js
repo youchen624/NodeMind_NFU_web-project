@@ -1,7 +1,7 @@
 import { applyI18n, getLang, setLang, onLangChange, t } from './i18n.js';
 import { apiRequest, showToast, setSessionReplacedContext, handleSessionReplaced } from './api.js';
 import { DiagramStore, createUuid } from './state.js';
-import { getDescendantIds, isCircularNesting, snapValue } from './geometry.js';
+import { getAncestorIds, getDescendantIds, isCircularNesting, snapValue, computeNodesBoundingBox, parseWaypoints, serializeWaypoints } from './geometry.js';
 import { CanvasEngine } from './canvas.js';
 import { OutlinePanel } from './outline.js';
 import { ModalManager } from './modals.js';
@@ -20,82 +20,145 @@ store.shareToken = shareToken;
 
 const modals = new ModalManager();
 
-function cloneSubtreePayload(rootNodeId) {
+function cloneSelectionPayload(rootNodeIds) {
     const d = store.diagram;
     if (!d) return null;
-    const root = d.nodes.find(n => n.id === rootNodeId);
-    if (!root) return null;
-    const descIds = root.nodeType === 'container' ? getDescendantIds(d.nodes, rootNodeId) : new Set();
-    const copyIds = new Set([rootNodeId, ...descIds]);
+    const rawIds = Array.isArray(rootNodeIds) ? rootNodeIds : [rootNodeIds];
+    const idSet = new Set(rawIds.filter(Boolean));
+    if (idSet.size === 0) return null;
+
+    // Filter to top-level ancestors within the selection to prevent duplicate subtree copies
+    const topIds = [];
+    for (const id of idSet) {
+        const ancestors = getAncestorIds(d.nodes, id);
+        let hasSelectedAncestor = false;
+        for (const aid of ancestors) {
+            if (idSet.has(aid)) {
+                hasSelectedAncestor = true;
+                break;
+            }
+        }
+        if (!hasSelectedAncestor && d.nodes.some(n => n.id === id)) {
+            topIds.push(id);
+        }
+    }
+    if (topIds.length === 0) return null;
+
+    const copyIds = new Set(topIds);
+    for (const tid of topIds) {
+        const node = d.nodes.find(n => n.id === tid);
+        if (node?.nodeType === 'container') {
+            for (const did of getDescendantIds(d.nodes, tid)) {
+                copyIds.add(did);
+            }
+        }
+    }
     const nodes = d.nodes.filter(n => copyIds.has(n.id)).map(n => JSON.parse(JSON.stringify(n)));
-    const edges = d.edges.filter(e => copyIds.has(e.sourceNodeId) && copyIds.has(e.targetNodeId)).map(e => JSON.parse(JSON.stringify(e)));
-    return { rootId: rootNodeId, nodes, edges };
+    const edges = d.edges
+        .filter(e => copyIds.has(e.sourceNodeId) && copyIds.has(e.targetNodeId))
+        .map(e => JSON.parse(JSON.stringify(e)));
+    return { rootIds: topIds, rootId: topIds[0], nodes, edges };
 }
 
-function pasteSubtreeIntoScope(payload, targetWorldX = null, targetWorldY = null, addCopySuffix = false) {
-    if (!store.isEditMode() || !store.diagram || !payload) return null;
+function pasteSelectionIntoScope(payload, targetWorldX = null, targetWorldY = null, addCopySuffix = false) {
+    if (!store.isEditMode() || !store.diagram || !payload) return [];
     const d = store.diagram;
+    const rootIds = Array.isArray(payload.rootIds) && payload.rootIds.length > 0
+        ? payload.rootIds
+        : (payload.rootId ? [payload.rootId] : []);
+    const rootIdSet = new Set(rootIds);
+    if (rootIdSet.size === 0) return [];
+
     const idMap = new Map();
     for (const n of payload.nodes) idMap.set(n.id, createUuid());
 
+    const topOrigNodes = payload.nodes.filter(n => rootIdSet.has(n.id));
+    const topBox = computeNodesBoundingBox(topOrigNodes);
+
+    let dx = 28;
+    let dy = 28;
+    if (targetWorldX !== null && targetWorldY !== null) {
+        const desiredLeft = snapValue(targetWorldX - topBox.w / 2, d.gridSize, d.gridSnapEnabled, false);
+        const desiredTop = snapValue(targetWorldY - topBox.h / 2, d.gridSize, d.gridSnapEnabled, false);
+        dx = desiredLeft - topBox.x;
+        dy = desiredTop - topBox.y;
+    }
+
     let nextZ = store.getNextZIndex();
-    const newRootId = idMap.get(payload.rootId);
+    const newRootIds = rootIds.map(id => idMap.get(id)).filter(Boolean);
 
     store.mutate(diag => {
         const newNodes = [];
         for (const orig of payload.nodes) {
             const clone = JSON.parse(JSON.stringify(orig));
             clone.id = idMap.get(orig.id);
-            if (orig.id === payload.rootId) {
+            if (rootIdSet.has(orig.id)) {
                 clone.parentNodeId = store.currentScopeParentId || null;
                 clone.zIndex = nextZ++;
-                if (targetWorldX !== null && targetWorldY !== null) {
-                    clone.posX = snapValue(targetWorldX - clone.width / 2, d.gridSize, d.gridSnapEnabled, false);
-                    clone.posY = snapValue(targetWorldY - clone.height / 2, d.gridSize, d.gridSnapEnabled, false);
-                } else {
-                    clone.posX += 28;
-                    clone.posY += 28;
-                }
-                if (addCopySuffix) {
+                clone.posX = orig.posX + dx;
+                clone.posY = orig.posY + dy;
+                if (addCopySuffix && rootIds.length === 1) {
                     clone.title = `${orig.title || ''} ${t('node.copySuffix')}`.trim();
                 }
             } else {
-                // Children keep their local coordinates unchanged!
+                // Nested children preserve their own local coordinates unchanged!
                 clone.parentNodeId = idMap.get(orig.parentNodeId) || null;
             }
             newNodes.push(clone);
         }
 
-        const newEdges = payload.edges.map(e => ({
-            ...JSON.parse(JSON.stringify(e)),
-            id: createUuid(),
-            sourceNodeId: idMap.get(e.sourceNodeId),
-            targetNodeId: idMap.get(e.targetNodeId)
-        }));
+        const newEdges = payload.edges.map(e => {
+            const cloneEdge = {
+                ...JSON.parse(JSON.stringify(e)),
+                id: createUuid(),
+                sourceNodeId: idMap.get(e.sourceNodeId),
+                targetNodeId: idMap.get(e.targetNodeId)
+            };
+            // Shift waypoints for edges directly between top-level pasted nodes
+            if (rootIdSet.has(e.sourceNodeId) && rootIdSet.has(e.targetNodeId) && cloneEdge.waypointsJson) {
+                const wps = parseWaypoints(cloneEdge);
+                if (wps.length > 0) {
+                    cloneEdge.waypointsJson = serializeWaypoints(wps.map(p => ({ x: p.x + dx, y: p.y + dy })));
+                }
+            }
+            return cloneEdge;
+        });
 
         diag.nodes.push(...newNodes);
         diag.edges.push(...newEdges);
     });
 
-    store.selectNode(newRootId);
-    return newRootId;
+    if (newRootIds.length === 1) {
+        store.selectNode(newRootIds[0]);
+    } else if (newRootIds.length > 1) {
+        store.selectNodes(newRootIds);
+    }
+    return newRootIds;
 }
 
 function duplicateNodeSubtree(rootNodeId) {
-    const payload = cloneSubtreePayload(rootNodeId);
+    const payload = cloneSelectionPayload([rootNodeId]);
     if (!payload) return;
-    pasteSubtreeIntoScope(payload, null, null, true);
+    pasteSelectionIntoScope(payload, null, null, true);
 }
 
-function copyNodeToClipboard(nodeId) {
-    const payload = cloneSubtreePayload(nodeId);
+function duplicateSelectedNodes() {
+    const ids = store.getSelectedNodeIds();
+    if (ids.length === 0) return;
+    const payload = cloneSelectionPayload(ids);
+    if (!payload) return;
+    pasteSelectionIntoScope(payload, null, null, ids.length === 1);
+}
+
+function copyNodesToClipboard(nodeIds) {
+    const payload = cloneSelectionPayload(nodeIds);
     if (!payload) return;
     store.clipboard = { mode: 'copy', ...payload };
     showToast(t('ctx.copiedNode'), 'info');
 }
 
-function cutNodeToClipboard(nodeId) {
-    const payload = cloneSubtreePayload(nodeId);
+function cutNodesToClipboard(nodeIds) {
+    const payload = cloneSelectionPayload(nodeIds);
     if (!payload) return;
     store.clipboard = { mode: 'cut', ...payload };
     const toRemove = new Set(payload.nodes.map(n => n.id));
@@ -109,7 +172,7 @@ function cutNodeToClipboard(nodeId) {
 
 function pasteClipboard(worldX = null, worldY = null) {
     if (!store.clipboard) return;
-    pasteSubtreeIntoScope(store.clipboard, worldX, worldY, store.clipboard.mode === 'copy');
+    pasteSelectionIntoScope(store.clipboard, worldX, worldY, store.clipboard.mode === 'copy');
     if (store.clipboard.mode === 'cut') {
         store.clipboard = null;
     }
@@ -168,6 +231,7 @@ const canvas = new CanvasEngine(store, {
     isContextMenuOpen: () => contextMenu?.isOpen() || false,
     openContextMenuAt: (cx, cy, targetEl) => contextMenu?.openAtPoint(cx, cy, targetEl),
     openNodeContextMenu: (nodeId, cx, cy) => contextMenu?.openForNode(nodeId, cx, cy),
+    openMultiContextMenu: (cx, cy) => contextMenu?.openForMultiSelection(cx, cy),
     openEdgeContextMenu: (edgeId, cx, cy) => contextMenu?.openForEdge(edgeId, cx, cy),
     openNodeModal: (nodeId, opts = {}) => {
         const node = store.diagram?.nodes.find(n => n.id === nodeId);
@@ -211,7 +275,8 @@ const canvas = new CanvasEngine(store, {
             onConfirm
         });
     },
-    duplicateNodeTree: (nodeId) => duplicateNodeSubtree(nodeId)
+    duplicateNodeTree: (nodeId) => duplicateNodeSubtree(nodeId),
+    duplicateSelectedNodes: () => duplicateSelectedNodes()
 });
 
 const outline = new OutlinePanel(store, canvas, {
@@ -224,9 +289,12 @@ contextMenu = new ContextMenuManager(store, canvas, {
     openNodeViewer: (id) => canvas.callbacks.openNodeViewer(id),
     viewEdgeInfo: (edge) => modals.openEdgeViewer(edge),
     locateInOutline: (id) => { outline.toggle(true); outline.locateNode(id); },
-    copyNode: (id) => copyNodeToClipboard(id),
-    cutNode: (id) => cutNodeToClipboard(id),
+    copyNode: (id) => copyNodesToClipboard([id]),
+    cutNode: (id) => cutNodesToClipboard([id]),
     duplicateNode: (id) => duplicateNodeSubtree(id),
+    copySelected: () => copyNodesToClipboard(store.getSelectedNodeIds()),
+    cutSelected: () => cutNodesToClipboard(store.getSelectedNodeIds()),
+    duplicateSelected: () => duplicateSelectedNodes(),
     pasteAt: (wx, wy) => pasteClipboard(wx, wy),
     openMoveToContainerModal: (id) => {
         const node = store.diagram?.nodes.find(n => n.id === id);
@@ -1014,9 +1082,13 @@ function bindWorkspaceEvents() {
         e.stopPropagation();
         const willOpen = dlMenu.hidden;
         closeAllDropdowns();
+        if (window.innerWidth <= 768) outline.toggle(false);
         if (willOpen) syncExportScopeUi();
         dlMenu.hidden = !willOpen;
         btnDlCaret.setAttribute('aria-expanded', String(willOpen));
+    });
+    document.getElementById('btn-account-menu')?.addEventListener('click', () => {
+        if (window.innerWidth <= 768) outline.toggle(false);
     });
     // Prevent scope option clicks inside download dropdown from prematurely closing the menu
     document.getElementById('export-scope-box')?.addEventListener('click', (e) => e.stopPropagation());
@@ -1074,6 +1146,7 @@ function bindWorkspaceEvents() {
     document.getElementById('btn-mobile-export-svg')?.addEventListener('click', () => { closeMobileMenu(); exportDiagramSvg(store, getExportOptions()); });
     document.getElementById('btn-mobile-export-json')?.addEventListener('click', () => { closeMobileMenu(); exportDiagramJson(store, getExportOptions()); });
     document.getElementById('btn-mobile-import-json')?.addEventListener('click', () => { closeMobileMenu(); document.getElementById('btn-import-json')?.click(); });
+    document.getElementById('btn-mobile-import-opendata')?.addEventListener('click', () => { closeMobileMenu(); document.getElementById('btn-import-opendata')?.click(); });
 
     // Mobile Circular Top-Left Toolbar Toggle + Desktop Width Restoration
     document.getElementById('btn-mobile-toolbar-toggle')?.addEventListener('click', (e) => {
@@ -1184,6 +1257,77 @@ function bindWorkspaceEvents() {
         });
     });
 
+    document.getElementById('btn-import-opendata')?.addEventListener('click', () => {
+        modals.openOpenDataImport({
+            canInsertCurrent: store.isEditMode() && Boolean(store.diagram),
+            onCreateNew: async (built) => {
+                try {
+                    const payload = {
+                        title: built.title,
+                        description: t('opendata.importedDesc'),
+                        gridEnabled: true,
+                        gridSnapEnabled: true,
+                        gridSize: 20,
+                        gridStyle: 'dots',
+                        defaultEdgeCurve: 'bezier',
+                        defaultEdgeLineStyle: 'solid',
+                        defaultEdgeArrowType: 'forward',
+                        viewportX: 0,
+                        viewportY: 0,
+                        viewportZoom: 1,
+                        nodes: built.nodes,
+                        edges: built.edges
+                    };
+                    const created = await apiRequest('/api/diagrams/import', { method: 'POST', body: payload });
+                    await refreshDiagramList();
+                    store.loadDiagram(created);
+                    localStorage.setItem('nodemind_last_diagram', created.id);
+                    canvas.fitView();
+                    showToast(t('opendata.successNew', { count: built.nodes.length }), 'success');
+                } catch (err) {
+                    showToast(err.message || t('err.UNKNOWN'), 'error');
+                }
+            },
+            onInsertCurrent: (built) => {
+                if (!store.isEditMode() || !store.diagram) return;
+                const scopeParentId = store.currentScopeParentId || null;
+                const existingScopeNodes = store.getScopeNodes(scopeParentId);
+                let offsetX = 0;
+                let offsetY = 0;
+                if (existingScopeNodes.length > 0) {
+                    const existBox = computeNodesBoundingBox(existingScopeNodes);
+                    offsetX = Math.round(existBox.x + existBox.w + 80);
+                    offsetY = Math.round(existBox.y);
+                }
+                let nextZ = store.getNextZIndex(scopeParentId);
+                const insertedTopIds = [];
+
+                store.mutate(diag => {
+                    for (const n of built.nodes) {
+                        const copy = JSON.parse(JSON.stringify(n));
+                        if (!copy.parentNodeId) {
+                            copy.parentNodeId = scopeParentId;
+                            copy.posX += offsetX;
+                            copy.posY += offsetY;
+                            copy.zIndex = nextZ++;
+                            insertedTopIds.push(copy.id);
+                        }
+                        diag.nodes.push(copy);
+                    }
+                    for (const e of built.edges) {
+                        diag.edges.push(JSON.parse(JSON.stringify(e)));
+                    }
+                });
+
+                if (insertedTopIds.length > 0) {
+                    store.selectNodes(insertedTopIds);
+                }
+                canvas.fitView();
+                showToast(t('opendata.successInsert', { count: built.nodes.length }), 'success');
+            }
+        });
+    });
+
     // Keyboard Shortcuts
     window.addEventListener('keydown', (e) => {
         const modalOpen = !document.getElementById('modal-root')?.hidden;
@@ -1220,6 +1364,10 @@ function bindWorkspaceEvents() {
         }
 
         if (e.key === 'Escape') {
+            if (canvas._quickEditEl && !canvas._quickEditEl.hidden) {
+                canvas.closeQuickEditPopover();
+                return;
+            }
             const mobileOverlay = document.getElementById('mobile-nav-overlay');
             if (mobileOverlay && !mobileOverlay.hidden) {
                 closeMobileMenu();
@@ -1234,7 +1382,7 @@ function bindWorkspaceEvents() {
                 canvas.cancelPendingTools();
                 return;
             }
-            if (store.selectedNodeId || store.selectedEdgeId) {
+            if (store.selectedNodeId || store.selectedNodeIds.size > 0 || store.selectedEdgeId) {
                 store.clearSelection();
                 return;
             }
@@ -1246,15 +1394,25 @@ function bindWorkspaceEvents() {
 
         if (!store.isEditMode()) return;
 
-        // Clipboard shortcuts
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && store.selectedNodeId) {
+        // Clipboard & Multi-Selection shortcuts
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && store.selectedNodeIds.size > 0) {
             e.preventDefault();
-            copyNodeToClipboard(store.selectedNodeId);
+            copyNodesToClipboard(store.getSelectedNodeIds());
             return;
         }
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x' && store.selectedNodeId) {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x' && store.selectedNodeIds.size > 0) {
             e.preventDefault();
-            cutNodeToClipboard(store.selectedNodeId);
+            cutNodesToClipboard(store.getSelectedNodeIds());
+            return;
+        }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && store.selectedNodeIds.size > 0) {
+            e.preventDefault();
+            duplicateSelectedNodes();
+            return;
+        }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g' && store.selectedNodeIds.size > 0) {
+            e.preventDefault();
+            canvas.groupSelectedNodes();
             return;
         }
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && store.clipboard) {
@@ -1272,8 +1430,8 @@ function bindWorkspaceEvents() {
         else if (k === 'l') { canvas.clearGhostPreview(); store.setTool('edge'); }
         else if (k === 'h') { canvas.clearGhostPreview(); store.setTool('pan'); }
         else if (e.key === 'Delete' || e.key === 'Backspace') {
-            if (store.selectedNodeId) {
-                canvas.requestDeleteNode(store.selectedNodeId);
+            if (store.selectedNodeIds.size > 0) {
+                canvas.requestDeleteSelectedNodes();
             } else if (store.selectedEdgeId) {
                 const eid = store.selectedEdgeId;
                 store.mutate(diag => { diag.edges = diag.edges.filter(ed => ed.id !== eid); });

@@ -1,4 +1,4 @@
-// Diagram State Store + Multi-Level Scope + Clipboard + Undo/Redo History Stack (No Auto-Save)
+// Diagram State Store + Multi-Level Scope + Multi-Selection + Clipboard + Undo/Redo History Stack (No Auto-Save)
 
 const MAX_HISTORY = 80;
 
@@ -23,13 +23,15 @@ export class DiagramStore {
         this.diagram = null;
 
         this.currentScopeParentId = null; // null = root canvas, Guid = drilled-in container
-        this.clipboard = null; // { mode: 'copy' | 'cut', nodes: [...], edges: [...] }
+        this.clipboard = null; // { mode: 'copy' | 'cut', rootIds: [...], nodes: [...], edges: [...] }
 
         this.mode = 'edit'; // 'edit' | 'view'
         this.tool = 'select'; // 'select' | 'node' | 'container' | 'image' | 'sticky' | 'edge' | 'pan'
         this.showStickyNotes = true;
         this.selectedNodeId = null;
+        this.selectedNodeIds = new Set();
         this.selectedEdgeId = null;
+        this.mobileMultiSelectMode = false;
 
         this.isDirty = false;
         this.undoStack = [];
@@ -61,7 +63,9 @@ export class DiagramStore {
         this.diagram = deepClone(detailDto);
         this.currentScopeParentId = null;
         this.selectedNodeId = null;
+        this.selectedNodeIds = new Set();
         this.selectedEdgeId = null;
+        this.mobileMultiSelectMode = false;
         this.isDirty = false;
         this.undoStack = [];
         this.redoStack = [];
@@ -115,7 +119,9 @@ export class DiagramStore {
         const target = parentId ? this.diagram.nodes.find(n => n.id === parentId && n.nodeType === 'container') : null;
         this.currentScopeParentId = target ? target.id : null;
         this.selectedNodeId = null;
+        this.selectedNodeIds = new Set();
         this.selectedEdgeId = null;
+        this.mobileMultiSelectMode = false;
         this.emit('scopeChanged');
     }
 
@@ -165,7 +171,9 @@ export class DiagramStore {
         if (this.mode === 'view') {
             this.tool = 'select';
             this.selectedNodeId = null;
+            this.selectedNodeIds = new Set();
             this.selectedEdgeId = null;
+            this.mobileMultiSelectMode = false;
         }
         this.emit('modeChanged');
     }
@@ -176,22 +184,88 @@ export class DiagramStore {
         this.emit('toolChanged');
     }
 
+    isNodeSelected(nodeId) {
+        return Boolean(nodeId && this.selectedNodeIds.has(nodeId));
+    }
+
+    getSelectedNodeIds() {
+        return Array.from(this.selectedNodeIds);
+    }
+
+    hasMultiSelection() {
+        return this.selectedNodeIds.size > 1 || (this.mobileMultiSelectMode && this.selectedNodeIds.size > 0);
+    }
+
     selectNode(nodeId) {
+        this.selectedNodeIds = new Set();
+        if (nodeId) {
+            this.selectedNodeIds.add(nodeId);
+        }
         this.selectedNodeId = nodeId || null;
         this.selectedEdgeId = null;
+        this.mobileMultiSelectMode = false;
+        this.emit('selectionChanged');
+    }
+
+    selectNodes(nodeIds, { primaryId = null, keepMultiMode = false } = {}) {
+        const scopeIds = new Set(this.getScopeNodes().map(n => n.id));
+        const nextSet = new Set();
+        for (const id of (nodeIds || [])) {
+            if (id && scopeIds.has(id)) {
+                nextSet.add(id);
+            }
+        }
+        this.selectedNodeIds = nextSet;
+        if (primaryId && nextSet.has(primaryId)) {
+            this.selectedNodeId = primaryId;
+        } else {
+            this.selectedNodeId = nextSet.size === 1 ? Array.from(nextSet)[0] : (nextSet.size > 1 ? Array.from(nextSet)[nextSet.size - 1] : null);
+        }
+        this.selectedEdgeId = null;
+        if (!keepMultiMode) {
+            this.mobileMultiSelectMode = false;
+        } else if (nextSet.size === 0) {
+            this.mobileMultiSelectMode = false;
+        }
+        this.emit('selectionChanged');
+    }
+
+    toggleNodeSelection(nodeId, { enableMobileMultiMode = false } = {}) {
+        if (!nodeId) return;
+        const scopeIds = new Set(this.getScopeNodes().map(n => n.id));
+        if (!scopeIds.has(nodeId)) return;
+
+        if (this.selectedNodeIds.has(nodeId)) {
+            this.selectedNodeIds.delete(nodeId);
+        } else {
+            this.selectedNodeIds.add(nodeId);
+        }
+
+        const arr = Array.from(this.selectedNodeIds);
+        this.selectedNodeId = arr.length > 0 ? arr[arr.length - 1] : null;
+        this.selectedEdgeId = null;
+        if (enableMobileMultiMode) {
+            this.mobileMultiSelectMode = arr.length > 0;
+        } else if (arr.length === 0) {
+            this.mobileMultiSelectMode = false;
+        }
         this.emit('selectionChanged');
     }
 
     selectEdge(edgeId) {
         this.selectedEdgeId = edgeId || null;
         this.selectedNodeId = null;
+        this.selectedNodeIds = new Set();
+        this.mobileMultiSelectMode = false;
         this.emit('selectionChanged');
     }
 
     clearSelection() {
-        if (this.selectedNodeId || this.selectedEdgeId) {
+        if (this.selectedNodeId || this.selectedNodeIds.size > 0 || this.selectedEdgeId || this.mobileMultiSelectMode) {
             this.selectedNodeId = null;
+            this.selectedNodeIds = new Set();
             this.selectedEdgeId = null;
+            this.mobileMultiSelectMode = false;
             this.emit('selectionChanged');
         }
     }
@@ -282,11 +356,22 @@ export class DiagramStore {
         if (this.currentScopeParentId && !this.diagram.nodes.some(n => n.id === this.currentScopeParentId && n.nodeType === 'container')) {
             this.currentScopeParentId = null;
         }
-        if (this.selectedNodeId) {
-            const sel = this.diagram.nodes.find(n => n.id === this.selectedNodeId);
-            if (!sel || (sel.parentNodeId || null) !== (this.currentScopeParentId || null)) {
-                this.selectedNodeId = null;
+        const scopeIds = new Set(this.getScopeNodes().map(n => n.id));
+        if (this.selectedNodeIds.size > 0) {
+            for (const id of Array.from(this.selectedNodeIds)) {
+                if (!scopeIds.has(id)) {
+                    this.selectedNodeIds.delete(id);
+                }
             }
+        }
+        if (this.selectedNodeId && !scopeIds.has(this.selectedNodeId)) {
+            this.selectedNodeId = this.selectedNodeIds.size > 0 ? Array.from(this.selectedNodeIds)[this.selectedNodeIds.size - 1] : null;
+        }
+        if (this.selectedNodeId && !this.selectedNodeIds.has(this.selectedNodeId)) {
+            this.selectedNodeIds.add(this.selectedNodeId);
+        }
+        if (this.selectedNodeIds.size === 0) {
+            this.mobileMultiSelectMode = false;
         }
         if (this.selectedEdgeId && !this.diagram.edges.some(e => e.id === this.selectedEdgeId)) {
             this.selectedEdgeId = null;

@@ -7,8 +7,26 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const PAGE_SIZE = 12;
 
 const publicThumbnailCache = new Map();
-let activeKebabMenu = null;
+let portalEl = null;
 let activeKebabBtn = null;
+let publicChromeBound = false;
+
+function ensureKebabPortal() {
+    if (portalEl && document.body.contains(portalEl)) {
+        return portalEl;
+    }
+    portalEl = document.getElementById('nm-public-kebab-portal');
+    if (!portalEl) {
+        portalEl = document.createElement('div');
+        portalEl.id = 'nm-public-kebab-portal';
+        portalEl.className = 'nm-dropdown-menu nm-kebab-portal';
+        portalEl.setAttribute('role', 'menu');
+        portalEl.hidden = true;
+        portalEl.addEventListener('click', (e) => e.stopPropagation());
+        document.body.appendChild(portalEl);
+    }
+    return portalEl;
+}
 
 export function formatPublicDate(iso) {
     if (!iso) return '-';
@@ -22,10 +40,9 @@ export function formatPublicDate(iso) {
 }
 
 export function closePublicMenus() {
-    if (activeKebabMenu) {
-        activeKebabMenu.hidden = true;
-        activeKebabMenu.classList.remove('is-open-up');
-        activeKebabMenu = null;
+    if (portalEl) {
+        portalEl.hidden = true;
+        portalEl.replaceChildren();
     }
     if (activeKebabBtn) {
         activeKebabBtn.setAttribute('aria-expanded', 'false');
@@ -33,6 +50,139 @@ export function closePublicMenus() {
     }
     document.querySelectorAll('.nm-dropdown-menu').forEach(m => { m.hidden = true; });
     document.querySelectorAll('[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false'));
+}
+
+function positionKebabPortal(triggerBtn, menuEl) {
+    const pad = 8;
+    const gap = 6;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const btnRect = triggerBtn.getBoundingClientRect();
+
+    menuEl.style.maxHeight = `${Math.max(140, vh - pad * 2)}px`;
+    menuEl.style.left = '0px';
+    menuEl.style.top = '0px';
+    menuEl.style.visibility = 'hidden';
+    menuEl.hidden = false;
+
+    const menuRect = menuEl.getBoundingClientRect();
+    const menuW = menuRect.width || 190;
+    const menuH = Math.min(menuRect.height || 220, vh - pad * 2);
+
+    // Align right edge with trigger button, then clamp safely inside viewport
+    let left = btnRect.right - menuW;
+    if (left < pad) left = pad;
+    if (left + menuW > vw - pad) left = Math.max(pad, vw - menuW - pad);
+
+    const spaceBelow = vh - btnRect.bottom - pad - gap;
+    const spaceAbove = btnRect.top - pad - gap;
+    let top;
+    if (spaceBelow >= menuH || spaceBelow >= spaceAbove) {
+        top = btnRect.bottom + gap;
+        if (top + menuH > vh - pad) {
+            top = Math.max(pad, vh - menuH - pad);
+        }
+    } else {
+        top = btnRect.top - menuH - gap;
+        if (top < pad) {
+            top = pad;
+        }
+    }
+
+    menuEl.style.left = `${Math.round(left)}px`;
+    menuEl.style.top = `${Math.round(top)}px`;
+    menuEl.style.visibility = '';
+}
+
+function openKebabPortal(triggerBtn, item, { modals, onChanged }) {
+    const shareUrl = `/share/${encodeURIComponent(item.shareToken)}`;
+    const menu = ensureKebabPortal();
+    menu.replaceChildren();
+
+    const addMenuItem = (label, onClick, extraClass = '') => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `nm-menu-item ${extraClass}`.trim();
+        btn.setAttribute('role', 'menuitem');
+        btn.textContent = label;
+        btn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            closePublicMenus();
+            await onClick();
+        });
+        menu.appendChild(btn);
+    };
+
+    const addMenuLink = (label, href) => {
+        const a = document.createElement('a');
+        a.className = 'nm-menu-item';
+        a.setAttribute('role', 'menuitem');
+        a.href = href;
+        a.textContent = label;
+        a.addEventListener('click', (e) => {
+            e.stopPropagation();
+            closePublicMenus();
+        });
+        menu.appendChild(a);
+    };
+
+    addMenuLink(t('explore.menuView'), shareUrl);
+    if (item.author?.slug) {
+        addMenuLink(t('explore.menuAuthorProfile'), `/u/${encodeURIComponent(item.author.slug)}`);
+    }
+
+    const sep1 = document.createElement('div');
+    sep1.className = 'nm-menu-sep';
+    menu.appendChild(sep1);
+
+    if (item.allowPublicDownload) {
+        addMenuItem(t('nav.downloadPng'), () => runPublicDownload(item, 'png'));
+        addMenuItem(t('nav.downloadSvg'), () => runPublicDownload(item, 'svg'));
+        addMenuItem(t('nav.downloadJson'), () => runPublicDownload(item, 'json'));
+    }
+
+    addMenuItem(t('explore.menuFork'), () => runPublicFork(item));
+    addMenuItem(t('explore.menuCopyLink'), async () => {
+        const fullUrl = `${window.location.origin}${shareUrl}`;
+        try {
+            await navigator.clipboard.writeText(fullUrl);
+            showToast(t('share.copiedLink'), 'success');
+        } catch {
+            showToast(fullUrl, 'info');
+        }
+    });
+
+    if (item.isOwner) {
+        const sep2 = document.createElement('div');
+        sep2.className = 'nm-menu-sep';
+        menu.appendChild(sep2);
+
+        addMenuLink(t('explore.menuEdit'), `/editor/${item.id}`);
+        addMenuItem(t('explore.menuUnlist'), () => {
+            if (modals) {
+                modals.openConfirm({
+                    title: t('explore.menuUnlist'),
+                    message: t('explore.unlistConfirm', { title: item.title }),
+                    confirmText: t('explore.menuUnlist'),
+                    danger: true,
+                    onConfirm: async () => {
+                        try {
+                            await apiRequest(`/api/public/diagrams/${item.id}/unlist`, { method: 'POST' });
+                            publicThumbnailCache.delete(item.id);
+                            showToast(t('explore.unlistSuccess'), 'success');
+                            await onChanged?.();
+                        } catch (err) {
+                            showToast(err.message || t('err.UNKNOWN'), 'error');
+                        }
+                    }
+                });
+            }
+        }, 'nm-menu-danger');
+    }
+
+    activeKebabBtn = triggerBtn;
+    triggerBtn.setAttribute('aria-expanded', 'true');
+    positionKebabPortal(triggerBtn, menu);
 }
 
 export function buildPublicThumbnailSvg(thumbData, uniqueKey = 'pub') {
@@ -253,129 +403,27 @@ export function renderPublicDiagramCard(item, { modals, onChanged, showAuthor = 
     titleEl.textContent = item.title || 'NodeMind';
     titleEl.title = item.title || '';
 
-    // 3-dot kebab menu (>= 36px touch target, never clipped by overflow:hidden)
-    const kebabWrap = document.createElement('div');
-    kebabWrap.className = 'nm-kebab-wrap';
-    kebabWrap.addEventListener('click', (e) => e.stopPropagation());
-
+    // Trigger-only 3-dot button; actual menu renders in document.body Portal (zero clipping / zero stacking conflict)
     const kebabBtn = document.createElement('button');
     kebabBtn.type = 'button';
     kebabBtn.className = 'nm-icon-btn nm-kebab-btn';
+    kebabBtn.dataset.kebabDiagramId = String(item.id);
     kebabBtn.setAttribute('aria-haspopup', 'menu');
     kebabBtn.setAttribute('aria-expanded', 'false');
     kebabBtn.setAttribute('aria-label', t('explore.moreActions'));
     kebabBtn.title = t('explore.moreActions');
     kebabBtn.innerHTML = '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="4.5" r="1.6" fill="currentColor"/><circle cx="10" cy="10" r="1.6" fill="currentColor"/><circle cx="10" cy="15.5" r="1.6" fill="currentColor"/></svg>';
 
-    const menu = document.createElement('div');
-    menu.className = 'nm-dropdown-menu nm-dropdown-right nm-kebab-menu';
-    menu.setAttribute('role', 'menu');
-    menu.hidden = true;
-
-    const addMenuItem = (label, onClick, extraClass = '') => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `nm-menu-item ${extraClass}`.trim();
-        btn.setAttribute('role', 'menuitem');
-        btn.textContent = label;
-        btn.addEventListener('click', async (e) => {
-            e.stopPropagation();
-            closePublicMenus();
-            await onClick();
-        });
-        menu.appendChild(btn);
-    };
-
-    const addMenuLink = (label, href) => {
-        const a = document.createElement('a');
-        a.className = 'nm-menu-item';
-        a.setAttribute('role', 'menuitem');
-        a.href = href;
-        a.textContent = label;
-        a.addEventListener('click', (e) => {
-            e.stopPropagation();
-            closePublicMenus();
-        });
-        menu.appendChild(a);
-    };
-
-    addMenuLink(t('explore.menuView'), shareUrl);
-    if (item.author?.slug) {
-        addMenuLink(t('explore.menuAuthorProfile'), `/u/${encodeURIComponent(item.author.slug)}`);
-    }
-
-    const sep1 = document.createElement('div');
-    sep1.className = 'nm-menu-sep';
-    menu.appendChild(sep1);
-
-    if (item.allowPublicDownload) {
-        addMenuItem(t('nav.downloadPng'), () => runPublicDownload(item, 'png'));
-        addMenuItem(t('nav.downloadSvg'), () => runPublicDownload(item, 'svg'));
-        addMenuItem(t('nav.downloadJson'), () => runPublicDownload(item, 'json'));
-    }
-
-    addMenuItem(t('explore.menuFork'), () => runPublicFork(item));
-    addMenuItem(t('explore.menuCopyLink'), async () => {
-        const fullUrl = `${window.location.origin}${shareUrl}`;
-        try {
-            await navigator.clipboard.writeText(fullUrl);
-            showToast(t('share.copiedLink'), 'success');
-        } catch {
-            showToast(fullUrl, 'info');
-        }
-    });
-
-    if (item.isOwner) {
-        const sep2 = document.createElement('div');
-        sep2.className = 'nm-menu-sep';
-        menu.appendChild(sep2);
-
-        addMenuLink(t('explore.menuEdit'), `/editor/${item.id}`);
-        addMenuItem(t('explore.menuUnlist'), () => {
-            if (modals) {
-                modals.openConfirm({
-                    title: t('explore.menuUnlist'),
-                    message: t('explore.unlistConfirm', { title: item.title }),
-                    confirmText: t('explore.menuUnlist'),
-                    danger: true,
-                    onConfirm: async () => {
-                        try {
-                            await apiRequest(`/api/public/diagrams/${item.id}/unlist`, { method: 'POST' });
-                            publicThumbnailCache.delete(item.id);
-                            showToast(t('explore.unlistSuccess'), 'success');
-                            await onChanged?.();
-                        } catch (err) {
-                            showToast(err.message || t('err.UNKNOWN'), 'error');
-                        }
-                    }
-                });
-            }
-        }, 'nm-menu-danger');
-    }
-
     kebabBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        const willOpen = menu.hidden;
+        const isSameOpen = activeKebabBtn === kebabBtn && portalEl && !portalEl.hidden;
         closePublicMenus();
-        if (willOpen) {
-            menu.hidden = false;
-            kebabBtn.setAttribute('aria-expanded', 'true');
-            activeKebabMenu = menu;
-            activeKebabBtn = kebabBtn;
-
-            // Flip menu upward if near viewport bottom so it is never cut off
-            const rect = kebabBtn.getBoundingClientRect();
-            const spaceBelow = window.innerHeight - rect.bottom;
-            if (spaceBelow < 280 && rect.top > 280) {
-                menu.classList.add('is-open-up');
-            } else {
-                menu.classList.remove('is-open-up');
-            }
+        if (!isSameOpen) {
+            openKebabPortal(kebabBtn, item, { modals, onChanged });
         }
     });
 
-    kebabWrap.append(kebabBtn, menu);
-    topRow.append(titleEl, kebabWrap);
+    topRow.append(titleEl, kebabBtn);
 
     const desc = document.createElement('p');
     desc.className = 'nm-card-desc';
@@ -493,17 +541,36 @@ export function renderPaginationBar(navEl, { page, totalPages, totalCount, onPag
 }
 
 export async function initPublicNavChrome() {
-    document.addEventListener('click', (e) => {
-        if (!e.target.closest('.nm-dropdown') && !e.target.closest('.nm-kebab-wrap')) {
-            closePublicMenus();
-        }
-    });
+    if (!publicChromeBound) {
+        publicChromeBound = true;
+        document.addEventListener('click', (e) => {
+            if (!e.target.closest('.nm-dropdown') &&
+                !e.target.closest('.nm-kebab-btn') &&
+                !e.target.closest('#nm-public-kebab-portal')) {
+                closePublicMenus();
+            }
+        });
 
-    document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') {
-            closePublicMenus();
-        }
-    });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                closePublicMenus();
+            }
+        });
+
+        window.addEventListener('scroll', (e) => {
+            // Allow scrolling inside the portal itself on ultra-short viewports
+            if (portalEl && (e.target === portalEl || portalEl.contains(e.target))) return;
+            if (portalEl && !portalEl.hidden) {
+                closePublicMenus();
+            }
+        }, { capture: true, passive: true });
+
+        window.addEventListener('resize', () => {
+            if (portalEl && !portalEl.hidden) {
+                closePublicMenus();
+            }
+        });
+    }
 
     const isAuth = document.body.dataset.authenticated === 'true';
 
@@ -619,6 +686,7 @@ function initExplorePage() {
     }
 
     function renderResponse(data) {
+        closePublicMenus();
         lastResponse = data;
         if (!gridEl) return;
         gridEl.replaceChildren();
@@ -657,6 +725,7 @@ function initExplorePage() {
             totalPages: data.totalPages,
             totalCount: data.totalCount,
             onPageChange: (nextPage) => {
+                closePublicMenus();
                 state.page = nextPage;
                 writeStateToUrl();
                 fetchGallery();
@@ -666,6 +735,7 @@ function initExplorePage() {
     }
 
     async function fetchGallery() {
+        closePublicMenus();
         const mySeq = ++reqSeq;
         if (gridEl && !lastResponse) {
             gridEl.className = 'nm-mgr-empty-wrap';
