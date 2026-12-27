@@ -557,7 +557,12 @@ function renderList() {
             strong.textContent = item.title;
             strong.title = item.title;
             titleLine.appendChild(strong);
-            if (item.isPublic) {
+            if (item.isListedInGallery) {
+                const gal = document.createElement('span');
+                gal.className = 'nm-role-badge nm-role-gallery';
+                gal.textContent = t('diagrams.galleryBadge');
+                titleLine.appendChild(gal);
+            } else if (item.isPublic) {
                 const pub = document.createElement('span');
                 pub.className = 'nm-role-badge nm-role-public';
                 pub.textContent = t('diagrams.publicBadge');
@@ -621,7 +626,12 @@ function renderList() {
         roleBadge.className = 'nm-role-badge' + (item.role === 'viewer' ? ' nm-role-viewer' : '');
         roleBadge.textContent = roleLabel(item.role);
         badges.appendChild(roleBadge);
-        if (item.isPublic) {
+        if (item.isListedInGallery) {
+            const gal = document.createElement('span');
+            gal.className = 'nm-role-badge nm-role-gallery';
+            gal.textContent = t('diagrams.galleryBadge');
+            badges.appendChild(gal);
+        } else if (item.isPublic) {
             const pub = document.createElement('span');
             pub.className = 'nm-role-badge nm-role-public';
             pub.textContent = t('diagrams.publicBadge');
@@ -736,6 +746,37 @@ function bindEvents() {
             }
         });
     });
+
+    document.getElementById('btn-mgr-import-opendata')?.addEventListener('click', () => {
+        modals.openOpenDataImport({
+            canInsertCurrent: false,
+            onCreateNew: async (built) => {
+                try {
+                    const payload = {
+                        title: built.title,
+                        description: t('opendata.importedDesc'),
+                        gridEnabled: true,
+                        gridSnapEnabled: true,
+                        gridSize: 20,
+                        gridStyle: 'dots',
+                        defaultEdgeCurve: 'bezier',
+                        defaultEdgeLineStyle: 'solid',
+                        defaultEdgeArrowType: 'forward',
+                        viewportX: 0,
+                        viewportY: 0,
+                        viewportZoom: 1,
+                        nodes: built.nodes,
+                        edges: built.edges
+                    };
+                    const created = await apiRequest('/api/diagrams/import', { method: 'POST', body: payload });
+                    showToast(t('opendata.successNew', { count: built.nodes.length }), 'success');
+                    window.location.href = `/editor/${created.id}`;
+                } catch (err) {
+                    showToast(err.message || t('err.UNKNOWN'), 'error');
+                }
+            }
+        });
+    });
 }
 
 async function init() {
@@ -745,7 +786,7 @@ async function init() {
     try {
         const me = await apiRequest('/api/auth/me');
         if (!me?.authenticated || !me.user) {
-            window.location.href = '/login';
+            window.location.href = me?.code === 'SESSION_REPLACED' ? '/login?reason=replaced' : '/login';
             return;
         }
         user = me.user;

@@ -47,8 +47,11 @@ public class UpdateProfileRequest
     [Required, EmailAddress, StringLength(150)]
     public string Email { get; set; } = string.Empty;
 
-    [StringLength(300)]
+    [StringLength(500)]
     public string? Bio { get; set; }
+
+    [StringLength(40)]
+    public string? PublicProfileSlug { get; set; }
 
     public string? CurrentPassword { get; set; }
 }
@@ -74,6 +77,7 @@ public class UserProfileDto
     public string Username { get; set; } = string.Empty;
     public string Email { get; set; } = string.Empty;
     public string? DisplayName { get; set; }
+    public string PublicProfileSlug { get; set; } = string.Empty;
     public string? Bio { get; set; }
     public string? AvatarFileName { get; set; }
     public string? GoogleEmail { get; set; }

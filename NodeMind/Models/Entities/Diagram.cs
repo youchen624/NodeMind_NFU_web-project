@@ -24,6 +24,8 @@ public class Diagram
     public bool IsPublic { get; set; } = false;
     public string? ShareToken { get; set; }
     public bool AllowPublicDownload { get; set; } = true;
+    public bool IsListedInGallery { get; set; } = false;
+    public DateTimeOffset? PublishedAt { get; set; }
 
     public int Revision { get; set; } = 1;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

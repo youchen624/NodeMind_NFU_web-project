@@ -26,7 +26,8 @@ public class NodeMindDbContext : DbContext
             entity.Property(u => u.Username).HasMaxLength(50).IsRequired();
             entity.Property(u => u.Email).HasMaxLength(150).IsRequired();
             entity.Property(u => u.DisplayName).HasMaxLength(60);
-            entity.Property(u => u.Bio).HasMaxLength(300);
+            entity.Property(u => u.PublicProfileSlug).HasMaxLength(40).IsRequired();
+            entity.Property(u => u.Bio).HasMaxLength(500);
             entity.Property(u => u.AvatarFileName).HasMaxLength(255);
             entity.Property(u => u.PasswordHash).HasMaxLength(256);
             entity.Property(u => u.PasswordSalt).HasMaxLength(64);
@@ -41,6 +42,7 @@ public class NodeMindDbContext : DbContext
 
             entity.HasIndex(u => u.Username).IsUnique();
             entity.HasIndex(u => u.Email).IsUnique();
+            entity.HasIndex(u => u.PublicProfileSlug).IsUnique();
             entity.HasIndex(u => u.GoogleSubjectId).IsUnique().HasFilter("[GoogleSubjectId] IS NOT NULL");
             entity.HasIndex(u => u.RegisterDeviceTokenHash);
             entity.HasIndex(u => u.RegisterDeviceHash);
@@ -64,10 +66,13 @@ public class NodeMindDbContext : DbContext
             entity.Property(d => d.IsPublic).HasDefaultValue(false);
             entity.Property(d => d.ShareToken).HasMaxLength(64);
             entity.Property(d => d.AllowPublicDownload).HasDefaultValue(true);
+            entity.Property(d => d.IsListedInGallery).HasDefaultValue(false);
+            entity.Property(d => d.PublishedAt);
             entity.Property(d => d.Revision).HasDefaultValue(1);
 
             entity.HasIndex(d => d.ShareToken).IsUnique().HasFilter("[ShareToken] IS NOT NULL");
             entity.HasIndex(d => d.OwnerId);
+            entity.HasIndex(d => new { d.IsListedInGallery, d.PublishedAt, d.UpdatedAt });
 
             entity.HasOne(d => d.Owner)
                 .WithMany(u => u.OwnedDiagrams)

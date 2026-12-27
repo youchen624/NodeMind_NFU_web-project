@@ -1,6 +1,16 @@
 import { t } from './i18n.js';
 import { apiRequest, showToast } from './api.js';
 import { isCircularNesting } from './geometry.js';
+import {
+    analyzeOpenData,
+    buildDiagramFromOpenData,
+    isAllowedOpenDataFileName,
+    OPENDATA_MAX_BYTES,
+    OPENDATA_MIN_DEPTH,
+    OPENDATA_MAX_DEPTH,
+    OPENDATA_DEFAULT_MAX_NODES,
+    OPENDATA_HARD_MAX_NODES
+} from './opendata.js';
 
 function el(tag, attrs = {}, children = []) {
     const node = document.createElement(tag);
@@ -327,34 +337,29 @@ export class ModalManager {
 
         const isNoFill = !node.fillColor || node.fillColor === 'transparent' || node.fillColor === 'none';
         const fillPicker = el('input', { type: 'color', className: 'nm-color-input', value: isNoFill ? '#1e293b' : toHexColor(node.fillColor, '#1e293b') });
-        const fillText = el('input', { type: 'text', className: 'nm-input nm-input-sm', value: isNoFill ? 'transparent' : node.fillColor });
         const noFillCheck = el('input', { type: 'checkbox', checked: isNoFill });
 
         fillPicker.addEventListener('input', () => {
             noFillCheck.checked = false;
-            fillText.value = fillPicker.value;
-        });
-        noFillCheck.addEventListener('change', () => {
-            fillText.value = noFillCheck.checked ? 'transparent' : fillPicker.value;
         });
 
         const textColorPicker = el('input', { type: 'color', className: 'nm-color-input', value: toHexColor(node.textColor, '#f1f5f9') });
-        const fontSizeInput = el('input', { type: 'number', className: 'nm-input', min: '10', max: '72', value: Math.max(10, Math.min(72, node.fontSize || 14)) });
+        const fontSizeInput = el('input', { type: 'number', className: 'nm-input nm-font-size-input', min: '8', max: '200', value: Math.max(8, Math.min(200, node.fontSize || 14)) });
         const fontDecBtn = el('button', {
             type: 'button',
             className: 'nm-btn nm-btn-sm',
             textContent: 'A-',
             title: t('node.fontSmaller'),
-            onClick: () => { fontSizeInput.value = String(Math.max(10, (Number(fontSizeInput.value) || 14) - 2)); }
+            onClick: () => { fontSizeInput.value = String(Math.max(8, (Number(fontSizeInput.value) || 14) - 2)); }
         });
         const fontIncBtn = el('button', {
             type: 'button',
             className: 'nm-btn nm-btn-sm',
             textContent: 'A+',
             title: t('node.fontLarger'),
-            onClick: () => { fontSizeInput.value = String(Math.min(72, (Number(fontSizeInput.value) || 14) + 2)); }
+            onClick: () => { fontSizeInput.value = String(Math.min(200, (Number(fontSizeInput.value) || 14) + 2)); }
         });
-        const fontRow = el('div', { className: 'nm-color-row' }, [fontDecBtn, fontSizeInput, fontIncBtn]);
+        const fontRow = el('div', { className: 'nm-color-row nm-font-size-row' }, [fontDecBtn, fontSizeInput, fontIncBtn]);
 
         const borderColorPicker = el('input', { type: 'color', className: 'nm-color-input', value: toHexColor(node.borderColor, '#38bdf8') });
         const borderWidthInput = el('input', { type: 'number', className: 'nm-input', min: '0', max: '20', step: '0.5', value: node.borderWidth ?? 2 });
@@ -449,7 +454,6 @@ export class ModalManager {
                 onClick: () => {
                     noFillCheck.checked = false;
                     fillPicker.value = bg;
-                    fillText.value = bg;
                     borderColorPicker.value = bd;
                     textColorPicker.value = tc;
                 }
@@ -459,41 +463,73 @@ export class ModalManager {
             body.push(el('div', { className: 'nm-field' }, [el('label', { textContent: t('sticky.colorPresets') }), presetRow]));
         }
 
-        body.push(
-            el('div', { className: 'nm-field' }, [el('label', { textContent: isSticky ? t('sticky.textLabel') : t('node.titleLabel') }), titleInput]),
-            el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.contentLabel') }), contentInput]),
-            el('div', { className: 'nm-field-row nm-field-row-4' }, [
-                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.posX') }), posXInput]),
-                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.posY') }), posYInput]),
-                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.width') }), widthInput]),
-                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.height') }), heightInput])
-            ]),
-            el('div', { className: 'nm-field-row nm-field-row-3' }, [
-                ...(isSticky ? [] : [el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.shape') }), shapeSelect])]),
-                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.textColor') }), textColorPicker]),
-                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.fontSize') }), fontRow])
-            ]),
-            el('div', { className: 'nm-field' }, [
-                el('label', { textContent: t('node.fillColor') }),
-                el('div', { className: 'nm-color-row' }, [
-                    fillPicker,
-                    fillText,
-                    el('label', { className: 'nm-checkbox-label' }, [noFillCheck, t('node.noFill')])
-                ])
-            ]),
-            el('div', { className: 'nm-field-row nm-field-row-4' }, [
-                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.borderColor') }), borderColorPicker]),
-                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.borderWidth') }), borderWidthInput]),
-                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.borderStyle') }), borderStyleSelect]),
-                el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.borderRadius') }), borderRadiusInput])
+        const titleField = el('div', { className: 'nm-field nm-node-title-col' }, [
+            el('label', { textContent: isSticky ? t('sticky.textLabel') : t('node.titleLabel') }),
+            titleInput
+        ]);
+        const checkedWrap = el('div', { className: 'nm-field nm-node-checked-col' }, [
+            el('label', { className: 'nm-sr-placeholder', textContent: '\u00A0' }),
+            el('label', { className: 'nm-checkbox-label nm-node-checked-box' }, [
+                isCheckedInput,
+                el('span', { textContent: t('node.isCheckedLabel') })
             ])
-        );
+        ]);
 
-        body.push(el('label', { className: 'nm-checkbox-label' }, [isCheckedInput, t('node.isCheckedLabel')]));
+        // Row 1 (2fr : 1fr): Display Title + Completed Checkbox
+        body.push(el('div', { className: 'nm-node-row-title' }, [titleField, checkedWrap]));
 
+        // Row 2 (Full Width): Internal Detailed Content
+        contentInput.classList.add('nm-node-content-textarea');
+        body.push(el('div', { className: 'nm-field' }, [
+            el('label', { textContent: t('node.contentLabel') }),
+            contentInput
+        ]));
+
+        // Row 3 (1:1 Split): Left = XY Group (X + Y), Right = Text Group (Text Color + Font Size A-/input/A+)
+        const xyGroup = el('div', { className: 'nm-field-row nm-node-xy-group' }, [
+            el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.posX') }), posXInput]),
+            el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.posY') }), posYInput])
+        ]);
+        const textGroup = el('div', { className: 'nm-node-text-group' }, [
+            el('div', { className: 'nm-field nm-node-text-color-field' }, [el('label', { textContent: t('node.textColor') }), textColorPicker]),
+            el('div', { className: 'nm-field nm-node-font-size-field' }, [el('label', { textContent: t('node.fontSize') }), fontRow])
+        ]);
+        body.push(el('div', { className: 'nm-node-row-split' }, [xyGroup, textGroup]));
+
+        // Row 4: Appearance Section Card
+        //   Sub-row A: Shape (full row, hidden for sticky)
+        //   Sub-row B (1:1): Left = Fill Group (color picker + no-fill nowrap), Right = Size Group (Width + Height)
+        //   Sub-row C (4 cols): Border Color | Border Width | Border Style | Border Radius
+        const fillGroup = el('div', { className: 'nm-field nm-node-fill-group' }, [
+            el('label', { textContent: t('node.fillColor') }),
+            el('div', { className: 'nm-node-fill-row' }, [
+                fillPicker,
+                el('label', { className: 'nm-checkbox-label nm-no-wrap-check' }, [noFillCheck, el('span', { textContent: t('node.noFill') })])
+            ])
+        ]);
+        const sizeGroup = el('div', { className: 'nm-field-row nm-node-size-group' }, [
+            el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.width') }), widthInput]),
+            el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.height') }), heightInput])
+        ]);
+        const borderRow = el('div', { className: 'nm-field-row nm-field-row-4 nm-node-border-row' }, [
+            el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.borderColor') }), borderColorPicker]),
+            el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.borderWidth') }), borderWidthInput]),
+            el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.borderStyle') }), borderStyleSelect]),
+            el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.borderRadius') }), borderRadiusInput])
+        ]);
+
+        const appearanceChildren = [
+            el('h4', { textContent: t('node.appearanceSection') }),
+            ...(isSticky ? [] : [el('div', { className: 'nm-field' }, [el('label', { textContent: t('node.shape') }), shapeSelect])]),
+            el('div', { className: 'nm-node-row-split nm-node-fill-size-row' }, [fillGroup, sizeGroup]),
+            borderRow
+        ];
         if (node.nodeType === 'container') {
-            body.push(el('label', { className: 'nm-checkbox-label' }, [showBadgeCheck, t('container.showBadge')]));
-        } else if (!isSticky) {
+            appearanceChildren.push(el('label', { className: 'nm-checkbox-label' }, [showBadgeCheck, t('container.showBadge')]));
+        }
+        body.push(el('div', { className: 'nm-section-card nm-node-appearance-card' }, appearanceChildren));
+
+        if (node.nodeType !== 'container' && !isSticky) {
             body.push(el('div', { className: 'nm-section-card' }, [
                 el('h4', { textContent: t('node.imageSection') }),
                 el('div', { className: 'nm-field-row' }, [
@@ -513,7 +549,7 @@ export class ModalManager {
             width: widthInput.value,
             height: heightInput.value,
             shape: isSticky ? 'rect' : shapeSelect.value,
-            fillText: fillText.value,
+            fillColor: noFillCheck.checked ? 'transparent' : fillPicker.value,
             noFill: noFillCheck.checked,
             textColor: textColorPicker.value,
             fontSize: fontSizeInput.value,
@@ -545,9 +581,9 @@ export class ModalManager {
                 width: Math.max(40, Number(widthInput.value) || 180),
                 height: Math.max(30, Number(heightInput.value) || 80),
                 shape: isSticky ? 'rect' : shapeSelect.value,
-                fillColor: noFillCheck.checked ? 'transparent' : (fillText.value.trim() || fillPicker.value),
+                fillColor: noFillCheck.checked ? 'transparent' : fillPicker.value,
                 textColor: textColorPicker.value,
-                fontSize: Math.max(10, Math.min(72, Number(fontSizeInput.value) || 14)),
+                fontSize: Math.max(8, Math.min(200, Number(fontSizeInput.value) || 14)),
                 borderColor: borderColorPicker.value,
                 borderWidth: Math.max(0, Math.min(20, Number(borderWidthInput.value) || 0)),
                 borderStyle: borderStyleSelect.value,
@@ -816,12 +852,17 @@ export class ModalManager {
             return;
         }
 
-        const isPublicCheck = el('input', { type: 'checkbox', checked: summary.isPublic });
-        const allowDlCheck = el('input', { type: 'checkbox', checked: summary.allowPublicDownload });
+        const isPublicCheck = el('input', { type: 'checkbox', checked: Boolean(summary.isPublic) });
+        const isListedCheck = el('input', { type: 'checkbox', checked: Boolean(summary.isListedInGallery) });
+        const allowDlCheck = el('input', { type: 'checkbox', checked: Boolean(summary.allowPublicDownload) });
         const linkInput = el('input', { type: 'text', className: 'nm-input', readonly: true });
         const linkRow = el('div', { className: 'nm-field' });
+        const galleryBadgeNote = el('div', { className: 'nm-help-text' });
 
         const refreshLinkUi = () => {
+            isPublicCheck.checked = Boolean(summary.isPublic);
+            isListedCheck.checked = Boolean(summary.isListedInGallery);
+            allowDlCheck.checked = Boolean(summary.allowPublicDownload);
             if (summary.isPublic && summary.shareToken) {
                 linkInput.value = `${window.location.origin}/share/${summary.shareToken}`;
                 linkRow.hidden = false;
@@ -829,6 +870,9 @@ export class ModalManager {
                 linkInput.value = '';
                 linkRow.hidden = true;
             }
+            galleryBadgeNote.textContent = summary.isListedInGallery
+                ? t('share.galleryActiveNote')
+                : t('share.galleryHint');
         };
 
         const copyBtn = el('button', {
@@ -851,10 +895,17 @@ export class ModalManager {
                 try {
                     const res = await apiRequest(`/api/diagrams/${diagramId}/share`, {
                         method: 'PUT',
-                        body: { isPublic: isPublicCheck.checked, allowPublicDownload: allowDlCheck.checked, regenerateToken: true }
+                        body: {
+                            isPublic: isPublicCheck.checked,
+                            isListedInGallery: isListedCheck.checked,
+                            allowPublicDownload: allowDlCheck.checked,
+                            regenerateToken: true
+                        }
                     });
                     summary.shareToken = res.shareToken;
                     summary.isPublic = res.isPublic;
+                    summary.isListedInGallery = res.isListedInGallery;
+                    summary.publishedAt = res.publishedAt;
                     summary.allowPublicDownload = res.allowPublicDownload;
                     refreshLinkUi();
                     onUpdated?.(res);
@@ -871,24 +922,41 @@ export class ModalManager {
         );
         refreshLinkUi();
 
-        const syncShareSettings = async () => {
+        const syncShareSettings = async (source) => {
+            if (source === 'gallery' && isListedCheck.checked && !isPublicCheck.checked) {
+                // Enabling gallery listing automatically enables read-only link
+                isPublicCheck.checked = true;
+            } else if (source === 'public' && !isPublicCheck.checked && isListedCheck.checked) {
+                // Disabling read-only link forces gallery listing off
+                isListedCheck.checked = false;
+            }
+
             try {
                 const res = await apiRequest(`/api/diagrams/${diagramId}/share`, {
                     method: 'PUT',
-                    body: { isPublic: isPublicCheck.checked, allowPublicDownload: allowDlCheck.checked, regenerateToken: false }
+                    body: {
+                        isPublic: isPublicCheck.checked,
+                        isListedInGallery: isListedCheck.checked,
+                        allowPublicDownload: allowDlCheck.checked,
+                        regenerateToken: false
+                    }
                 });
                 summary.isPublic = res.isPublic;
+                summary.isListedInGallery = res.isListedInGallery;
+                summary.publishedAt = res.publishedAt;
                 summary.shareToken = res.shareToken;
                 summary.allowPublicDownload = res.allowPublicDownload;
                 refreshLinkUi();
                 onUpdated?.(res);
             } catch (err) {
+                refreshLinkUi();
                 showToast(err.message, 'error');
             }
         };
 
-        isPublicCheck.addEventListener('change', syncShareSettings);
-        allowDlCheck.addEventListener('change', syncShareSettings);
+        isPublicCheck.addEventListener('change', () => syncShareSettings('public'));
+        isListedCheck.addEventListener('change', () => syncShareSettings('gallery'));
+        allowDlCheck.addEventListener('change', () => syncShareSettings('download'));
 
         const permListEl = el('div', { className: 'nm-perm-list' });
         const renderPermList = () => {
@@ -980,6 +1048,8 @@ export class ModalManager {
             el('div', { className: 'nm-section-card' }, [
                 el('h4', { textContent: t('share.publicSection') }),
                 el('label', { className: 'nm-checkbox-label' }, [isPublicCheck, t('share.enablePublic')]),
+                el('label', { className: 'nm-checkbox-label' }, [isListedCheck, t('share.enableGallery')]),
+                galleryBadgeNote,
                 el('label', { className: 'nm-checkbox-label' }, [allowDlCheck, t('share.allowDownload')]),
                 linkRow
             ]),
@@ -1052,6 +1122,327 @@ export class ModalManager {
         });
 
         this.open(t('import.modalTitle'), body, [cancelBtn, okBtn]);
+    }
+
+    openOpenDataImport({ canInsertCurrent = false, onCreateNew, onInsertCurrent }) {
+        let currentAnalysis = null;
+        let currentFileName = '';
+
+        const fileInput = el('input', {
+            type: 'file',
+            className: 'nm-input',
+            accept: '.json,.geojson,.xml,application/json,application/geo+json,application/xml,text/xml'
+        });
+        const pasteInput = el('textarea', {
+            className: 'nm-textarea nm-opendata-textarea',
+            placeholder: t('opendata.pastePlaceholder')
+        });
+        const parseBtn = el('button', {
+            type: 'button',
+            className: 'nm-btn nm-btn-primary',
+            textContent: t('opendata.analyzeBtn')
+        });
+        const statusBanner = el('div', { className: 'nm-opendata-status', hidden: true });
+
+        // Configuration & Preview section (revealed after successful analysis)
+        const configSection = el('div', { className: 'nm-section-card nm-opendata-config', hidden: true });
+        const titleInput = el('input', { type: 'text', className: 'nm-input', maxlength: '120' });
+        const modeSelect = el('select', { className: 'nm-select' }, [
+            el('option', { value: 'nestedGroups', textContent: t('opendata.modeNestedGroups') }),
+            el('option', { value: 'records', textContent: t('opendata.modeRecords') }),
+            el('option', { value: 'tree', textContent: t('opendata.modeTree') })
+        ]);
+        const titleFieldSelect = el('select', { className: 'nm-select' });
+        const groupFieldSelect = el('select', { className: 'nm-select' });
+        const noteFieldSelect = el('select', { className: 'nm-select' });
+        const maxNodesInput = el('input', {
+            type: 'number',
+            className: 'nm-input',
+            min: '1',
+            max: String(OPENDATA_HARD_MAX_NODES),
+            value: String(OPENDATA_DEFAULT_MAX_NODES)
+        });
+        const maxDepthInput = el('input', {
+            type: 'number',
+            className: 'nm-input',
+            min: String(OPENDATA_MIN_DEPTH),
+            max: String(OPENDATA_MAX_DEPTH),
+            value: String(OPENDATA_MAX_DEPTH)
+        });
+        const expandLeafCheck = el('input', { type: 'checkbox', checked: false });
+        const expandLeafWrap = el('label', { className: 'nm-checkbox-label' }, [
+            expandLeafCheck,
+            el('span', { textContent: t('opendata.expandLeafLabel') })
+        ]);
+        const maxDepthField = el('div', { className: 'nm-field' }, [
+            el('label', { textContent: t('opendata.maxDepthLabel') }),
+            maxDepthInput
+        ]);
+        const targetSelect = el('select', { className: 'nm-select' }, [
+            el('option', { value: 'new', textContent: t('opendata.targetNew') }),
+            ...(canInsertCurrent ? [el('option', { value: 'insert', textContent: t('opendata.targetInsert') })] : [])
+        ]);
+
+        const noteFieldWrap = el('div', { className: 'nm-field' }, [
+            el('label', { textContent: t('opendata.noteField') }),
+            noteFieldSelect
+        ]);
+        const recordsOptsWrap = el('div', { className: 'nm-opendata-records-opts' }, [
+            el('div', { className: 'nm-field-row nm-field-row-3' }, [
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('opendata.titleField') }), titleFieldSelect]),
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('opendata.groupField') }), groupFieldSelect]),
+                noteFieldWrap
+            ])
+        ]);
+
+        const previewSummary = el('div', { className: 'nm-opendata-preview-summary' });
+        const previewList = el('div', { className: 'nm-opendata-preview-list' });
+        const limitWarn = el('div', { className: 'nm-alert nm-alert-warning', hidden: true });
+
+        configSection.append(
+            el('h4', { textContent: t('opendata.previewTitle') }),
+            el('div', { className: 'nm-field-row nm-field-row-4' }, [
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('diagram.titleLabel') }), titleInput]),
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('opendata.modeLabel') }), modeSelect]),
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('opendata.maxNodesLabel') }), maxNodesInput]),
+                maxDepthField
+            ]),
+            recordsOptsWrap,
+            expandLeafWrap,
+            el('div', { className: 'nm-field' }, [el('label', { textContent: t('opendata.targetLabel') }), targetSelect]),
+            limitWarn,
+            previewSummary,
+            previewList
+        );
+
+        const okBtn = el('button', {
+            type: 'button',
+            className: 'nm-btn nm-btn-primary',
+            textContent: t('opendata.confirmImportBtn'),
+            disabled: true
+        });
+
+        const refreshPreview = () => {
+            if (!currentAnalysis) {
+                configSection.hidden = true;
+                okBtn.disabled = true;
+                return;
+            }
+            const mode = modeSelect.value;
+            const hasFields = currentAnalysis.fields.length > 0;
+            recordsOptsWrap.hidden = !hasFields || mode === 'tree';
+            noteFieldWrap.hidden = mode !== 'records';
+            maxDepthField.hidden = mode === 'records';
+            expandLeafWrap.hidden = mode !== 'nestedGroups';
+
+            const built = buildDiagramFromOpenData(currentAnalysis, {
+                mode,
+                diagramTitle: titleInput.value,
+                titleField: titleFieldSelect.value,
+                groupField: groupFieldSelect.value,
+                noteField: noteFieldSelect.value,
+                maxNodes: maxNodesInput.value,
+                maxDepth: maxDepthInput.value,
+                expandLeafNodes: expandLeafCheck.checked
+            });
+
+            if (built.truncated) {
+                limitWarn.hidden = false;
+                const capVal = Math.max(1, Math.min(OPENDATA_HARD_MAX_NODES, Number(maxNodesInput.value) || OPENDATA_DEFAULT_MAX_NODES));
+                const depthVal = Math.max(OPENDATA_MIN_DEPTH, Math.min(OPENDATA_MAX_DEPTH, Number(maxDepthInput.value) || OPENDATA_MAX_DEPTH));
+                limitWarn.textContent = t('opendata.truncatedDetailWarn', {
+                    shown: built.generatedNodeCount,
+                    cap: capVal,
+                    depth: depthVal
+                });
+            } else {
+                limitWarn.hidden = true;
+            }
+
+            const formatTag = currentAnalysis.format.toUpperCase();
+            if (mode === 'tree') {
+                previewSummary.textContent = t('opendata.summaryStats', {
+                    format: formatTag,
+                    nodes: built.nodes.length,
+                    edges: built.edges.length
+                });
+            } else {
+                previewSummary.textContent = t('opendata.summaryNestedStats', {
+                    format: formatTag,
+                    groups: built.groupCount || 0,
+                    depth: built.maxDepthReached || 1,
+                    leaves: built.leafCount || 0,
+                    total: built.nodes.length
+                });
+            }
+
+            previewList.replaceChildren();
+            const sample = built.nodes.slice(0, 10);
+            for (const n of sample) {
+                const chip = el('span', {
+                    className: 'nm-opendata-sample-chip' + (n.nodeType === 'container' ? ' is-group' : ''),
+                    textContent: (n.nodeType === 'container' ? '▣ ' : '◉ ') + (n.title || '#')
+                });
+                previewList.appendChild(chip);
+            }
+            if (built.nodes.length > sample.length) {
+                previewList.appendChild(el('span', {
+                    className: 'nm-opendata-sample-more',
+                    textContent: `+${built.nodes.length - sample.length}`
+                }));
+            }
+
+            configSection.hidden = false;
+            okBtn.disabled = built.nodes.length === 0;
+        };
+
+        const populateFields = (analysis) => {
+            titleInput.value = analysis.rootLabel || 'OpenData';
+            const hasRecords = analysis.records.length > 0;
+            modeSelect.querySelector('option[value="records"]').disabled = !hasRecords;
+            modeSelect.value = analysis.suggestedMode || 'nestedGroups';
+
+            titleFieldSelect.replaceChildren();
+            groupFieldSelect.replaceChildren();
+            noteFieldSelect.replaceChildren();
+
+            groupFieldSelect.appendChild(el('option', { value: '', textContent: t('opendata.noGroup') }));
+            noteFieldSelect.appendChild(el('option', { value: '__all__', textContent: t('opendata.allFieldsNote') }));
+
+            for (const f of analysis.fields) {
+                titleFieldSelect.appendChild(el('option', {
+                    value: f,
+                    selected: f === analysis.suggestedTitleField,
+                    textContent: f
+                }));
+                groupFieldSelect.appendChild(el('option', { value: f, textContent: f }));
+                noteFieldSelect.appendChild(el('option', {
+                    value: f,
+                    selected: f === analysis.suggestedNoteField,
+                    textContent: f
+                }));
+            }
+            refreshPreview();
+        };
+
+        const runAnalyze = (rawText, fileName = '') => {
+            const res = analyzeOpenData(rawText, fileName);
+            if (!res.ok) {
+                currentAnalysis = null;
+                configSection.hidden = true;
+                okBtn.disabled = true;
+                statusBanner.hidden = false;
+                statusBanner.className = 'nm-alert nm-alert-danger';
+                statusBanner.textContent = t(`err.${res.errorCode}`);
+                return;
+            }
+            currentAnalysis = res;
+            statusBanner.hidden = false;
+            statusBanner.className = 'nm-alert nm-alert-info';
+            if (res.isGeoJson) {
+                statusBanner.textContent = t('opendata.detectedGeoJson', {
+                    kind: res.geoJsonInfo?.kind || 'GeoJSON',
+                    count: res.geoJsonInfo?.featureCount ?? res.records.length
+                });
+            } else if (res.records.length > 0) {
+                statusBanner.textContent = t('opendata.detectedRecords', {
+                    format: res.format.toUpperCase(),
+                    count: res.records.length,
+                    path: res.recordPath || 'root'
+                });
+            } else {
+                statusBanner.textContent = t('opendata.detectedNested', { format: res.format.toUpperCase() });
+            }
+            populateFields(res);
+        };
+
+        const handleSelectedFile = async (file) => {
+            if (!file) return;
+            if (!isAllowedOpenDataFileName(file.name)) {
+                showToast(t('err.OPENDATA_UNSUPPORTED_FORMAT'), 'error');
+                fileInput.value = '';
+                return;
+            }
+            if (file.size > OPENDATA_MAX_BYTES) {
+                showToast(t('err.OPENDATA_TOO_LARGE'), 'error');
+                fileInput.value = '';
+                return;
+            }
+            currentFileName = file.name;
+            try {
+                const text = await file.text();
+                pasteInput.value = text;
+                runAnalyze(text, file.name);
+            } catch {
+                showToast(t('err.OPENDATA_INVALID_JSON'), 'error');
+            }
+        };
+
+        fileInput.addEventListener('change', async () => {
+            await handleSelectedFile(fileInput.files?.[0]);
+        });
+
+        pasteInput.addEventListener('dragover', (e) => {
+            e.preventDefault();
+        });
+        pasteInput.addEventListener('drop', async (e) => {
+            const file = e.dataTransfer?.files?.[0];
+            if (!file) return;
+            e.preventDefault();
+            await handleSelectedFile(file);
+        });
+
+        parseBtn.addEventListener('click', () => {
+            runAnalyze(pasteInput.value, currentFileName);
+        });
+
+        modeSelect.addEventListener('change', refreshPreview);
+        titleFieldSelect.addEventListener('change', refreshPreview);
+        groupFieldSelect.addEventListener('change', refreshPreview);
+        noteFieldSelect.addEventListener('change', refreshPreview);
+        maxNodesInput.addEventListener('input', refreshPreview);
+        maxDepthInput.addEventListener('input', refreshPreview);
+        expandLeafCheck.addEventListener('change', refreshPreview);
+
+        okBtn.addEventListener('click', async () => {
+            if (!currentAnalysis) return;
+            const built = buildDiagramFromOpenData(currentAnalysis, {
+                mode: modeSelect.value,
+                diagramTitle: titleInput.value,
+                titleField: titleFieldSelect.value,
+                groupField: groupFieldSelect.value,
+                noteField: noteFieldSelect.value,
+                maxNodes: maxNodesInput.value,
+                maxDepth: maxDepthInput.value,
+                expandLeafNodes: expandLeafCheck.checked
+            });
+            if (built.nodes.length === 0) return;
+
+            const target = targetSelect.value;
+            this.close();
+            if (target === 'insert' && canInsertCurrent) {
+                await onInsertCurrent?.(built);
+            } else {
+                await onCreateNew?.(built);
+            }
+        });
+
+        const inputCard = el('div', { className: 'nm-section-card' }, [
+            el('h4', { textContent: t('opendata.sourceSection') }),
+            el('div', { className: 'nm-help-text', textContent: t('opendata.securityNote') }),
+            el('div', { className: 'nm-field' }, [
+                el('label', { textContent: t('opendata.uploadLabel') }),
+                fileInput
+            ]),
+            el('div', { className: 'nm-field' }, [
+                el('label', { textContent: t('opendata.pasteLabel') }),
+                pasteInput
+            ]),
+            el('div', { className: 'nm-opendata-analyze-row' }, [parseBtn])
+        ]);
+
+        const cancelBtn = el('button', { type: 'button', className: 'nm-btn', textContent: t('common.cancel'), onClick: () => this.close() });
+        this.open(t('opendata.modalTitle'), [inputCard, statusBanner, configSection], [cancelBtn, okBtn], { large: true });
     }
 
     openDiagramInfoViewer(diagram) {

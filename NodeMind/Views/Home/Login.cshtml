@@ -23,6 +23,7 @@
         <h1 data-i18n="auth.loginTitle">登入圖網 NodeMind</h1>
         <p class="nm-auth-subtitle" data-i18n="auth.googleLoginSubtitle">使用您的 Google 帳戶安全登入或首次自動建立唯一綁定帳號</p>
 
+        <div id="auth-info-box" class="nm-alert nm-alert-warning" hidden></div>
         <div id="auth-error-box" class="nm-alert nm-alert-danger" hidden></div>
         <div id="auth-config-warn" class="nm-alert nm-alert-warning" hidden></div>
 
@@ -44,9 +45,6 @@
             <details class="nm-legacy-details" id="legacy-login-details">
                 <summary class="nm-legacy-summary" data-i18n="auth.legacySummary">使用既有本地帳號登入（供綁定 Google 使用）</summary>
                 <div class="nm-legacy-body">
-                    <div id="auth-takeover-box" style="margin-bottom:14px;" hidden>
-                        <button type="button" class="nm-btn nm-btn-danger nm-btn-block" id="btn-force-takeover" data-i18n="auth.forceTakeoverBtn">強制登出舊裝置並登入</button>
-                    </div>
                     <form id="login-form" class="nm-form" novalidate>
                         <div class="nm-field">
                             <label for="login-identifier" data-i18n="auth.identifier">帳號或電子郵件</label>

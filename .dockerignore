@@ -17,6 +17,7 @@ deploy/
 *.ldf
 *.bak
 *.zip
+*.tar
 plans/
 plan.md
 prompt.txt

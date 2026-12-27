@@ -139,7 +139,7 @@ export class OutlinePanel {
 
                 const row = document.createElement('div');
                 row.className = 'nm-outline-row' +
-                    (this.store.selectedNodeId === node.id ? ' selected' : '') +
+                    (this.store.isNodeSelected(node.id) ? ' selected' : '') +
                     (isCurrentScope ? ' is-scope' : '');
                 row.style.paddingLeft = `${8 + depth * 16}px`;
 
@@ -224,6 +224,19 @@ export class OutlinePanel {
                         this.canvas.enterScopeAndFitIfNeeded(node.id, { animate: true });
                     });
                     row.appendChild(enterBtn);
+
+                    if (this.store.isEditMode()) {
+                        const ungroupBtn = document.createElement('button');
+                        ungroupBtn.type = 'button';
+                        ungroupBtn.className = 'nm-outline-dup-btn';
+                        ungroupBtn.title = t('ctx.ungroupContainer');
+                        ungroupBtn.textContent = '⊟';
+                        ungroupBtn.addEventListener('click', (e) => {
+                            e.stopPropagation();
+                            this.canvas.ungroupContainer(node.id);
+                        });
+                        row.appendChild(ungroupBtn);
+                    }
                 }
 
                 if (this.store.isEditMode()) {

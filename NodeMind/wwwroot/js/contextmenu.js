@@ -41,7 +41,7 @@ export class ContextMenuManager {
             e.stopPropagation();
 
             this.canvas.clearGhostPreview();
-            this.openForEvent(e);
+            this.openAtPoint(e.clientX, e.clientY, e.target, e.ctrlKey);
         });
 
         window.addEventListener('pointerdown', (e) => {
@@ -55,6 +55,45 @@ export class ContextMenuManager {
             }
         });
         window.addEventListener('resize', () => this.close());
+    }
+
+    openAtPoint(clientX, clientY, targetEl, ctrlKey = false) {
+        if (!this.store.diagram) return;
+        this.canvas.clearGhostPreview();
+        this.openForEvent({
+            clientX,
+            clientY,
+            target: targetEl || document.getElementById('nodemind-svg'),
+            ctrlKey
+        });
+    }
+
+    openForNode(nodeId, clientX, clientY) {
+        if (!this.store.diagram) return;
+        this.close();
+        const isEdit = this.store.isEditMode();
+        if (this.store.selectedNodeId !== nodeId) {
+            this.store.selectNode(nodeId);
+        }
+        const items = this.buildNodeMenu(nodeId, isEdit);
+        this.renderMenu(clientX, clientY, items);
+    }
+
+    openForEdge(edgeId, clientX, clientY) {
+        if (!this.store.diagram) return;
+        this.close();
+        const isEdit = this.store.isEditMode();
+        this.store.selectEdge(edgeId);
+        const world = this.canvas.screenToWorld(clientX, clientY);
+        const items = this.buildEdgeMenu(edgeId, world, isEdit);
+        this.renderMenu(clientX, clientY, items);
+    }
+
+    openForMultiSelection(clientX, clientY) {
+        if (!this.store.diagram || !this.store.isEditMode()) return;
+        this.close();
+        const items = this.buildMultiSelectionMenu();
+        this.renderMenu(clientX, clientY, items);
     }
 
     openForEvent(e) {
@@ -82,11 +121,16 @@ export class ContextMenuManager {
             return;
         }
 
-        // Priority 3: Node / Container
+        // Priority 3: Node / Container (or active Multi-Selection)
         const nodeEl = e.target.closest('[data-node-id]');
         if (nodeEl) {
             const nodeId = nodeEl.getAttribute('data-node-id');
-            if (this.store.selectedNodeId !== nodeId) {
+            if (isEdit && this.store.selectedNodeIds.size > 1 && this.store.isNodeSelected(nodeId)) {
+                const items = this.buildMultiSelectionMenu();
+                this.renderMenu(e.clientX, e.clientY, items);
+                return;
+            }
+            if (this.store.selectedNodeId !== nodeId || this.store.selectedNodeIds.size > 1) {
                 this.store.selectNode(nodeId);
             }
             const items = this.buildNodeMenu(nodeId, isEdit);
@@ -223,6 +267,7 @@ export class ContextMenuManager {
                 { icon: '↗', label: t('ctx.focusEditContainer'), shortcut: 'DblClick', action: () => this.canvas.enterScopeAndFitIfNeeded(nodeId, { animate: true }) },
                 { icon: '▣', label: node.isCollapsed ? t('ring.expandPreview') : t('ring.collapsePreview'), action: () => this.canvas.toggleContainerCollapse(nodeId) },
                 { icon: '+', label: t('ctx.addChildInside'), action: () => this.canvas.addChildToContainer(nodeId) },
+                { icon: '⊟', label: t('ctx.ungroupContainer'), action: () => this.canvas.ungroupContainer(nodeId) },
                 { sep: true }
             );
         }
@@ -265,6 +310,19 @@ export class ContextMenuManager {
         );
 
         return items;
+    }
+
+    buildMultiSelectionMenu() {
+        const count = this.store.selectedNodeIds.size;
+        return [
+            { icon: '▣', label: `${t('multi.group')} (${count})`, shortcut: 'Ctrl+G', action: () => this.canvas.groupSelectedNodes() },
+            { sep: true },
+            { icon: '⎘', label: t('ctx.copy'), shortcut: 'Ctrl+C', action: () => this.actions.copySelected?.() },
+            { icon: '⧉', label: t('multi.duplicate'), shortcut: 'Ctrl+D', action: () => this.actions.duplicateSelected?.() },
+            { icon: '✂', label: t('ctx.cut'), shortcut: 'Ctrl+X', action: () => this.actions.cutSelected?.() },
+            { sep: true },
+            { icon: '🗑', label: `${t('common.delete')} (${count})`, shortcut: 'Del', danger: true, action: () => this.canvas.requestDeleteSelectedNodes() }
+        ];
     }
 
     buildCanvasMenu(world, isEdit, ctrlKey) {
@@ -385,7 +443,15 @@ export class ContextMenuManager {
                 const sub = this.buildMenuDom(item.children, true);
                 row.append(icon, label, arrow, sub);
 
-                row.addEventListener('mouseenter', () => {
+                const openSubmenu = () => {
+                    const isCompact = window.innerWidth <= 768;
+                    if (isCompact) {
+                        ul.querySelectorAll(':scope > .nm-ctx-has-sub.is-sub-open').forEach(other => {
+                            if (other !== row) other.classList.remove('is-sub-open');
+                        });
+                        row.classList.add('is-sub-open');
+                        return;
+                    }
                     const rowRect = row.getBoundingClientRect();
                     sub.classList.remove('flip-left', 'flip-up');
                     sub.style.display = 'block';
@@ -396,9 +462,26 @@ export class ContextMenuManager {
                     if (rowRect.top + subRect.height > window.innerHeight - 8) {
                         sub.classList.add('flip-up');
                     }
-                });
-                row.addEventListener('mouseleave', () => {
+                };
+                const closeSubmenu = () => {
+                    row.classList.remove('is-sub-open');
                     sub.style.display = '';
+                };
+
+                const canHover = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(hover: hover)').matches;
+                if (canHover) {
+                    row.addEventListener('mouseenter', openSubmenu);
+                    row.addEventListener('mouseleave', closeSubmenu);
+                }
+                row.addEventListener('click', (ev) => {
+                    if (ev.target.closest('.nm-ctx-submenu')) return;
+                    ev.stopPropagation();
+                    const isOpen = row.classList.contains('is-sub-open') || sub.style.display === 'block';
+                    if (isOpen) {
+                        closeSubmenu();
+                    } else {
+                        openSubmenu();
+                    }
                 });
 
                 ul.appendChild(row);

@@ -1,0 +1,106 @@
+@model NodeMind.Models.Dtos.PublicProfilePageViewModel
+@{
+    ViewData["Title"] = $"{Model.DisplayName} - 圖網 NodeMind";
+    ViewData["BodyClass"] = "nm-scroll-page";
+    var isAuthenticated = User.Identity?.IsAuthenticated == true;
+    var initial = string.IsNullOrWhiteSpace(Model.DisplayName) ? "?" : Model.DisplayName.Trim()[0].ToString().ToUpperInvariant();
+}
+
+<div class="nm-page-shell" data-page="public-profile" data-profile-slug="@Model.Slug">
+    <nav class="nm-nav" aria-label="Primary">
+        <div class="nm-nav-left">
+            <a href="/" class="nm-logo">
+                <img src="~/favicon.svg" asp-append-version="true" class="nm-brand-mark" width="26" height="26" alt="" aria-hidden="true" />
+                <span class="nm-logo-text" data-i18n="app.brand">圖網 NodeMind</span>
+            </a>
+            @if (isAuthenticated)
+            {
+                <a href="/diagrams" class="nm-btn nm-btn-ghost nm-nav-link" data-i18n="nav.diagramsManager">圖表管理</a>
+                <a href="/editor" class="nm-btn nm-btn-ghost nm-nav-link" data-i18n="nav.canvasEditor">畫布編輯器</a>
+            }
+            <a href="/explore" class="nm-btn nm-btn-ghost nm-nav-link" data-i18n="nav.explore">公開區</a>
+        </div>
+
+        <div class="nm-nav-right">
+            <div class="nm-theme-lang-stack">
+                <button type="button" class="nm-icon-btn nm-theme-btn" id="btn-toggle-theme" data-i18n-title="nav.toggleTheme">
+                    <svg viewBox="0 0 20 20" width="16" height="16"><path d="M10 3a7 7 0 107 7 5.5 5.5 0 01-7-7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+                </button>
+                <button type="button" class="nm-btn nm-btn-lang nm-lang-square" id="btn-toggle-lang">中</button>
+            </div>
+
+            @if (isAuthenticated)
+            {
+                <div class="nm-dropdown" id="account-menu-wrap">
+                    <button type="button" class="nm-btn nm-btn-account" id="btn-account-menu">
+                        <span class="nm-avatar" id="account-avatar">?</span>
+                        <span class="nm-account-name" id="account-username">...</span>
+                    </button>
+                    <div class="nm-dropdown-menu nm-dropdown-right" id="account-dropdown-menu" hidden>
+                        <div class="nm-menu-header" id="account-email"></div>
+                        <a href="/diagrams" class="nm-menu-item" data-i18n="nav.diagramsManager">圖表管理</a>
+                        <a href="/profile" class="nm-menu-item" data-i18n="nav.profile">個人資料 / 帳號設定</a>
+                        <button type="button" class="nm-menu-item nm-menu-danger" id="btn-logout" data-i18n="nav.logout">登出</button>
+                    </div>
+                </div>
+            }
+            else
+            {
+                <a href="/login" class="nm-btn nm-btn-primary" data-i18n="auth.loginBtn">登入</a>
+            }
+        </div>
+    </nav>
+
+    <main class="nm-page-content nm-public-profile-content">
+        <div class="nm-public-profile-back">
+            <a href="/explore" class="nm-btn nm-btn-ghost nm-btn-sm" data-i18n="publicProfile.backToExplore">← 返回公開區</a>
+        </div>
+
+        <section class="nm-card nm-public-profile-header">
+            <div class="nm-public-profile-identity">
+                <div class="nm-avatar-lg nm-public-profile-avatar">
+                    @if (!string.IsNullOrWhiteSpace(Model.AvatarUrl))
+                    {
+                        <img src="@Model.AvatarUrl" alt="@Model.DisplayName" class="nm-avatar-img" referrerpolicy="no-referrer" />
+                    }
+                    else
+                    {
+                        @initial
+                    }
+                </div>
+                <div class="nm-public-profile-info">
+                    <div class="nm-public-profile-name-row">
+                        <h1 class="nm-public-profile-name">@Model.DisplayName</h1>
+                        <button type="button" class="nm-btn nm-btn-sm" id="btn-copy-this-profile" data-i18n="profile.copyPublicLink">複製連結</button>
+                    </div>
+                    <div class="nm-public-profile-meta">
+                        <span class="nm-role-badge nm-role-gallery">
+                            <span id="public-profile-count">@Model.PublishedDiagramCount</span>
+                            <span data-i18n="publicProfile.publishedCountUnit">份公開展示圖表</span>
+                        </span>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(Model.Bio))
+                    {
+                        <p class="nm-public-profile-bio">@Model.Bio</p>
+                    }
+                    else
+                    {
+                        <p class="nm-public-profile-bio nm-public-profile-bio-empty" data-i18n="publicProfile.noBio">這位創作者尚未填寫個人簡介。</p>
+                    }
+                </div>
+            </div>
+        </section>
+
+        <section class="nm-public-profile-works">
+            <h2 class="nm-section-subheading" data-i18n="publicProfile.diagramsHeading">公開展示圖表</h2>
+            <div id="profile-diagrams-grid" class="nm-mgr-grid nm-explore-grid"></div>
+            <nav id="profile-diagrams-pagination" class="nm-pagination" aria-label="Pagination" hidden></nav>
+        </section>
+    </main>
+
+    <div id="modal-root" class="nm-modal-backdrop" hidden></div>
+</div>
+
+@section Scripts {
+    <script type="module" src="~/js/public-profile.js" asp-append-version="true"></script>
+}

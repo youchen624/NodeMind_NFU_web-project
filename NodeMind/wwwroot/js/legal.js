@@ -8,7 +8,7 @@ function syncLanguageArticles(lang) {
 }
 
 function initThemeToggle() {
-    const btn = document.getElementById('btn-legal-theme');
+    const btn = document.getElementById('btn-legal-theme') || document.getElementById('btn-toggle-theme');
     if (!btn) return;
     btn.addEventListener('click', () => {
         const curr = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
@@ -21,7 +21,7 @@ function initThemeToggle() {
 }
 
 function initLangToggle() {
-    const btn = document.getElementById('btn-legal-lang');
+    const btn = document.getElementById('btn-legal-lang') || document.getElementById('btn-toggle-lang');
     if (!btn) return;
     btn.addEventListener('click', () => {
         setLang(getLang() === 'zh-TW' ? 'en-US' : 'zh-TW');

@@ -41,6 +41,20 @@
     --container-default-border: #64748b;
     --edge-default-color: #94a3b8;
     --edge-label-bg: rgba(15, 23, 42, 0.9);
+
+    /* Explicit Layered Z-Index Hierarchy (Canvas < Overlay < Toolbar < Outline < Topbar < Portal/Ctx < Modal < Toast) */
+    --topbar-height: 52px;
+    --z-canvas: 1;
+    --z-overlay: 22;
+    --z-toolbar: 30;
+    --z-outline-backdrop: 42;
+    --z-outline: 45;
+    --z-topbar: 60;
+    --z-dropdown: 90;
+    --z-dropdown-portal: 95;
+    --z-ctx-menu: 105;
+    --z-modal: 150;
+    --z-toast: 220;
 }
 
 [data-theme="light"] {
@@ -133,11 +147,14 @@ body.nm-canvas-page {
     display: flex;
     flex-direction: column;
     height: 100vh;
-    width: 100vw;
+    height: 100dvh;
+    width: 100%;
+    overflow: hidden;
 }
 
 .nm-nav {
-    height: 52px;
+    height: var(--topbar-height, 52px);
+    position: relative;
     flex-shrink: 0;
     display: flex;
     align-items: center;
@@ -146,7 +163,7 @@ body.nm-canvas-page {
     padding: 0 14px;
     background: var(--bg-surface);
     border-bottom: 1px solid var(--border-subtle);
-    z-index: 40;
+    z-index: var(--z-topbar, 60);
     user-select: none;
 }
 
@@ -627,7 +644,7 @@ body.nm-canvas-page {
     border-radius: 10px;
     box-shadow: var(--shadow-md);
     padding: 6px;
-    z-index: 88;
+    z-index: var(--z-dropdown, 90);
 }
 
 .nm-dropdown-right,
@@ -773,6 +790,9 @@ body.nm-canvas-page {
     height: 100%;
     overflow: hidden;
     touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
 }
 
 .nm-svg-canvas {
@@ -780,6 +800,8 @@ body.nm-canvas-page {
     height: 100%;
     display: block;
     user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
     touch-action: none;
 }
 
@@ -858,8 +880,8 @@ body.nm-canvas-page {
 
 .nm-view-zoom-pill {
     position: absolute;
-    bottom: 16px;
-    right: 16px;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    right: calc(16px + env(safe-area-inset-right, 0px));
     z-index: 25;
     display: inline-flex;
     align-items: center;
@@ -974,7 +996,7 @@ body.nm-canvas-page {
     background: var(--bg-surface);
     border-left: 1px solid var(--border-subtle);
     box-shadow: var(--shadow-lg);
-    z-index: 70;
+    z-index: var(--z-outline, 45);
     display: flex;
     flex-direction: column;
     transform: translateX(100%);
@@ -1103,7 +1125,7 @@ body.nm-canvas-page {
     inset: 0;
     background: rgba(2, 6, 23, 0.65);
     backdrop-filter: blur(3px);
-    z-index: 110;
+    z-index: var(--z-modal, 150);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1114,6 +1136,7 @@ body.nm-canvas-page {
     width: 100%;
     max-width: 560px;
     max-height: 90vh;
+    max-height: 90dvh;
     background: var(--bg-surface);
     border: 1px solid var(--border-strong);
     border-radius: 14px;
@@ -1124,7 +1147,7 @@ body.nm-canvas-page {
 }
 
 .nm-modal-lg {
-    max-width: 680px;
+    max-width: 760px;
 }
 
 .nm-modal-header {
@@ -1327,6 +1350,7 @@ body.nm-canvas-page {
    ========================================================================== */
 .nm-auth-page {
     min-height: 100vh;
+    min-height: 100dvh;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1424,14 +1448,15 @@ body.nm-canvas-page {
    ========================================================================== */
 .nm-toast-container {
     position: fixed;
-    bottom: 18px;
+    bottom: calc(18px + env(safe-area-inset-bottom, 0px));
     left: 50%;
     transform: translateX(-50%);
-    z-index: 200;
+    z-index: var(--z-toast, 220);
     display: flex;
     flex-direction: column;
     gap: 8px;
     pointer-events: none;
+    max-width: calc(100vw - 24px);
 }
 
 .nm-toast {
@@ -1931,18 +1956,18 @@ body.nm-canvas-page {
         display: flex;
     }
 
-    /* Mobile Outline Drawer + Backdrop */
+    /* Mobile Outline Drawer + Backdrop (strictly below Topbar & Topbar dropdowns) */
     .nm-outline-backdrop {
         display: block;
         position: absolute;
         inset: 0;
         background: rgba(2, 6, 23, 0.45);
-        z-index: 68;
+        z-index: var(--z-outline-backdrop, 42);
     }
 
     .nm-outline-panel {
         width: min(85vw, 320px);
-        z-index: 70;
+        z-index: var(--z-outline, 45);
     }
 
     /* Status Pill & Modals Mobile Safety */
@@ -2014,7 +2039,7 @@ body.nm-canvas-page {
     background: var(--bg-surface);
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-lg);
-    z-index: 150;
+    z-index: var(--z-ctx-menu, 105);
     user-select: none;
 }
 
@@ -2118,19 +2143,19 @@ body.nm-canvas-page {
     color: var(--accent);
 }
 
-/* Scrollable Multi-Page Shell (/diagrams & /profile) */
+/* Scrollable Multi-Page Shell (/diagrams & /profile): natural document scroll on mobile */
 .nm-page-shell {
     display: flex;
     flex-direction: column;
-    height: 100vh;
-    width: 100vw;
+    min-height: 100vh;
+    min-height: 100dvh;
+    width: 100%;
     background: var(--bg-canvas);
 }
 
 .nm-page-content {
     flex: 1;
-    overflow-y: auto;
-    padding: 24px 32px 48px;
+    padding: 24px 32px calc(48px + env(safe-area-inset-bottom, 0px));
     max-width: 1320px;
     width: 100%;
     margin: 0 auto;
@@ -2223,13 +2248,15 @@ body.nm-canvas-page {
     border: 1px solid var(--border-subtle);
     overflow: hidden;
     cursor: pointer;
-    transition: border-color 0.16s, transform 0.16s, box-shadow 0.16s;
+    transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
 }
 
-.nm-diagram-card:hover {
-    border-color: var(--accent);
-    transform: translateY(-2px);
-    box-shadow: var(--shadow-md);
+@media (hover: hover) and (pointer: fine) {
+    .nm-diagram-card:hover {
+        border-color: var(--accent);
+        transform: translateY(-2px);
+        box-shadow: var(--shadow-md);
+    }
 }
 
 .nm-card-thumb {
@@ -3715,7 +3742,7 @@ body.nm-canvas-page {
 .nm-modal-subbackdrop {
     position: fixed;
     inset: 0;
-    z-index: 125;
+    z-index: 165;
     background: rgba(2, 6, 23, 0.58);
     backdrop-filter: blur(2px);
     display: flex;
@@ -4007,9 +4034,10 @@ body.nm-canvas-page {
    ========================================================================== */
 .nm-legal-shell {
     min-height: 100vh;
+    min-height: 100dvh;
     display: flex;
     flex-direction: column;
-    background: var(--bg-app);
+    background: var(--bg-canvas);
     color: var(--text-primary);
 }
 
@@ -4515,9 +4543,1146 @@ body.nm-canvas-page {
     .nm-crumb-back {
         flex-shrink: 0;
         white-space: nowrap;
-        min-height: 30px;
+        min-height: 36px;
         height: auto;
         padding: 4px 10px;
         font-size: 12px;
     }
+}
+
+/* ==========================================================================
+   v1.1.0 Additions: Mobile Touch Usability, iOS 16px Input Guard,
+   Safe-Area Insets, 390px Anti-Overflow & Session-Replaced Dialog
+   ========================================================================== */
+.nm-mgr-search {
+    width: 220px;
+    max-width: 100%;
+}
+
+.nm-mgr-sort {
+    width: 155px;
+    max-width: 100%;
+}
+
+/* Safe-area bottom padding for canvas floating hints, outline & mobile sheet */
+.nm-status-pill {
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+}
+
+.nm-hint-info-fab {
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+}
+
+.nm-outline-tree {
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+}
+
+.nm-ctx-menu {
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 24px - env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.nm-action-ring {
+    max-width: calc(100vw - 16px);
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+}
+
+.nm-action-ring::-webkit-scrollbar {
+    display: none;
+}
+
+/* Standalone Session-Replaced Modal Overlay (independent of page #modal-root) */
+.nm-session-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 260;
+    background: rgba(2, 6, 23, 0.76);
+    backdrop-filter: blur(4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+}
+
+.nm-session-modal {
+    width: 100%;
+    max-width: 440px;
+    max-height: calc(100dvh - 32px);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 14px;
+    box-shadow: var(--shadow-lg);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+/* Touch / Coarse-Pointer Enhancements (36-44px hit targets, no hover-only traps) */
+@media (hover: none), (pointer: coarse) {
+    .nm-outline-dup-btn {
+        opacity: 1;
+        width: 34px;
+        height: 34px;
+    }
+
+    .nm-outline-row {
+        min-height: 40px;
+    }
+
+    .nm-outline-chevron {
+        width: 28px;
+        height: 28px;
+    }
+
+    .nm-outline-check-btn {
+        width: 22px;
+        height: 22px;
+        min-width: 22px;
+        font-size: 12px;
+    }
+
+    .nm-ring-btn {
+        min-height: 36px;
+        padding: 0 11px;
+        font-size: 13px;
+    }
+
+    .nm-tool-btn {
+        width: 40px;
+        height: 40px;
+    }
+
+    .nm-view-zoom-pill .nm-icon-btn {
+        width: 36px;
+        height: 36px;
+    }
+
+    .nm-ctx-item {
+        min-height: 40px;
+        padding: 8px 12px;
+        font-size: 14px;
+    }
+
+    .nm-hint-info-fab {
+        width: 38px;
+        height: 38px;
+    }
+
+    .nm-hint-collapse-btn {
+        width: 30px;
+        height: 30px;
+    }
+}
+
+/* iOS Safari Focus Auto-Zoom Prevention: font-size >= 16px on all form controls on mobile/touch */
+@media (max-width: 768px), (pointer: coarse) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]),
+    textarea,
+    select,
+    .nm-input,
+    .nm-input-sm,
+    .nm-select,
+    .nm-textarea {
+        font-size: 16px;
+    }
+}
+
+/* Small-Screen (<= 768px & 390px) Anti-Overflow & Mobile Layout Polish */
+@media (max-width: 768px) {
+    .nm-mobile-sheet {
+        padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+        max-height: calc(100dvh - 68px - env(safe-area-inset-bottom, 0px));
+    }
+
+    [data-page="workspace"] .nm-toolbar {
+        max-height: calc(100% - 80px - env(safe-area-inset-bottom, 0px));
+        padding-bottom: 8px;
+    }
+
+    .nm-hint-info-fab {
+        bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .nm-status-pill.nm-hint-pill-enhanced:not([hidden]) {
+        bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    }
+
+    /* Accordion-style inline submenus inside touch context menu (prevents horizontal overflow at 390px) */
+    .nm-ctx-has-sub {
+        flex-wrap: wrap;
+    }
+
+    .nm-ctx-has-sub > .nm-ctx-submenu {
+        position: static;
+        display: none;
+        width: 100%;
+        min-width: 0;
+        margin-top: 4px;
+        padding: 4px 0 2px 14px;
+        border: none;
+        border-left: 2px solid var(--border-strong);
+        border-radius: 0;
+        box-shadow: none;
+        background: transparent;
+    }
+
+    .nm-ctx-has-sub.is-sub-open > .nm-ctx-submenu {
+        display: block !important;
+    }
+
+    /* Multi-page (/diagrams, /profile) mobile header & spacing */
+    .nm-page-shell .nm-nav {
+        height: auto;
+        min-height: 52px;
+        padding: 6px 10px;
+        gap: 6px;
+    }
+
+    .nm-page-shell .nm-nav-left {
+        gap: 4px;
+        flex: 1;
+        min-width: 0;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .nm-page-shell .nm-nav-left::-webkit-scrollbar {
+        display: none;
+    }
+
+    .nm-page-shell .nm-nav-link {
+        padding: 0 8px;
+        font-size: 12px;
+        height: 34px;
+        flex-shrink: 0;
+    }
+
+    .nm-page-content {
+        padding: 16px 14px calc(32px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .nm-page-header h1 {
+        font-size: 20px;
+    }
+
+    .nm-page-actions {
+        width: 100%;
+        flex-wrap: wrap;
+    }
+
+    .nm-page-actions .nm-btn {
+        flex: 1 1 auto;
+        min-height: 38px;
+    }
+
+    .nm-tabs {
+        width: 100%;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .nm-tabs::-webkit-scrollbar {
+        display: none;
+    }
+
+    .nm-tab {
+        flex-shrink: 0;
+        min-height: 36px;
+    }
+
+    .nm-mgr-filters {
+        width: 100%;
+    }
+
+    .nm-mgr-search {
+        width: 100%;
+        flex: 1 1 100%;
+    }
+
+    .nm-mgr-sort {
+        flex: 1 1 140px;
+        width: auto;
+    }
+
+    .nm-mgr-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .nm-card-actions-row {
+        flex-wrap: wrap;
+    }
+
+    /* Modal & Share Dialog 390px anti-overflow */
+    .nm-color-row {
+        flex-wrap: wrap;
+    }
+
+    .nm-perm-row {
+        flex-wrap: wrap;
+    }
+
+    .nm-modal-footer {
+        flex-wrap: wrap;
+        padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .nm-modal-footer .nm-btn {
+        min-height: 38px;
+    }
+
+    .nm-auth-card {
+        padding: 22px 18px;
+    }
+
+    .nm-kv-row {
+        flex-wrap: wrap;
+        gap: 4px 10px;
+    }
+}
+
+/* ==========================================================================
+   v1.2 Additions: Landing User Counter, Explore Public Gallery, 3-Dot Menu,
+   Pagination, Share Author/Fork Controls, Public Profile (/u/{slug}) & Slug UI
+   ========================================================================== */
+
+.nm-hero-stats {
+    display: flex;
+    justify-content: center;
+    margin-top: 20px;
+}
+
+.nm-hero-stat-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.14);
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+
+.nm-hero-stat-icon {
+    display: inline-flex;
+    color: var(--accent);
+}
+
+.nm-hero-stat-num {
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.nm-hero-stat-unit:empty {
+    display: none;
+}
+
+.nm-role-gallery {
+    background: rgba(16, 185, 129, 0.16);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.38);
+}
+
+[data-theme="light"] .nm-role-gallery {
+    background: rgba(16, 185, 129, 0.12);
+    color: #047857;
+    border-color: rgba(16, 185, 129, 0.35);
+}
+
+/* Explore Toolbar & Status */
+.nm-explore-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+}
+
+.nm-explore-search-wrap {
+    flex: 1 1 280px;
+    min-width: 0;
+}
+
+.nm-explore-search {
+    width: 100%;
+    height: 40px;
+}
+
+.nm-explore-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.nm-explore-sort {
+    height: 40px;
+    min-width: 150px;
+}
+
+.nm-explore-status {
+    font-size: 13px;
+    color: var(--text-secondary);
+    margin-bottom: 12px;
+    min-height: 18px;
+}
+
+/* Explore Card (IMPORTANT: overflow visible so 3-dot menu is NEVER clipped) */
+.nm-explore-card {
+    overflow: visible !important;
+    position: relative;
+}
+
+.nm-explore-card-thumb {
+    border-radius: 11px 11px 0 0;
+    overflow: hidden;
+}
+
+.nm-explore-card-body {
+    overflow: visible;
+}
+
+.nm-explore-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.nm-explore-card-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.35;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+    min-width: 0;
+    padding-top: 4px;
+}
+
+.nm-explore-card-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: auto;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+/* 3-Dot Kebab Trigger & Fixed Body Portal Menu (zero stacking occlusion / zero hover flicker) */
+.nm-kebab-btn {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .nm-kebab-btn:hover {
+        background: var(--bg-hover);
+        border-color: var(--border-subtle);
+        color: var(--text-primary);
+    }
+}
+
+.nm-kebab-btn[aria-expanded="true"] {
+    background: var(--bg-hover);
+    border-color: var(--accent);
+    color: var(--text-primary);
+}
+
+.nm-kebab-portal {
+    position: fixed !important;
+    right: auto !important;
+    min-width: 192px;
+    max-width: calc(100vw - 16px);
+    overflow-y: auto;
+    z-index: var(--z-dropdown-portal, 95) !important;
+}
+
+/* Author Chip (Explore Card & Share Navbar) */
+.nm-author-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    max-width: 100%;
+    padding: 4px 10px 4px 4px;
+    border-radius: 999px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    text-decoration: none;
+    font-size: 12.5px;
+    font-weight: 600;
+    transition: border-color 0.14s ease, background 0.14s ease;
+    min-height: 32px;
+}
+
+.nm-author-chip:hover {
+    border-color: var(--accent);
+    background: var(--bg-hover);
+}
+
+.nm-avatar-xs {
+    width: 24px;
+    height: 24px;
+    font-size: 11px;
+    flex-shrink: 0;
+}
+
+.nm-author-chip-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 160px;
+}
+
+.nm-share-nav-center {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.nm-share-author-btn {
+    flex-shrink: 0;
+}
+
+.nm-share-fork-btn {
+    white-space: nowrap;
+}
+
+/* Pagination Bar */
+.nm-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 28px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.nm-pagination-pages {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+.nm-page-num-btn {
+    min-width: 36px;
+    min-height: 36px;
+    justify-content: center;
+}
+
+.nm-page-num-btn.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-contrast);
+    opacity: 1;
+}
+
+.nm-pagination-ellipsis {
+    padding: 0 4px;
+    color: var(--text-muted);
+    font-size: 13px;
+}
+
+.nm-pagination-info {
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    margin-left: 6px;
+}
+
+/* Public Profile Page (/u/{slug}) */
+.nm-public-profile-content {
+    max-width: 1160px;
+}
+
+.nm-public-profile-back {
+    margin-bottom: 12px;
+}
+
+.nm-public-profile-header {
+    margin-bottom: 24px;
+}
+
+.nm-public-profile-identity {
+    display: flex;
+    align-items: flex-start;
+    gap: 20px;
+}
+
+.nm-public-profile-avatar {
+    width: 80px;
+    height: 80px;
+    font-size: 30px;
+}
+
+.nm-public-profile-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.nm-public-profile-name-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.nm-public-profile-name {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 800;
+    word-break: break-word;
+}
+
+.nm-public-profile-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.nm-public-profile-bio {
+    margin: 4px 0 0;
+    font-size: 14px;
+    line-height: 1.65;
+    color: var(--text-primary);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.nm-public-profile-bio-empty {
+    color: var(--text-muted);
+    font-style: italic;
+}
+
+.nm-section-subheading {
+    margin: 0 0 14px;
+    font-size: 17px;
+    font-weight: 700;
+}
+
+/* Profile Edit: Public Visibility Notice & Slug Input */
+.nm-field-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.nm-public-notice {
+    margin-top: 4px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    background: rgba(56, 189, 248, 0.1);
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    color: var(--text-primary);
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.nm-slug-input-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.nm-slug-prefix {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+    color: var(--text-secondary);
+    padding: 0 4px;
+    flex-shrink: 0;
+}
+
+.nm-slug-input-row .nm-input {
+    flex: 1 1 160px;
+    min-width: 120px;
+}
+
+.is-disabled {
+    pointer-events: none;
+    opacity: 0.45;
+}
+
+@media (max-width: 768px) {
+    .nm-explore-toolbar {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .nm-explore-search-wrap,
+    .nm-explore-controls {
+        width: 100%;
+    }
+
+    .nm-explore-sort {
+        flex: 1 1 160px;
+        min-height: 40px;
+        font-size: 16px;
+    }
+
+    .nm-explore-search {
+        font-size: 16px;
+    }
+
+    .nm-kebab-btn {
+        width: 40px;
+        height: 40px;
+        min-width: 40px;
+        min-height: 40px;
+    }
+
+    .nm-share-nav {
+        flex-wrap: wrap;
+        height: auto;
+        min-height: 52px;
+        padding: 6px 10px;
+        gap: 6px;
+    }
+
+    .nm-share-nav-center {
+        order: 3;
+        width: 100%;
+        justify-content: space-between;
+        padding-top: 2px;
+    }
+
+    .nm-share-title {
+        max-width: 50vw;
+    }
+
+    .nm-share-fork-btn {
+        min-height: 36px;
+        padding: 0 10px;
+        font-size: 12.5px;
+    }
+
+    .nm-public-profile-identity {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 14px;
+    }
+
+    .nm-public-profile-avatar {
+        width: 64px;
+        height: 64px;
+        font-size: 24px;
+    }
+
+    .nm-pagination {
+        gap: 6px;
+    }
+
+    .nm-pagination-info {
+        width: 100%;
+        text-align: center;
+        margin-left: 0;
+    }
+}
+
+/* ==========================================================================
+   v1.3 UX Batch: Node Properties Modal Layout, Action-Ring Quick Edit Popover,
+   Floating Multi-Select Bar & OpenData Import Preview Wizard
+   ========================================================================== */
+
+/* Task 2: Node Properties Modal Redesigned Grid */
+.nm-node-row-title {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    gap: 12px;
+    align-items: end;
+}
+
+.nm-sr-placeholder {
+    visibility: hidden;
+    user-select: none;
+}
+
+.nm-node-checked-box {
+    min-height: 36px;
+    padding: 0 10px;
+    border-radius: 7px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nm-node-content-textarea {
+    min-height: 76px;
+    max-height: 180px;
+}
+
+.nm-node-row-split {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    align-items: end;
+}
+
+.nm-node-text-group {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 10px;
+    align-items: end;
+}
+
+.nm-node-text-color-field .nm-color-input {
+    width: 40px;
+    min-width: 40px;
+    height: 36px;
+}
+
+.nm-font-size-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: nowrap;
+}
+
+.nm-font-size-input {
+    width: 62px;
+    max-width: 72px;
+    min-width: 0;
+    flex: 0 0 62px;
+    text-align: center;
+    padding: 6px 4px;
+    height: 36px;
+    -moz-appearance: textfield;
+}
+
+.nm-font-size-input::-webkit-outer-spin-button,
+.nm-font-size-input::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
+.nm-node-appearance-card {
+    gap: 12px;
+}
+
+.nm-node-fill-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: nowrap;
+    min-width: 0;
+    min-height: 36px;
+}
+
+.nm-node-fill-row .nm-color-input {
+    width: 44px;
+    min-width: 44px;
+    height: 36px;
+    flex-shrink: 0;
+}
+
+.nm-no-wrap-check {
+    white-space: nowrap;
+    flex-shrink: 0;
+    font-size: 13px;
+    gap: 6px;
+}
+
+@media (max-width: 640px) {
+    .nm-node-row-title,
+    .nm-node-row-split {
+        grid-template-columns: 1fr;
+    }
+
+    .nm-sr-placeholder {
+        display: none;
+    }
+
+    .nm-node-checked-box {
+        white-space: normal;
+        padding: 8px 10px;
+    }
+
+    .nm-node-fill-row {
+        flex-wrap: nowrap;
+    }
+
+    .nm-font-size-input {
+        width: 68px;
+        flex: 0 0 68px;
+        font-size: 16px;
+    }
+
+    .nm-node-row-title .nm-input,
+    .nm-node-row-split .nm-input,
+    .nm-node-appearance-card .nm-input,
+    .nm-node-appearance-card .nm-select {
+        font-size: 16px;
+    }
+}
+
+/* Task 3: Action Ring Quick Edit (Shape + Font Size) Fixed Popover */
+.nm-quick-edit-popover {
+    position: fixed;
+    z-index: var(--z-dropdown-portal, 95);
+    width: 262px;
+    max-width: calc(100vw - 16px);
+    padding: 10px;
+    border-radius: 12px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-lg);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    user-select: none;
+}
+
+.nm-quick-edit-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.nm-quick-edit-label {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-secondary);
+    letter-spacing: 0.02em;
+}
+
+.nm-quick-shape-row {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 5px;
+}
+
+.nm-quick-shape-btn {
+    height: 36px;
+    min-height: 36px;
+    border-radius: 8px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.nm-quick-shape-btn:hover {
+    border-color: var(--accent);
+    color: var(--text-primary);
+}
+
+.nm-quick-shape-btn.is-active {
+    border-color: var(--accent);
+    background: var(--bg-active);
+    color: var(--accent);
+}
+
+.nm-quick-font-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.nm-quick-font-step {
+    min-width: 36px;
+    height: 34px;
+    justify-content: center;
+    font-weight: 700;
+}
+
+.nm-quick-font-input {
+    text-align: center;
+    height: 34px;
+    flex: 1;
+    min-width: 56px;
+}
+
+.nm-quick-font-presets {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 4px;
+}
+
+.nm-quick-preset-btn {
+    height: 30px;
+    min-width: 0;
+    padding: 0 2px;
+    border-radius: 6px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+
+@media (max-width: 640px) {
+    .nm-quick-font-input {
+        font-size: 16px;
+        height: 36px;
+    }
+
+    .nm-quick-preset-btn {
+        height: 34px;
+        font-size: 12px;
+    }
+}
+
+.nm-quick-preset-btn:hover {
+    border-color: var(--accent);
+    color: var(--text-primary);
+}
+
+.nm-quick-preset-btn.is-active {
+    border-color: var(--accent);
+    background: var(--bg-active);
+    color: var(--accent);
+}
+
+/* Task 4: Floating Multi-Selection Batch Action Bar */
+.nm-multi-bar {
+    position: absolute;
+    left: 50%;
+    bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border-radius: 12px;
+    background: var(--bg-surface);
+    border: 1px solid var(--accent);
+    box-shadow: var(--shadow-lg);
+    pointer-events: auto;
+    max-width: calc(100vw - 20px);
+    overflow-x: auto;
+    white-space: nowrap;
+}
+
+.nm-multi-count {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--accent);
+    padding: 0 6px;
+}
+
+.nm-ring-btn-primary {
+    background: var(--accent);
+    color: var(--accent-contrast);
+    font-weight: 600;
+}
+
+.nm-ring-btn-primary:hover {
+    background: var(--accent-hover);
+    color: var(--accent-contrast);
+}
+
+@media (max-width: 768px) {
+    .nm-multi-bar .nm-ring-btn {
+        min-height: 36px;
+        padding: 0 10px;
+        font-size: 13px;
+    }
+}
+
+/* Task 6: OpenData Import Preview Wizard */
+.nm-opendata-textarea {
+    min-height: 112px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+}
+
+.nm-opendata-analyze-row {
+    display: flex;
+    justify-content: flex-end;
+}
+
+.nm-opendata-preview-summary {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.nm-opendata-preview-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.nm-opendata-sample-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    font-size: 12px;
+    color: var(--text-primary);
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.nm-opendata-sample-chip.is-group {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.nm-opendata-sample-more {
+    font-size: 12px;
+    color: var(--text-muted);
+    align-self: center;
+}
+
+.nm-alert-info {
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    color: var(--text-primary);
+}
+
+.nm-alert-danger {
+    background: var(--danger-bg);
+    border: 1px solid rgba(239, 68, 68, 0.45);
+    color: var(--danger);
 }

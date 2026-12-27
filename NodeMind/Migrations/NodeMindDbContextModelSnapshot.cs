@@ -87,6 +87,11 @@ namespace NodeMind.Migrations
                         .HasColumnType("nvarchar(16)")
                         .HasDefaultValue("dots");
 
+                    b.Property<bool>("IsListedInGallery")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("IsPublic")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
@@ -94,6 +99,9 @@ namespace NodeMind.Migrations
 
                     b.Property<Guid>("OwnerId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("PublishedAt")
+                        .HasColumnType("datetimeoffset");
 
                     b.Property<int>("Revision")
                         .ValueGeneratedOnAdd()
@@ -130,6 +138,8 @@ namespace NodeMind.Migrations
                     b.HasIndex("ShareToken")
                         .IsUnique()
                         .HasFilter("[ShareToken] IS NOT NULL");
+
+                    b.HasIndex("IsListedInGallery", "PublishedAt", "UpdatedAt");
 
                     b.ToTable("Diagrams", (string)null);
                 });
@@ -447,8 +457,8 @@ namespace NodeMind.Migrations
                         .HasColumnType("nvarchar(255)");
 
                     b.Property<string>("Bio")
-                        .HasMaxLength(300)
-                        .HasColumnType("nvarchar(300)");
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
@@ -496,6 +506,11 @@ namespace NodeMind.Migrations
                         .HasColumnType("nvarchar(16)")
                         .HasDefaultValue("dark");
 
+                    b.Property<string>("PublicProfileSlug")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
                     b.Property<string>("RegisterDeviceHash")
                         .HasMaxLength(128)
                         .HasColumnType("nvarchar(128)");
@@ -520,6 +535,9 @@ namespace NodeMind.Migrations
                     b.HasIndex("GoogleSubjectId")
                         .IsUnique()
                         .HasFilter("[GoogleSubjectId] IS NOT NULL");
+
+                    b.HasIndex("PublicProfileSlug")
+                        .IsUnique();
 
                     b.HasIndex("RegisterDeviceHash");
 
