@@ -5,6 +5,7 @@ import {
     analyzeOpenData,
     buildDiagramFromOpenData,
     isAllowedOpenDataFileName,
+    isNativeNodeMindJson,
     OPENDATA_MAX_BYTES,
     OPENDATA_MIN_DEPTH,
     OPENDATA_MAX_DEPTH,
@@ -128,7 +129,7 @@ export class ModalManager {
             onClick: () => this.dismissConfirmLayer()
         }, ['✕']);
 
-        const box = el('div', { className: 'nm-modal nm-modal-confirm-top' }, [
+        const box = el('div', { className: 'nm-modal nm-modal-sm nm-modal-confirm-top' }, [
             el('div', { className: 'nm-modal-header' }, [el('h3', { textContent: t('modal.unsavedTitle') }), closeX]),
             el('div', { className: 'nm-modal-body' }, [msg]),
             el('div', { className: 'nm-modal-footer' }, [continueBtn, discardBtn, saveBtn])
@@ -139,29 +140,61 @@ export class ModalManager {
         this.root.appendChild(subBackdrop);
     }
 
-    open(titleText, bodyNodes, footerNodes, { large = false, guard = null } = {}) {
+    open(titleText, bodyNodes, footerNodes, { large = false, size = null, guard = null } = {}) {
         if (!this.root) return;
         this.dismissConfirmLayer();
         this._guard = guard;
         this._startedOnBackdrop = false;
         this.root.replaceChildren();
 
+        const effectiveSize = size || (large ? 'lg' : 'md');
+        const sizeClass = effectiveSize === 'lg'
+            ? 'nm-modal nm-modal-lg'
+            : (effectiveSize === 'sm' ? 'nm-modal nm-modal-sm' : 'nm-modal');
+
+        const expandSvg = '<svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M12.5 3.5h4v4M7.5 16.5h-4v-4M16.5 3.5l-5 5M3.5 16.5l5-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        const restoreSvg = '<svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M11.5 8.5h4v-4M8.5 11.5h-4v4M16.5 3.5l-5 5M3.5 16.5l5-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+        const dialog = el('div', { className: sizeClass });
+        let isExpanded = false;
+
+        const expandBtn = el('button', {
+            type: 'button',
+            className: 'nm-icon-btn nm-modal-expand-btn',
+            title: t('modal.expand'),
+            'aria-label': t('modal.expand'),
+            'aria-pressed': 'false',
+            onClick: () => {
+                isExpanded = !isExpanded;
+                dialog.classList.toggle('nm-modal-expanded', isExpanded);
+                expandBtn.innerHTML = isExpanded ? restoreSvg : expandSvg;
+                const lbl = isExpanded ? t('modal.restore') : t('modal.expand');
+                expandBtn.title = lbl;
+                expandBtn.setAttribute('aria-label', lbl);
+                expandBtn.setAttribute('aria-pressed', String(isExpanded));
+            }
+        });
+        expandBtn.innerHTML = expandSvg;
+
         const closeBtn = el('button', {
             type: 'button',
             className: 'nm-icon-btn',
             title: t('common.close'),
+            'aria-label': t('common.close'),
             onClick: () => this.requestClose()
         }, ['✕']);
 
+        const headerActions = el('div', { className: 'nm-modal-header-actions' }, [expandBtn, closeBtn]);
+
         const header = el('div', { className: 'nm-modal-header' }, [
             el('h3', { textContent: titleText }),
-            closeBtn
+            headerActions
         ]);
 
         const body = el('div', { className: 'nm-modal-body' }, bodyNodes);
         const footer = el('div', { className: 'nm-modal-footer' }, footerNodes);
 
-        const dialog = el('div', { className: large ? 'nm-modal nm-modal-lg' : 'nm-modal' }, [header, body, footer]);
+        dialog.append(header, body, footer);
         this.root.appendChild(dialog);
         this.root.hidden = false;
         document.body.classList.add('nm-modal-open');
@@ -229,7 +262,7 @@ export class ModalManager {
             textContent: confirmText,
             onClick: () => { this.close(); onConfirm?.(); }
         });
-        this.open(title, [msg], [cancelBtn, okBtn]);
+        this.open(title, [msg], [cancelBtn, okBtn], { size: 'sm' });
     }
 
     openUnsavedGuard({ onSaveAndLeave, onDiscardAndLeave }) {
@@ -247,7 +280,7 @@ export class ModalManager {
             textContent: t('unsaved.saveAndLeave'),
             onClick: async () => { this.close(); await onSaveAndLeave?.(); }
         });
-        this.open(t('unsaved.title'), [msg], [cancelBtn, discardBtn, saveBtn]);
+        this.open(t('unsaved.title'), [msg], [cancelBtn, discardBtn, saveBtn], { size: 'sm' });
     }
 
     openRevisionConflict(serverRevision, { onReload }) {
@@ -259,7 +292,7 @@ export class ModalManager {
             textContent: t('conflict.reload'),
             onClick: () => { this.close(); onReload?.(); }
         });
-        this.open(t('conflict.title'), [msg], [cancelBtn, reloadBtn]);
+        this.open(t('conflict.title'), [msg], [cancelBtn, reloadBtn], { size: 'sm' });
     }
 
     openNewDiagram({ onCreate }) {
@@ -357,7 +390,7 @@ export class ModalManager {
             })
         ];
         const closeBtn = el('button', { type: 'button', className: 'nm-btn nm-btn-primary', textContent: t('common.close'), onClick: () => this.close() });
-        this.open(t('ctx.viewEdgeInfo'), rows, [closeBtn]);
+        this.open(t('ctx.viewEdgeInfo'), rows, [closeBtn], { size: 'sm' });
     }
 
     openMoveToContainer(targetNodesOrSingle, allNodes, { onSelect }) {
@@ -1366,93 +1399,95 @@ export class ModalManager {
         this.open(t('share.modalTitle'), body, [closeBtn], { large: true });
     }
 
-    openImportJson({ canOverwrite, onImportNew, onImportOverwrite }) {
-        const fileInput = el('input', { type: 'file', className: 'nm-input', accept: '.json,application/json' });
-        const dropZone = el('div', { className: 'nm-dropzone', textContent: t('import.dropHint') });
-        let droppedFile = null;
-
-        dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('is-over'); });
-        dropZone.addEventListener('dragleave', () => dropZone.classList.remove('is-over'));
-        dropZone.addEventListener('drop', (e) => {
-            e.preventDefault();
-            dropZone.classList.remove('is-over');
-            const f = e.dataTransfer?.files?.[0];
-            if (f) {
-                droppedFile = f;
-                dropZone.textContent = f.name;
-            }
-        });
-
-        const modeSelect = el('select', { className: 'nm-select' }, [
-            el('option', { value: 'new', textContent: t('import.modeNew') }),
-            ...(canOverwrite ? [el('option', { value: 'overwrite', textContent: t('import.modeOverwrite') })] : [])
-        ]);
-
-        const body = [
-            el('div', { className: 'nm-field' }, [el('label', { textContent: t('import.selectFile') }), fileInput, dropZone]),
-            el('div', { className: 'nm-field' }, [el('label', { textContent: t('import.modeLabel') }), modeSelect])
-        ];
-
-        const cancelBtn = el('button', { type: 'button', className: 'nm-btn', textContent: t('common.cancel'), onClick: () => this.close() });
-        const okBtn = el('button', {
-            type: 'button',
-            className: 'nm-btn nm-btn-primary',
-            textContent: t('import.btn'),
-            onClick: async () => {
-                const file = fileInput.files?.[0] || droppedFile;
-                if (!file) return;
-                let parsed;
-                try {
-                    const text = await file.text();
-                    parsed = JSON.parse(text);
-                } catch {
-                    showToast(t('import.invalidJson'), 'error');
-                    return;
-                }
-                if (!parsed || !Array.isArray(parsed.nodes) || !Array.isArray(parsed.edges)) {
-                    showToast(t('import.invalidJson'), 'error');
-                    return;
-                }
-                const mode = modeSelect.value;
-                this.close();
-                if (mode === 'overwrite') {
-                    await onImportOverwrite?.(parsed);
-                } else {
-                    await onImportNew?.(parsed);
-                }
-            }
-        });
-
-        this.open(t('import.modalTitle'), body, [cancelBtn, okBtn]);
-    }
-
-    openOpenDataImport({ canInsertCurrent = false, editorContainerOnly = false, onCreateNew, onInsertCurrent }) {
+    openUnifiedImport({
+        canGroup = false,
+        canOverwrite = false,
+        defaultTarget = 'new',
+        onExecute
+    }) {
+        let detectedKind = null; // 'native' | 'structured'
+        let nativeParsed = null;
         let currentAnalysis = null;
         let currentFileName = '';
+        let selectedTarget = defaultTarget;
 
         const fileInput = el('input', {
             type: 'file',
             className: 'nm-input',
-            accept: '.json,.geojson,.xml,application/json,application/geo+json,application/xml,text/xml'
+            accept: '.json,.xml,application/json,application/xml,text/xml'
         });
         const pasteInput = el('textarea', {
-            className: 'nm-textarea nm-opendata-textarea',
-            placeholder: t('opendata.pastePlaceholder')
+            className: 'nm-textarea nm-import-textarea',
+            placeholder: t('import.pastePlaceholder')
         });
         const parseBtn = el('button', {
             type: 'button',
             className: 'nm-btn nm-btn-primary',
-            textContent: t('opendata.analyzeBtn')
+            textContent: t('import.analyzeBtn')
         });
-        const statusBanner = el('div', { className: 'nm-opendata-status', hidden: true });
+        const statusBanner = el('div', { className: 'nm-import-status', hidden: true });
+
+        // Target Mode Radio Selector (Group [default in editor] / New Diagram / Overwrite Current)
+        const targetOptions = [];
+        if (canGroup) {
+            targetOptions.push({ value: 'group', title: t('import.targetGroupTitle'), desc: t('import.targetGroupDesc') });
+        }
+        targetOptions.push({ value: 'new', title: t('import.targetNewTitle'), desc: t('import.targetNewDesc') });
+        if (canOverwrite) {
+            targetOptions.push({ value: 'overwrite', title: t('import.targetOverwriteTitle'), desc: t('import.targetOverwriteDesc'), danger: true });
+        }
+        if (!targetOptions.some(o => o.value === selectedTarget)) {
+            selectedTarget = targetOptions[0].value;
+        }
+
+        const targetCardsWrap = el('div', { className: 'nm-import-target-grid' });
+        const targetCardButtons = new Map();
+
+        const syncTargetCardsUi = () => {
+            for (const [val, cardBtn] of targetCardButtons.entries()) {
+                const active = val === selectedTarget;
+                cardBtn.classList.toggle('is-active', active);
+                cardBtn.setAttribute('aria-checked', String(active));
+            }
+        };
+
+        for (const opt of targetOptions) {
+            const cardBtn = el('button', {
+                type: 'button',
+                role: 'radio',
+                className: 'nm-import-target-card' + (opt.danger ? ' is-danger-opt' : ''),
+                'aria-checked': String(opt.value === selectedTarget),
+                onClick: () => {
+                    selectedTarget = opt.value;
+                    syncTargetCardsUi();
+                    refreshPreview();
+                }
+            }, [
+                el('span', { className: 'nm-import-target-title', textContent: opt.title }),
+                el('span', { className: 'nm-import-target-desc', textContent: opt.desc })
+            ]);
+            targetCardButtons.set(opt.value, cardBtn);
+            targetCardsWrap.appendChild(cardBtn);
+        }
+        syncTargetCardsUi();
+
+        const targetSection = el('div', {
+            className: 'nm-section-card',
+            hidden: targetOptions.length <= 1
+        }, [
+            el('h4', { textContent: t('import.targetSectionTitle') }),
+            targetCardsWrap
+        ]);
 
         // Configuration & Preview section (revealed after successful analysis)
-        const configSection = el('div', { className: 'nm-section-card nm-opendata-config', hidden: true });
+        const configSection = el('div', { className: 'nm-section-card nm-import-config', hidden: true });
         const titleInput = el('input', { type: 'text', className: 'nm-input', maxlength: '120' });
+        const titleLabelEl = el('label', { textContent: t('diagram.titleLabel') });
+
         const modeSelect = el('select', { className: 'nm-select' }, [
-            el('option', { value: 'nestedGroups', textContent: t('opendata.modeNestedGroups') }),
-            el('option', { value: 'records', textContent: t('opendata.modeRecords') }),
-            el('option', { value: 'tree', textContent: t('opendata.modeTree') })
+            el('option', { value: 'nestedGroups', textContent: t('import.modeNestedGroups') }),
+            el('option', { value: 'records', textContent: t('import.modeRecords') }),
+            el('option', { value: 'tree', textContent: t('import.modeTree') })
         ]);
         const titleFieldSelect = el('select', { className: 'nm-select' });
         const groupFieldSelect = el('select', { className: 'nm-select' });
@@ -1474,48 +1509,47 @@ export class ModalManager {
         const expandLeafCheck = el('input', { type: 'checkbox', checked: false });
         const expandLeafWrap = el('label', { className: 'nm-checkbox-label' }, [
             expandLeafCheck,
-            el('span', { textContent: t('opendata.expandLeafLabel') })
+            el('span', { textContent: t('import.expandLeafLabel') })
         ]);
         const maxDepthField = el('div', { className: 'nm-field' }, [
-            el('label', { textContent: t('opendata.maxDepthLabel') }),
+            el('label', { textContent: t('import.maxDepthLabel') }),
             maxDepthInput
         ]);
-        const targetSelect = el('select', { className: 'nm-select' }, [
-            el('option', { value: 'new', textContent: t('opendata.targetNew') }),
-            ...(canInsertCurrent ? [el('option', { value: 'insert', textContent: t('opendata.targetInsert') })] : [])
+        const modeFieldWrap = el('div', { className: 'nm-field' }, [
+            el('label', { textContent: t('import.convertModeLabel') }),
+            modeSelect
+        ]);
+        const maxNodesFieldWrap = el('div', { className: 'nm-field' }, [
+            el('label', { textContent: t('import.maxNodesLabel') }),
+            maxNodesInput
         ]);
 
         const noteFieldWrap = el('div', { className: 'nm-field' }, [
-            el('label', { textContent: t('opendata.noteField') }),
+            el('label', { textContent: t('import.noteField') }),
             noteFieldSelect
         ]);
-        const recordsOptsWrap = el('div', { className: 'nm-opendata-records-opts' }, [
+        const recordsOptsWrap = el('div', { className: 'nm-import-records-opts' }, [
             el('div', { className: 'nm-field-row nm-field-row-3' }, [
-                el('div', { className: 'nm-field' }, [el('label', { textContent: t('opendata.titleField') }), titleFieldSelect]),
-                el('div', { className: 'nm-field' }, [el('label', { textContent: t('opendata.groupField') }), groupFieldSelect]),
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('import.titleField') }), titleFieldSelect]),
+                el('div', { className: 'nm-field' }, [el('label', { textContent: t('import.groupField') }), groupFieldSelect]),
                 noteFieldWrap
             ])
         ]);
 
-        const previewSummary = el('div', { className: 'nm-opendata-preview-summary' });
-        const previewList = el('div', { className: 'nm-opendata-preview-list' });
+        const previewSummary = el('div', { className: 'nm-import-preview-summary' });
+        const previewList = el('div', { className: 'nm-import-preview-list' });
         const limitWarn = el('div', { className: 'nm-alert nm-alert-warning', hidden: true });
 
-        const targetFieldWrap = editorContainerOnly
-            ? el('div', { className: 'nm-alert nm-alert-info', textContent: t('opendata.editorContainerNote') })
-            : el('div', { className: 'nm-field' }, [el('label', { textContent: t('opendata.targetLabel') }), targetSelect]);
-
         configSection.append(
-            el('h4', { textContent: t('opendata.previewTitle') }),
+            el('h4', { textContent: t('import.previewTitle') }),
             el('div', { className: 'nm-field-row nm-field-row-4' }, [
-                el('div', { className: 'nm-field' }, [el('label', { textContent: editorContainerOnly ? t('opendata.containerTitleLabel') : t('diagram.titleLabel') }), titleInput]),
-                el('div', { className: 'nm-field' }, [el('label', { textContent: t('opendata.modeLabel') }), modeSelect]),
-                el('div', { className: 'nm-field' }, [el('label', { textContent: t('opendata.maxNodesLabel') }), maxNodesInput]),
+                el('div', { className: 'nm-field' }, [titleLabelEl, titleInput]),
+                modeFieldWrap,
+                maxNodesFieldWrap,
                 maxDepthField
             ]),
             recordsOptsWrap,
             expandLeafWrap,
-            targetFieldWrap,
             limitWarn,
             previewSummary,
             previewList
@@ -1524,16 +1558,54 @@ export class ModalManager {
         const okBtn = el('button', {
             type: 'button',
             className: 'nm-btn nm-btn-primary',
-            textContent: t('opendata.confirmImportBtn'),
+            textContent: t('import.confirmBtn'),
             disabled: true
         });
 
         const refreshPreview = () => {
-            if (!currentAnalysis) {
+            titleLabelEl.textContent = selectedTarget === 'group'
+                ? t('import.containerTitleLabel')
+                : t('diagram.titleLabel');
+
+            if (detectedKind === 'native' && nativeParsed) {
+                modeFieldWrap.hidden = true;
+                maxNodesFieldWrap.hidden = true;
+                maxDepthField.hidden = true;
+                recordsOptsWrap.hidden = true;
+                expandLeafWrap.hidden = true;
+                limitWarn.hidden = true;
+
+                previewSummary.textContent = t('import.nativePreviewSummary', {
+                    nodes: nativeParsed.nodes.length,
+                    edges: nativeParsed.edges.length
+                });
+                previewList.replaceChildren();
+                const sample = nativeParsed.nodes.slice(0, 10);
+                for (const n of sample) {
+                    previewList.appendChild(el('span', {
+                        className: 'nm-import-sample-chip' + (n.nodeType === 'container' ? ' is-group' : ''),
+                        textContent: (n.nodeType === 'container' ? '▣ ' : '◉ ') + (n.title || '#')
+                    }));
+                }
+                if (nativeParsed.nodes.length > sample.length) {
+                    previewList.appendChild(el('span', {
+                        className: 'nm-import-sample-more',
+                        textContent: `+${nativeParsed.nodes.length - sample.length}`
+                    }));
+                }
+                configSection.hidden = false;
+                okBtn.disabled = false;
+                return;
+            }
+
+            if (detectedKind !== 'structured' || !currentAnalysis) {
                 configSection.hidden = true;
                 okBtn.disabled = true;
                 return;
             }
+
+            modeFieldWrap.hidden = false;
+            maxNodesFieldWrap.hidden = false;
             const mode = modeSelect.value;
             const hasFields = currentAnalysis.fields.length > 0;
             recordsOptsWrap.hidden = !hasFields || mode === 'tree';
@@ -1550,14 +1622,14 @@ export class ModalManager {
                 maxNodes: maxNodesInput.value,
                 maxDepth: maxDepthInput.value,
                 expandLeafNodes: expandLeafCheck.checked,
-                wrapInSingleContainer: editorContainerOnly
+                wrapInSingleContainer: selectedTarget === 'group'
             });
 
             if (built.truncated) {
                 limitWarn.hidden = false;
                 const capVal = Math.max(1, Math.min(OPENDATA_HARD_MAX_NODES, Number(maxNodesInput.value) || OPENDATA_DEFAULT_MAX_NODES));
                 const depthVal = Math.max(OPENDATA_MIN_DEPTH, Math.min(OPENDATA_MAX_DEPTH, Number(maxDepthInput.value) || OPENDATA_MAX_DEPTH));
-                limitWarn.textContent = t('opendata.truncatedDetailWarn', {
+                limitWarn.textContent = t('import.truncatedDetailWarn', {
                     shown: built.generatedNodeCount,
                     cap: capVal,
                     depth: depthVal
@@ -1568,13 +1640,13 @@ export class ModalManager {
 
             const formatTag = currentAnalysis.format.toUpperCase();
             if (mode === 'tree') {
-                previewSummary.textContent = t('opendata.summaryStats', {
+                previewSummary.textContent = t('import.summaryStats', {
                     format: formatTag,
                     nodes: built.nodes.length,
                     edges: built.edges.length
                 });
             } else {
-                previewSummary.textContent = t('opendata.summaryNestedStats', {
+                previewSummary.textContent = t('import.summaryNestedStats', {
                     format: formatTag,
                     groups: built.groupCount || 0,
                     depth: built.maxDepthReached || 1,
@@ -1586,15 +1658,14 @@ export class ModalManager {
             previewList.replaceChildren();
             const sample = built.nodes.slice(0, 10);
             for (const n of sample) {
-                const chip = el('span', {
-                    className: 'nm-opendata-sample-chip' + (n.nodeType === 'container' ? ' is-group' : ''),
+                previewList.appendChild(el('span', {
+                    className: 'nm-import-sample-chip' + (n.nodeType === 'container' ? ' is-group' : ''),
                     textContent: (n.nodeType === 'container' ? '▣ ' : '◉ ') + (n.title || '#')
-                });
-                previewList.appendChild(chip);
+                }));
             }
             if (built.nodes.length > sample.length) {
                 previewList.appendChild(el('span', {
-                    className: 'nm-opendata-sample-more',
+                    className: 'nm-import-sample-more',
                     textContent: `+${built.nodes.length - sample.length}`
                 }));
             }
@@ -1603,8 +1674,8 @@ export class ModalManager {
             okBtn.disabled = built.nodes.length === 0;
         };
 
-        const populateFields = (analysis) => {
-            titleInput.value = analysis.rootLabel || 'OpenData';
+        const populateStructuredFields = (analysis) => {
+            titleInput.value = analysis.rootLabel || t('diagram.defaultNewTitle');
             const hasRecords = analysis.records.length > 0;
             modeSelect.querySelector('option[value="records"]').disabled = !hasRecords;
             modeSelect.value = analysis.suggestedMode || 'nestedGroups';
@@ -1613,8 +1684,8 @@ export class ModalManager {
             groupFieldSelect.replaceChildren();
             noteFieldSelect.replaceChildren();
 
-            groupFieldSelect.appendChild(el('option', { value: '', textContent: t('opendata.noGroup') }));
-            noteFieldSelect.appendChild(el('option', { value: '__all__', textContent: t('opendata.allFieldsNote') }));
+            groupFieldSelect.appendChild(el('option', { value: '', textContent: t('import.noGroup') }));
+            noteFieldSelect.appendChild(el('option', { value: '__all__', textContent: t('import.allFieldsNote') }));
 
             for (const f of analysis.fields) {
                 titleFieldSelect.appendChild(el('option', {
@@ -1633,9 +1704,56 @@ export class ModalManager {
         };
 
         const runAnalyze = (rawText, fileName = '') => {
-            const res = analyzeOpenData(rawText, fileName);
+            detectedKind = null;
+            nativeParsed = null;
+            currentAnalysis = null;
+
+            const trimmed = String(rawText || '').trim();
+            if (!trimmed) {
+                configSection.hidden = true;
+                okBtn.disabled = true;
+                statusBanner.hidden = false;
+                statusBanner.className = 'nm-alert nm-alert-danger';
+                statusBanner.textContent = t('err.OPENDATA_EMPTY');
+                return;
+            }
+
+            if (fileName && !isAllowedOpenDataFileName(fileName)) {
+                configSection.hidden = true;
+                okBtn.disabled = true;
+                statusBanner.hidden = false;
+                statusBanner.className = 'nm-alert nm-alert-danger';
+                statusBanner.textContent = t('err.OPENDATA_UNSUPPORTED_FORMAT');
+                return;
+            }
+
+            // Priority 1: Detect NodeMind Native Diagram JSON (preserve full styles, shapes, anchors & waypoints)
+            const lowerName = (fileName || '').toLowerCase();
+            if (!trimmed.startsWith('<') && !lowerName.endsWith('.xml')) {
+                try {
+                    const parsedObj = JSON.parse(trimmed);
+                    if (isNativeNodeMindJson(parsedObj)) {
+                        detectedKind = 'native';
+                        nativeParsed = parsedObj;
+                        const strippedFileTitle = fileName ? fileName.replace(/\.json$/i, '') : '';
+                        titleInput.value = (parsedObj.title || strippedFileTitle || t('diagram.defaultNewTitle')).trim().slice(0, 120);
+                        statusBanner.hidden = false;
+                        statusBanner.className = 'nm-alert nm-alert-info';
+                        statusBanner.textContent = t('import.detectedNative', {
+                            nodes: parsedObj.nodes.length,
+                            edges: parsedObj.edges.length
+                        });
+                        refreshPreview();
+                        return;
+                    }
+                } catch {
+                    // Fall through to structured parser error reporting
+                }
+            }
+
+            // Priority 2: General Raw JSON / XML -> Structured Parser (with 2 MB cap, XXE/Prototype-Pollution & silent coordinate guard)
+            const res = analyzeOpenData(trimmed, fileName);
             if (!res.ok) {
-                currentAnalysis = null;
                 configSection.hidden = true;
                 okBtn.disabled = true;
                 statusBanner.hidden = false;
@@ -1643,24 +1761,25 @@ export class ModalManager {
                 statusBanner.textContent = t(`err.${res.errorCode}`);
                 return;
             }
+
+            detectedKind = 'structured';
             currentAnalysis = res;
             statusBanner.hidden = false;
             statusBanner.className = 'nm-alert nm-alert-info';
             if (res.isGeoJson) {
-                statusBanner.textContent = t('opendata.detectedGeoJson', {
-                    kind: res.geoJsonInfo?.kind || 'GeoJSON',
+                statusBanner.textContent = t('import.detectedSpatialJson', {
                     count: res.geoJsonInfo?.featureCount ?? res.records.length
                 });
             } else if (res.records.length > 0) {
-                statusBanner.textContent = t('opendata.detectedRecords', {
+                statusBanner.textContent = t('import.detectedRecords', {
                     format: res.format.toUpperCase(),
                     count: res.records.length,
                     path: res.recordPath || 'root'
                 });
             } else {
-                statusBanner.textContent = t('opendata.detectedNested', { format: res.format.toUpperCase() });
+                statusBanner.textContent = t('import.detectedNested', { format: res.format.toUpperCase() });
             }
-            populateFields(res);
+            populateStructuredFields(res);
         };
 
         const handleSelectedFile = async (file) => {
@@ -1670,7 +1789,7 @@ export class ModalManager {
                 fileInput.value = '';
                 return;
             }
-            if (file.size > OPENDATA_MAX_BYTES) {
+            if (file.size > 5 * 1024 * 1024) {
                 showToast(t('err.OPENDATA_TOO_LARGE'), 'error');
                 fileInput.value = '';
                 return;
@@ -1703,6 +1822,7 @@ export class ModalManager {
             runAnalyze(pasteInput.value, currentFileName);
         });
 
+        titleInput.addEventListener('input', refreshPreview);
         modeSelect.addEventListener('change', refreshPreview);
         titleFieldSelect.addEventListener('change', refreshPreview);
         groupFieldSelect.addEventListener('change', refreshPreview);
@@ -1712,49 +1832,73 @@ export class ModalManager {
         expandLeafCheck.addEventListener('change', refreshPreview);
 
         okBtn.addEventListener('click', async () => {
-            if (!currentAnalysis) return;
-            const built = buildDiagramFromOpenData(currentAnalysis, {
-                mode: modeSelect.value,
-                diagramTitle: titleInput.value,
-                titleField: titleFieldSelect.value,
-                groupField: groupFieldSelect.value,
-                noteField: noteFieldSelect.value,
-                maxNodes: maxNodesInput.value,
-                maxDepth: maxDepthInput.value,
-                expandLeafNodes: expandLeafCheck.checked,
-                wrapInSingleContainer: editorContainerOnly
-            });
-            if (built.nodes.length === 0) return;
+            if (!detectedKind) return;
 
-            this.close();
-            if (editorContainerOnly) {
-                await onInsertCurrent?.(built);
+            let resultPayload;
+            if (detectedKind === 'native' && nativeParsed) {
+                resultPayload = {
+                    kind: 'native',
+                    target: selectedTarget,
+                    title: titleInput.value.trim() || nativeParsed.title || t('diagram.defaultNewTitle'),
+                    parsed: nativeParsed
+                };
+            } else if (detectedKind === 'structured' && currentAnalysis) {
+                const built = buildDiagramFromOpenData(currentAnalysis, {
+                    mode: modeSelect.value,
+                    diagramTitle: titleInput.value,
+                    titleField: titleFieldSelect.value,
+                    groupField: groupFieldSelect.value,
+                    noteField: noteFieldSelect.value,
+                    maxNodes: maxNodesInput.value,
+                    maxDepth: maxDepthInput.value,
+                    expandLeafNodes: expandLeafCheck.checked,
+                    wrapInSingleContainer: selectedTarget === 'group'
+                });
+                if (built.nodes.length === 0) return;
+                resultPayload = {
+                    kind: 'structured',
+                    target: selectedTarget,
+                    title: built.title,
+                    built
+                };
+            } else {
                 return;
             }
-            const target = targetSelect.value;
-            if (target === 'insert' && canInsertCurrent) {
-                await onInsertCurrent?.(built);
-            } else {
-                await onCreateNew?.(built);
+
+            if (selectedTarget === 'overwrite') {
+                this.close();
+                this.openConfirm({
+                    title: t('import.overwriteConfirmTitle'),
+                    message: t('import.overwriteConfirmMsg'),
+                    confirmText: t('import.overwriteConfirmBtn'),
+                    danger: true,
+                    onConfirm: async () => {
+                        await onExecute?.(resultPayload);
+                    }
+                });
+                return;
             }
+
+            this.close();
+            await onExecute?.(resultPayload);
         });
 
         const inputCard = el('div', { className: 'nm-section-card' }, [
-            el('h4', { textContent: t('opendata.sourceSection') }),
-            el('div', { className: 'nm-help-text', textContent: t('opendata.securityNote') }),
+            el('h4', { textContent: t('import.sourceSection') }),
+            el('div', { className: 'nm-help-text', textContent: t('import.securityNote') }),
             el('div', { className: 'nm-field' }, [
-                el('label', { textContent: t('opendata.uploadLabel') }),
+                el('label', { textContent: t('import.uploadLabel') }),
                 fileInput
             ]),
             el('div', { className: 'nm-field' }, [
-                el('label', { textContent: t('opendata.pasteLabel') }),
+                el('label', { textContent: t('import.pasteLabel') }),
                 pasteInput
             ]),
-            el('div', { className: 'nm-opendata-analyze-row' }, [parseBtn])
+            el('div', { className: 'nm-import-analyze-row' }, [parseBtn])
         ]);
 
         const cancelBtn = el('button', { type: 'button', className: 'nm-btn', textContent: t('common.cancel'), onClick: () => this.close() });
-        this.open(editorContainerOnly ? t('opendata.editorModalTitle') : t('opendata.modalTitle'), [inputCard, statusBanner, configSection], [cancelBtn, okBtn], { large: true });
+        this.open(t('import.unifiedModalTitle'), [targetSection, inputCard, statusBanner, configSection], [cancelBtn, okBtn], { size: 'lg' });
     }
 
     openDiagramInfoViewer(diagram) {

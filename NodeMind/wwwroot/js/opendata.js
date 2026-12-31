@@ -1,7 +1,8 @@
-// OpenData (Raw JSON / GeoJSON / XML) Safe Parser, Structure Detector & Auto-Layout Diagram Builder
+// Structured Data (JSON / XML) Safe Parser, Structure Detector & Auto-Layout Diagram Builder
 // Security: Local file or pasted text only (NO remote URL fetching / SSRF),
 // XML DTD/ENTITY rejection + DOMParser parsererror check, JSON prototype-pollution stripping,
-// 2 MB size cap, configurable depth 2..8, default 150 / hard cap 300 nodes (groups + leaves combined).
+// silent spatial geometry coordinate summarization, 2 MB size cap, configurable depth 2..8,
+// default 150 / hard cap 300 nodes (groups + leaves combined).
 
 import { createUuid } from './state.js';
 
@@ -10,7 +11,7 @@ export const OPENDATA_MIN_DEPTH = 2;
 export const OPENDATA_MAX_DEPTH = 8;
 export const OPENDATA_DEFAULT_MAX_NODES = 150;
 export const OPENDATA_HARD_MAX_NODES = 300;
-export const OPENDATA_ALLOWED_EXTENSIONS = ['.json', '.geojson', '.xml'];
+export const OPENDATA_ALLOWED_EXTENSIONS = ['.json', '.xml'];
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const COMMON_ARRAY_KEYS = ['records', 'data', 'items', 'result', 'results', 'rows', 'list', 'entries', 'features', 'values'];
@@ -317,14 +318,14 @@ export function parseOpenDataRaw(rawText, fileNameHint = '') {
     try {
         const parsed = JSON.parse(trimmed);
         const geoJsonInfo = detectGeoJson(parsed);
-        const isGeoJson = Boolean(geoJsonInfo) || lowerName.endsWith('.geojson');
+        const isGeoJson = Boolean(geoJsonInfo);
         const clean = sanitizeJsonValue(parsed, 0);
-        const strippedName = fileNameHint ? fileNameHint.replace(/\.(geojson|json|xml)$/i, '') : '';
+        const strippedName = fileNameHint ? fileNameHint.replace(/\.(json|xml)$/i, '') : '';
         const geoName = (isPlainObject(clean) && typeof clean.name === 'string' && clean.name.trim()) ? clean.name.trim() : '';
-        const rootLabel = geoName || strippedName || (isGeoJson ? 'GeoJSON' : 'OpenData');
+        const rootLabel = geoName || strippedName || 'Imported Data';
         return {
             ok: true,
-            format: isGeoJson ? 'geojson' : 'json',
+            format: 'json',
             isGeoJson,
             geoJsonInfo,
             rootLabel,
@@ -334,6 +335,22 @@ export function parseOpenDataRaw(rawText, fileNameHint = '') {
     } catch {
         return { ok: false, errorCode: 'OPENDATA_INVALID_JSON' };
     }
+}
+
+export function isNativeNodeMindJson(parsed) {
+    if (!isPlainObject(parsed)) return false;
+    if (!Array.isArray(parsed.nodes) || !Array.isArray(parsed.edges)) return false;
+    if (parsed.nodes.length === 0) {
+        return Boolean(parsed.schemaVersion || typeof parsed.gridSize === 'number' || typeof parsed.title === 'string');
+    }
+    // Check that nodes follow NodeMind diagram schema (have id + geometry/type properties)
+    const sample = parsed.nodes.slice(0, 8);
+    return sample.every(n =>
+        isPlainObject(n) &&
+        typeof n.id === 'string' &&
+        n.id.trim().length > 0 &&
+        (typeof n.posX === 'number' || typeof n.posY === 'number' || typeof n.nodeType === 'string' || typeof n.shape === 'string')
+    );
 }
 
 function findRecordArray(data, depth = 0, path = '') {
@@ -991,7 +1008,7 @@ function buildNestedGroupsGraph(analysis, { titleField, groupField, maxNodes, ma
     if (analysis.format === 'xml' && analysis.xmlTree) {
         rootItem = buildFromXmlNode(analysis.xmlTree, 1, null);
     } else {
-        rootItem = buildFromJsonValue(analysis.rootLabel || 'OpenData', analysis.data, 1, null);
+        rootItem = buildFromJsonValue(analysis.rootLabel || 'Imported Data', analysis.data, 1, null);
     }
 
     if (!rootItem) {
@@ -1394,7 +1411,7 @@ function buildTreeGraph(analysis, { maxNodes, maxDepth }) {
         return item;
     }
 
-    const rootItem = visit(analysis.rootLabel || 'OpenData', analysis.data, 1, null);
+    const rootItem = visit(analysis.rootLabel || 'Imported Data', analysis.data, 1, null);
     if (!rootItem) {
         return {
             nodes: [],
@@ -1532,8 +1549,8 @@ function wrapNodesInSingleGroupContainer(built, title) {
     const wrapper = makeStandardNode({
         nodeType: 'container',
         shape: 'rounded',
-        title: (title || 'OpenData').trim().slice(0, 120) || 'OpenData',
-        content: `OpenData (${nodes.length} items${edges.length > 0 ? `, ${edges.length} edges` : ''})`,
+        title: (title || 'Imported Data').trim().slice(0, 120) || 'Imported Data',
+        content: `${nodes.length} items${edges.length > 0 ? `, ${edges.length} edges` : ''}`,
         posX: 60,
         posY: 60,
         width: wrapperW,
@@ -1586,7 +1603,7 @@ export function buildDiagramFromOpenData(analysis, options = {}) {
         ? 'records'
         : (requestedMode === 'tree' ? 'tree' : 'nestedGroups');
 
-    const title = (options.diagramTitle || analysis.rootLabel || 'OpenData').trim().slice(0, 120) || 'OpenData';
+    const title = (options.diagramTitle || analysis.rootLabel || 'Imported Data').trim().slice(0, 120) || 'Imported Data';
     const wrapInSingleContainer = Boolean(options.wrapInSingleContainer);
     const effectiveCap = clampCap(options.maxNodes || OPENDATA_DEFAULT_MAX_NODES);
 

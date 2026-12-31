@@ -2738,12 +2738,12 @@ body.nm-canvas-page {
     display: none !important;
 }
 
-/* Dual-Tab Outline Panel: Nodes + Edges (Req 3) */
+/* Three-Tab Outline Panel: Nodes + Edges + Stickies */
 .nm-outline-tabs {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 4px;
-    padding: 6px 10px;
+    padding: 6px 8px;
     border-bottom: 1px solid var(--border-subtle);
     background: var(--bg-elevated);
 }
@@ -2752,11 +2752,14 @@ body.nm-canvas-page {
     border: 1px solid transparent;
     background: transparent;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 600;
-    padding: 5px 8px;
+    padding: 5px 4px;
     border-radius: 6px;
     cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
@@ -3677,8 +3680,23 @@ body.nm-canvas-page {
 .nm-landing-footer-brand {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 6px 22px;
     color: var(--text-primary);
+}
+
+.nm-landing-footer-brand-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+}
+
+.nm-footer-since {
+    font-size: 12.5px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
 @media (max-width: 900px) {
@@ -5317,7 +5335,7 @@ body.nm-canvas-page {
 
 /* ==========================================================================
    v1.3 UX Batch: Node Properties Modal Layout, Action-Ring Quick Edit Popover,
-   Floating Multi-Select Bar & OpenData Import Preview Wizard
+   Floating Multi-Select Bar & Unified Import Preview Wizard
    ========================================================================== */
 
 /* Task 2: Node Properties Modal Redesigned Grid */
@@ -5628,31 +5646,31 @@ body.nm-canvas-page {
     }
 }
 
-/* Task 6: OpenData Import Preview Wizard */
-.nm-opendata-textarea {
-    min-height: 112px;
+/* Unified Import Preview Wizard */
+.nm-import-textarea {
+    min-height: 108px;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 12.5px;
 }
 
-.nm-opendata-analyze-row {
+.nm-import-analyze-row {
     display: flex;
     justify-content: flex-end;
 }
 
-.nm-opendata-preview-summary {
+.nm-import-preview-summary {
     font-size: 12.5px;
     font-weight: 600;
     color: var(--text-primary);
 }
 
-.nm-opendata-preview-list {
+.nm-import-preview-list {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
 }
 
-.nm-opendata-sample-chip {
+.nm-import-sample-chip {
     display: inline-flex;
     align-items: center;
     padding: 3px 8px;
@@ -5667,15 +5685,70 @@ body.nm-canvas-page {
     white-space: nowrap;
 }
 
-.nm-opendata-sample-chip.is-group {
+.nm-import-sample-chip.is-group {
     border-color: var(--accent);
     color: var(--accent);
 }
 
-.nm-opendata-sample-more {
+.nm-import-sample-more {
     font-size: 12px;
     color: var(--text-muted);
     align-self: center;
+}
+
+.nm-import-target-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.nm-import-target-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    padding: 10px 11px;
+    border-radius: 9px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.nm-import-target-card:hover {
+    border-color: var(--accent);
+    background: var(--bg-hover);
+}
+
+.nm-import-target-card.is-active {
+    border-color: var(--accent);
+    background: var(--bg-active);
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
+}
+
+.nm-import-target-card.is-danger-opt.is-active {
+    border-color: var(--danger);
+    background: var(--danger-bg);
+    box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.35);
+}
+
+.nm-import-target-title {
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.nm-import-target-desc {
+    font-size: 11.5px;
+    line-height: 1.4;
+    color: var(--text-secondary);
+}
+
+@media (max-width: 640px) {
+    .nm-import-target-grid {
+        grid-template-columns: 1fr;
+    }
 }
 
 .nm-alert-info {
@@ -5855,8 +5928,43 @@ body.nm-modal-open {
     color: var(--accent);
 }
 
-/* Task 5 & Task 8: Node Details Modal Zero-Overflow Wrapping + Top-Right Copy Button */
-.nm-modal,
+/* Task 4, 5 & 8: Modal Size Tiers, Expand/Restore Button & Zero-Overflow Wrapping */
+.nm-modal {
+    width: 100%;
+    max-width: min(580px, calc(100vw - 32px));
+    min-width: 0;
+    box-sizing: border-box;
+    transition: max-width 0.18s ease, width 0.18s ease, height 0.18s ease;
+}
+
+.nm-modal.nm-modal-sm {
+    max-width: min(460px, calc(100vw - 32px));
+}
+
+.nm-modal.nm-modal-lg {
+    max-width: min(740px, calc(100vw - 32px));
+}
+
+.nm-modal.nm-modal-expanded {
+    width: calc(100vw - 32px);
+    max-width: calc(100vw - 32px);
+    height: calc(100vh - 32px);
+    height: calc(100dvh - 32px);
+    max-height: calc(100vh - 32px);
+    max-height: calc(100dvh - 32px);
+}
+
+.nm-modal.nm-modal-expanded .nm-modal-body {
+    flex: 1 1 auto;
+}
+
+.nm-modal-header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
 .nm-modal-header,
 .nm-modal-header h3,
 .nm-modal-body,
@@ -5872,8 +5980,138 @@ body.nm-modal-open {
 }
 
 .nm-modal-header h3 {
+    flex: 1;
     overflow-wrap: anywhere;
     word-break: break-word;
+}
+
+@media (max-width: 639px) {
+    .nm-modal-expand-btn {
+        display: none;
+    }
+}
+
+/* Task 3: Extensible "Add Other" Left-Toolbar Flyout Portal */
+.nm-extra-tools-portal {
+    position: fixed;
+    z-index: var(--z-dropdown-portal, 95);
+    min-width: 196px;
+    max-width: calc(100vw - 24px);
+    padding: 6px;
+    border-radius: 11px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-lg);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    user-select: none;
+}
+
+.nm-extra-tools-header {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-muted);
+    padding: 4px 8px 5px;
+    border-bottom: 1px solid var(--border-subtle);
+    margin-bottom: 2px;
+}
+
+.nm-extra-tool-item {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    min-height: 36px;
+    padding: 6px 9px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.13s ease, border-color 0.13s ease, color 0.13s ease;
+}
+
+.nm-extra-tool-item:hover {
+    background: var(--bg-hover);
+    color: var(--accent);
+}
+
+.nm-extra-tool-item.is-active {
+    background: var(--bg-active);
+    border-color: rgba(56, 189, 248, 0.45);
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.nm-extra-tool-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    flex-shrink: 0;
+}
+
+.nm-extra-tool-label {
+    flex: 1;
+    white-space: nowrap;
+}
+
+.nm-extra-tool-shortcut {
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+/* Task 6: Outline Stickies Tab Rows */
+.nm-outline-sticky-row {
+    align-items: center;
+    gap: 8px;
+    padding: 7px 8px;
+}
+
+.nm-outline-sticky-swatch {
+    width: 14px;
+    height: 14px;
+    min-width: 14px;
+    border-radius: 4px;
+    border: 1.5px solid #eab308;
+    flex-shrink: 0;
+}
+
+.nm-outline-sticky-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+}
+
+.nm-outline-label.is-empty-sticky {
+    color: var(--text-muted);
+    font-style: italic;
+}
+
+.nm-outline-sticky-scope {
+    font-size: 11px;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.nm-outline-sticky-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+}
+
+.nm-outline-del-btn:hover {
+    color: var(--danger);
+    background: var(--danger-bg);
 }
 
 .nm-readonly-title,

@@ -104,6 +104,8 @@ export class CanvasEngine {
         this._quickEditPinned = false;
         this._quickEditCloseTimer = null;
         this._quickEditAnchorBtn = null;
+        this._quickEditLockedPos = null; // { left, top } locked while edge quick-edit is open
+        this._edgeRingLockedPos = null;  // { x, y } keeps edge action ring steady while quick-edit is open
 
         this.bindEvents();
     }
@@ -191,6 +193,7 @@ export class CanvasEngine {
             if (e.shiftKey) {
                 const delta = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
                 if (delta !== 0) {
+                    this.closeQuickEditPopover();
                     const vp = this.store.getCurrentViewport();
                     this.store.setCurrentViewport(vp.x - delta, vp.y, vp.zoom);
                     this.updateViewportTransform();
@@ -201,6 +204,7 @@ export class CanvasEngine {
 
             // 3. Trackpad native two-finger scroll (non-zero deltaX) -> Smooth 2D canvas pan
             if (Math.abs(e.deltaX) > 0) {
+                this.closeQuickEditPopover();
                 const vp = this.store.getCurrentViewport();
                 this.store.setCurrentViewport(vp.x - e.deltaX, vp.y - e.deltaY, vp.zoom);
                 this.updateViewportTransform();
@@ -1521,6 +1525,7 @@ export class CanvasEngine {
         }
 
         if (inter.type === 'pan') {
+            this.closeQuickEditPopover();
             if (!inter.panned && Math.hypot(e.clientX - inter.startClientX, e.clientY - inter.startClientY) >= 6) {
                 inter.panned = true;
                 this.cancelLongPress();
@@ -3754,13 +3759,21 @@ export class CanvasEngine {
 
             const rect = this.stage?.getBoundingClientRect() || { width: 1000, height: 640 };
             const vp = this.store.getCurrentViewport();
-            const pos = computeSmartEdgeToolbarPosition(
-                geom,
-                vp,
-                { width: rect.width, height: rect.height },
-                { w: 248, h: 42 },
-                Boolean(edge.label && edge.label.trim().length > 0)
+            const isQuickEdgeOpen = Boolean(
+                this._quickEditEl &&
+                !this._quickEditEl.hidden &&
+                this._quickEditEdgeId === edge.id &&
+                this._edgeRingLockedPos
             );
+            const pos = isQuickEdgeOpen
+                ? this._edgeRingLockedPos
+                : computeSmartEdgeToolbarPosition(
+                    geom,
+                    vp,
+                    { width: rect.width, height: rect.height },
+                    { w: 248, h: 42 },
+                    Boolean(edge.label && edge.label.trim().length > 0)
+                );
             const bar = document.createElement('div');
             bar.className = 'nm-action-ring nm-action-ring-center';
             bar.style.left = `${pos.x}px`;
@@ -3869,7 +3882,11 @@ export class CanvasEngine {
 
             if (this._quickEditEl && !this._quickEditEl.hidden && this._quickEditEdgeId === edge.id) {
                 this._quickEditAnchorBtn = edgeEditBtn;
-                this.positionQuickEditPopover(edgeEditBtn);
+                // Keep popover strictly locked at its snapshotted coordinates during consecutive edits!
+                if (this._quickEditLockedPos) {
+                    this._quickEditEl.style.left = `${this._quickEditLockedPos.left}px`;
+                    this._quickEditEl.style.top = `${this._quickEditLockedPos.top}px`;
+                }
             }
             return;
         }
@@ -4246,7 +4263,7 @@ export class CanvasEngine {
         }
     }
 
-    scheduleQuickEditClose(delayMs = 200) {
+    scheduleQuickEditClose(delayMs = 260) {
         this.cancelQuickEditCloseTimer();
         this._quickEditCloseTimer = setTimeout(() => {
             this._quickEditCloseTimer = null;
@@ -4258,13 +4275,19 @@ export class CanvasEngine {
 
     closeQuickEditPopover() {
         this.cancelQuickEditCloseTimer();
+        const hadLockedRing = Boolean(this._edgeRingLockedPos);
         this._quickEditNodeId = null;
         this._quickEditEdgeId = null;
         this._quickEditPinned = false;
         this._quickEditAnchorBtn = null;
+        this._quickEditLockedPos = null;
+        this._edgeRingLockedPos = null;
         if (this._quickEditEl) {
             this._quickEditEl.hidden = true;
             this._quickEditEl.replaceChildren();
+        }
+        if (hadLockedRing && this.store.selectedEdgeId) {
+            this.renderHtmlOverlay();
         }
     }
 
@@ -4317,6 +4340,8 @@ export class CanvasEngine {
         this.cancelQuickEditCloseTimer();
         this._quickEditNodeId = nodeId;
         this._quickEditEdgeId = null;
+        this._quickEditLockedPos = null;
+        this._edgeRingLockedPos = null;
         this._quickEditPinned = Boolean(pinned || this._quickEditPinned);
         this._quickEditAnchorBtn = anchorBtn;
 
@@ -4481,24 +4506,47 @@ export class CanvasEngine {
         return svg;
     }
 
-    openEdgeQuickEditPopover(edgeId, anchorBtn, { pinned = false } = {}) {
+    openEdgeQuickEditPopover(edgeId, anchorBtn, { pinned = false, preserveLockedPosition = false } = {}) {
         const d = this.store.diagram;
         if (!d || !this.store.isEditMode()) return;
         const edge = d.edges.find(e => e.id === edgeId);
         if (!edge) return;
 
         this.cancelQuickEditCloseTimer();
+        const isSameEdgeAlreadyLocked = Boolean(
+            preserveLockedPosition &&
+            this._quickEditEdgeId === edgeId &&
+            this._quickEditLockedPos &&
+            this._quickEditEl &&
+            !this._quickEditEl.hidden
+        );
+
         this._quickEditNodeId = null;
         this._quickEditEdgeId = edgeId;
         this._quickEditPinned = Boolean(pinned || this._quickEditPinned);
         this._quickEditAnchorBtn = anchorBtn;
 
+        if (!isSameEdgeAlreadyLocked) {
+            this._quickEditLockedPos = null;
+            const ringEl = anchorBtn?.closest?.('.nm-action-ring');
+            if (ringEl) {
+                const parsedLeft = parseFloat(ringEl.style.left);
+                const parsedTop = parseFloat(ringEl.style.top);
+                if (Number.isFinite(parsedLeft) && Number.isFinite(parsedTop)) {
+                    this._edgeRingLockedPos = { x: parsedLeft, y: parsedTop };
+                }
+            }
+        }
+
         const pop = this.ensureQuickEditPopover();
         pop.replaceChildren();
 
         const refreshAfterMutate = () => {
-            if (this._quickEditAnchorBtn && document.body.contains(this._quickEditAnchorBtn)) {
-                this.openEdgeQuickEditPopover(edgeId, this._quickEditAnchorBtn, { pinned: this._quickEditPinned });
+            if (this._quickEditEl && !this._quickEditEl.hidden && this._quickEditEdgeId === edgeId) {
+                this.openEdgeQuickEditPopover(edgeId, this._quickEditAnchorBtn, {
+                    pinned: this._quickEditPinned,
+                    preserveLockedPosition: true
+                });
             }
         };
 
@@ -4652,7 +4700,179 @@ export class CanvasEngine {
         arrowSec.appendChild(arrowRow);
         pop.appendChild(arrowSec);
 
-        this.positionQuickEditPopover(anchorBtn);
+        if (isSameEdgeAlreadyLocked && this._quickEditLockedPos) {
+            pop.hidden = false;
+            pop.style.left = `${this._quickEditLockedPos.left}px`;
+            pop.style.top = `${this._quickEditLockedPos.top}px`;
+            pop.style.visibility = '';
+        } else {
+            const snapped = this.positionEdgeQuickEditPopoverSmart(edgeId, anchorBtn);
+            if (snapped) {
+                this._quickEditLockedPos = snapped;
+            }
+        }
+    }
+
+    positionEdgeQuickEditPopoverSmart(edgeId, anchorBtn) {
+        if (!this._quickEditEl || !anchorBtn) return null;
+        const pop = this._quickEditEl;
+        const btnRect = anchorBtn.getBoundingClientRect();
+        const ringEl = anchorBtn.closest?.('.nm-action-ring');
+        const ringRect = ringEl ? ringEl.getBoundingClientRect() : btnRect;
+        const stageRect = this.stage?.getBoundingClientRect() || { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+
+        const pad = 10;
+        const gap = 18;
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+
+        pop.style.left = '0px';
+        pop.style.top = '0px';
+        pop.style.visibility = 'hidden';
+        pop.hidden = false;
+
+        const popRect = pop.getBoundingClientRect();
+        const popW = popRect.width || 262;
+        const popH = popRect.height || 184;
+
+        // Gather screen-space sample points of selected edge & neighboring visible edges
+        const selectedPts = [];
+        const otherPts = [];
+        let edgeMinX = btnRect.left;
+        let edgeMaxX = btnRect.right;
+        let edgeMinY = btnRect.top;
+        let edgeMaxY = btnRect.bottom;
+
+        const toClient = (wx, wy) => {
+            const st = this.worldToStage(wx, wy);
+            return { x: stageRect.left + st.x, y: stageRect.top + st.y };
+        };
+
+        const selGeom = this.edgeGeomCache.get(edgeId);
+        if (selGeom) {
+            const rawSamples = Array.isArray(selGeom.samples) && selGeom.samples.length > 0
+                ? selGeom.samples
+                : [selGeom.startPoint, selGeom.endPoint].filter(Boolean);
+            edgeMinX = Infinity;
+            edgeMaxX = -Infinity;
+            edgeMinY = Infinity;
+            edgeMaxY = -Infinity;
+            const step = Math.max(1, Math.floor(rawSamples.length / 28));
+            for (let i = 0; i < rawSamples.length; i += step) {
+                const cp = toClient(rawSamples[i].x, rawSamples[i].y);
+                selectedPts.push(cp);
+                if (cp.x < edgeMinX) edgeMinX = cp.x;
+                if (cp.x > edgeMaxX) edgeMaxX = cp.x;
+                if (cp.y < edgeMinY) edgeMinY = cp.y;
+                if (cp.y > edgeMaxY) edgeMaxY = cp.y;
+            }
+            const lastRaw = rawSamples[rawSamples.length - 1];
+            if (lastRaw) {
+                const cp = toClient(lastRaw.x, lastRaw.y);
+                selectedPts.push(cp);
+                if (cp.x < edgeMinX) edgeMinX = cp.x;
+                if (cp.x > edgeMaxX) edgeMaxX = cp.x;
+                if (cp.y < edgeMinY) edgeMinY = cp.y;
+                if (cp.y > edgeMaxY) edgeMaxY = cp.y;
+            }
+        }
+
+        for (const [eid, g] of this.edgeGeomCache.entries()) {
+            if (eid === edgeId || !g) continue;
+            const rawSamples = Array.isArray(g.samples) && g.samples.length > 0
+                ? g.samples
+                : [g.startPoint, g.endPoint].filter(Boolean);
+            const step = Math.max(1, Math.floor(rawSamples.length / 10));
+            for (let i = 0; i < rawSamples.length; i += step) {
+                const cp = toClient(rawSamples[i].x, rawSamples[i].y);
+                if (cp.x >= -40 && cp.x <= vw + 40 && cp.y >= -40 && cp.y <= vh + 40) {
+                    otherPts.push(cp);
+                }
+            }
+        }
+
+        const clampLeft = (x) => Math.max(pad, Math.min(vw - popW - pad, x));
+        const clampTop = (y) => Math.max(pad, Math.min(vh - popH - pad, y));
+
+        const btnCx = btnRect.left + btnRect.width / 2;
+        const btnCy = btnRect.top + btnRect.height / 2;
+        const ringTop = ringRect.top;
+        const ringBottom = ringRect.bottom;
+
+        // Candidate placements: upward default first, then pushed clear of edge top, then below & side offsets
+        const rawCandidates = [
+            { name: 'up-center', left: btnCx - popW / 2, top: ringTop - popH - gap, bias: 0 },
+            { name: 'up-clear-edge', left: btnCx - popW / 2, top: Math.min(ringTop, edgeMinY) - popH - (gap + 4), bias: 1.5 },
+            { name: 'up-left', left: edgeMinX - popW - gap, top: ringTop - popH - 12, bias: 4 },
+            { name: 'up-right', left: edgeMaxX + gap, top: ringTop - popH - 12, bias: 4 },
+            { name: 'down-center', left: btnCx - popW / 2, top: ringBottom + gap, bias: 5 },
+            { name: 'down-clear-edge', left: btnCx - popW / 2, top: Math.max(ringBottom, edgeMaxY) + (gap + 4), bias: 6 },
+            { name: 'side-left', left: Math.min(ringRect.left, edgeMinX) - popW - gap, top: btnCy - popH / 2, bias: 7 },
+            { name: 'side-right', left: Math.max(ringRect.right, edgeMaxX) + gap, top: btnCy - popH / 2, bias: 7 },
+            { name: 'down-left', left: edgeMinX - popW - gap, top: ringBottom + 12, bias: 8 },
+            { name: 'down-right', left: edgeMaxX + gap, top: ringBottom + 12, bias: 8 }
+        ];
+
+        const rectsOverlapArea = (a, b) => {
+            const ox = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+            const oy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+            return ox * oy;
+        };
+
+        let best = null;
+        let bestScore = Infinity;
+
+        for (const cand of rawCandidates) {
+            const left = clampLeft(cand.left);
+            const top = clampTop(cand.top);
+            const box = { left, top, right: left + popW, bottom: top + popH };
+            const hitMargin = 8;
+
+            let score = cand.bias;
+
+            // Penalize if clamping pushed the popover onto the action ring itself
+            const ringOverlap = rectsOverlapArea(box, {
+                left: ringRect.left - 4,
+                top: ringRect.top - 4,
+                right: ringRect.right + 4,
+                bottom: ringRect.bottom + 4
+            });
+            if (ringOverlap > 0) {
+                score += 600 + ringOverlap * 0.1;
+            }
+
+            // Heavy penalty for covering the selected edge
+            for (const pt of selectedPts) {
+                if (pt.x >= box.left - hitMargin && pt.x <= box.right + hitMargin &&
+                    pt.y >= box.top - hitMargin && pt.y <= box.bottom + hitMargin) {
+                    score += 36;
+                }
+            }
+
+            // Moderate penalty for covering other visible edges
+            for (const pt of otherPts) {
+                if (pt.x >= box.left - 4 && pt.x <= box.right + 4 &&
+                    pt.y >= box.top - 4 && pt.y <= box.bottom + 4) {
+                    score += 6;
+                }
+            }
+
+            // Slight distance penalty so popover stays comfortably reachable from the Edit button
+            const popCx = left + popW / 2;
+            const popCy = top + popH / 2;
+            score += Math.hypot(popCx - btnCx, popCy - btnCy) * 0.025;
+
+            if (score < bestScore) {
+                bestScore = score;
+                best = { left: Math.round(left), top: Math.round(top) };
+            }
+        }
+
+        const chosen = best || { left: Math.round(clampLeft(btnCx - popW / 2)), top: Math.round(clampTop(ringTop - popH - gap)) };
+        pop.style.left = `${chosen.left}px`;
+        pop.style.top = `${chosen.top}px`;
+        pop.style.visibility = '';
+        return chosen;
     }
 
     positionQuickEditPopover(anchorBtn) {

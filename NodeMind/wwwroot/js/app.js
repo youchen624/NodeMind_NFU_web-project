@@ -280,8 +280,148 @@ const canvas = new CanvasEngine(store, {
 });
 
 const outline = new OutlinePanel(store, canvas, {
-    duplicateNodeTree: (nodeId) => duplicateNodeSubtree(nodeId)
+    duplicateNodeTree: (nodeId) => duplicateNodeSubtree(nodeId),
+    openNodeModal: (nodeId) => canvas.callbacks.openNodeModal?.(nodeId),
+    openNodeContextMenu: (nodeId, cx, cy) => contextMenu?.openForNode(nodeId, cx, cy),
+    requestDeleteNode: (nodeId) => canvas.requestDeleteNode(nodeId),
+    onRevealStickies: () => {
+        if (!store.showStickyNotes) {
+            store.showStickyNotes = true;
+            updateUiState();
+            canvas.render();
+        }
+    }
 });
+
+// Data-driven extensible configuration for the "Add Other" left-toolbar flyout menu
+const EXTRA_ELEMENT_TOOLS = [
+    {
+        id: 'imageNode',
+        tool: 'image',
+        labelKey: 'tool.extraImageNode',
+        shortcut: 'I',
+        iconSvg: '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="7.5" cy="8" r="1.4" fill="currentColor"/><path d="M4 14l4-4 3 3 2-2 3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>'
+    }
+];
+
+let extraToolsPortalEl = null;
+let extraToolsPinned = false;
+let extraToolsCloseTimer = null;
+
+function cancelExtraToolsClose() {
+    if (extraToolsCloseTimer) {
+        clearTimeout(extraToolsCloseTimer);
+        extraToolsCloseTimer = null;
+    }
+}
+
+function closeExtraToolsFlyout() {
+    cancelExtraToolsClose();
+    extraToolsPinned = false;
+    if (extraToolsPortalEl) {
+        extraToolsPortalEl.hidden = true;
+        extraToolsPortalEl.replaceChildren();
+    }
+    document.getElementById('btn-extra-tools-trigger')?.setAttribute('aria-expanded', 'false');
+}
+
+function scheduleExtraToolsClose(delayMs = 220) {
+    cancelExtraToolsClose();
+    extraToolsCloseTimer = setTimeout(() => {
+        extraToolsCloseTimer = null;
+        if (!extraToolsPinned) {
+            closeExtraToolsFlyout();
+        }
+    }, delayMs);
+}
+
+function openExtraToolsFlyout(triggerBtn, { pinned = false } = {}) {
+    if (!triggerBtn || !store.isEditMode()) return;
+    cancelExtraToolsClose();
+    extraToolsPinned = Boolean(pinned || extraToolsPinned);
+
+    if (!extraToolsPortalEl || !document.body.contains(extraToolsPortalEl)) {
+        extraToolsPortalEl = document.createElement('div');
+        extraToolsPortalEl.id = 'nm-extra-tools-portal';
+        extraToolsPortalEl.className = 'nm-extra-tools-portal';
+        extraToolsPortalEl.setAttribute('role', 'menu');
+        extraToolsPortalEl.hidden = true;
+        extraToolsPortalEl.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+        extraToolsPortalEl.addEventListener('pointerenter', (ev) => {
+            if (ev.pointerType === 'mouse') cancelExtraToolsClose();
+        });
+        extraToolsPortalEl.addEventListener('pointerleave', (ev) => {
+            if (ev.pointerType === 'mouse' && !extraToolsPinned) {
+                scheduleExtraToolsClose(220);
+            }
+        });
+        document.body.appendChild(extraToolsPortalEl);
+    }
+
+    extraToolsPortalEl.replaceChildren();
+    const header = document.createElement('div');
+    header.className = 'nm-extra-tools-header';
+    header.textContent = t('tool.addExtraTitle');
+    extraToolsPortalEl.appendChild(header);
+
+    for (const item of EXTRA_ELEMENT_TOOLS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'nm-extra-tool-item' + (store.tool === item.tool ? ' is-active' : '');
+        btn.setAttribute('role', 'menuitem');
+
+        const iconSpan = document.createElement('span');
+        iconSpan.className = 'nm-extra-tool-icon';
+        iconSpan.innerHTML = item.iconSvg;
+
+        const labelSpan = document.createElement('span');
+        labelSpan.className = 'nm-extra-tool-label';
+        labelSpan.textContent = t(item.labelKey);
+
+        const keySpan = document.createElement('span');
+        keySpan.className = 'nm-extra-tool-shortcut';
+        keySpan.textContent = item.shortcut || '';
+
+        btn.append(iconSpan, labelSpan, keySpan);
+        btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            canvas.pendingEdgeSource = null;
+            store.setTool(item.tool);
+            closeExtraToolsFlyout();
+        });
+        extraToolsPortalEl.appendChild(btn);
+    }
+
+    const pad = 8;
+    const gap = 8;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const btnRect = triggerBtn.getBoundingClientRect();
+
+    extraToolsPortalEl.style.left = '0px';
+    extraToolsPortalEl.style.top = '0px';
+    extraToolsPortalEl.style.visibility = 'hidden';
+    extraToolsPortalEl.hidden = false;
+
+    const popRect = extraToolsPortalEl.getBoundingClientRect();
+    const popW = popRect.width || 196;
+    const popH = popRect.height || 88;
+
+    let left = btnRect.right + gap;
+    if (left + popW > vw - pad) {
+        left = Math.max(pad, vw - popW - pad);
+    }
+    let top = btnRect.top;
+    if (top + popH > vh - pad) {
+        top = Math.max(pad, vh - popH - pad);
+    }
+    if (top < pad) top = pad;
+
+    extraToolsPortalEl.style.left = `${Math.round(left)}px`;
+    extraToolsPortalEl.style.top = `${Math.round(top)}px`;
+    extraToolsPortalEl.style.visibility = '';
+    triggerBtn.setAttribute('aria-expanded', 'true');
+}
 
 contextMenu = new ContextMenuManager(store, canvas, {
     openNodeModal: (id, opts) => canvas.callbacks.openNodeModal(id, opts),
@@ -618,7 +758,7 @@ function updateUiState() {
     const btnMobileSettings = document.getElementById('btn-mobile-settings');
     const btnMobileShare = document.getElementById('btn-mobile-share');
     const btnMobileDelete = document.getElementById('btn-mobile-delete');
-    const btnMobileImport = document.getElementById('btn-mobile-import-json');
+    const btnMobileImport = document.getElementById('btn-mobile-import-unified');
 
     const settingsLabel = canEdit ? t('nav.diagramSettings') : t('nav.diagramInfo');
     if (btnSettings) {
@@ -666,6 +806,9 @@ function updateUiState() {
     document.querySelectorAll('.nm-tool-btn[data-tool]').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.tool === store.tool);
     });
+    const extraActive = EXTRA_ELEMENT_TOOLS.some(item => item.tool === store.tool);
+    document.getElementById('btn-extra-tools-trigger')?.classList.toggle('active', extraActive);
+    if (!isEdit) closeExtraToolsFlyout();
 
     renderBreadcrumb();
     syncExportScopeUi();
@@ -868,6 +1011,143 @@ function remapImportedGraphLocally(parsed) {
         edges.push({ ...e, id: createUuid(), sourceNodeId: sId, targetNodeId: tId });
     }
     return { ok: true, nodes, edges };
+}
+
+function wrapRemappedNativeGraphAsSingleContainer(nodes, edges, title) {
+    if (!nodes || nodes.length === 0) {
+        return { nodes: [], edges: [], rootContainerId: null };
+    }
+    const topNodes = nodes.filter(n => !n.parentNodeId);
+    if (topNodes.length === 1 && topNodes[0].nodeType === 'container') {
+        const root = topNodes[0];
+        if (title && title.trim()) {
+            root.title = title.trim().slice(0, 120);
+        }
+        return { nodes, edges, rootContainerId: root.id };
+    }
+
+    const topIds = new Set(topNodes.map(n => n.id));
+    const topEdges = edges.filter(e => topIds.has(e.sourceNodeId) && topIds.has(e.targetNodeId));
+    const bbox = computeNodesBoundingBox(topNodes, topEdges);
+    const pad = 36;
+    const shiftX = pad - bbox.x;
+    const shiftY = pad - bbox.y;
+    const contentW = Math.max(180, bbox.w + pad * 2);
+    const contentH = Math.max(120, bbox.h + pad * 2);
+
+    const scale = Math.min(1, 660 / contentW, 480 / contentH);
+    const wrapperW = Math.max(280, Math.round(contentW * scale) + 24);
+    const wrapperH = Math.max(200, Math.round(contentH * scale) + 62);
+
+    const wrapper = {
+        id: createUuid(),
+        parentNodeId: null,
+        nodeType: 'container',
+        shape: 'rounded',
+        title: (title || t('diagram.defaultNewTitle')).trim().slice(0, 120),
+        content: '',
+        imageSourceType: 'none',
+        imageFileName: null,
+        imageExternalUrl: null,
+        imageFit: 'contain',
+        posX: 60,
+        posY: 60,
+        width: wrapperW,
+        height: wrapperH,
+        zIndex: 1,
+        fillColor: '#0f172a',
+        textColor: '#f8fafc',
+        borderColor: '#38bdf8',
+        borderWidth: 2.5,
+        borderStyle: 'solid',
+        borderRadius: 12,
+        fontSize: 14,
+        isCollapsed: false,
+        collapsedWidth: null,
+        collapsedHeight: null,
+        innerViewX: 0,
+        innerViewY: 0,
+        innerViewZoom: 1.0,
+        showChildBadge: true,
+        isChecked: false
+    };
+
+    for (const n of topNodes) {
+        n.parentNodeId = wrapper.id;
+        n.posX = Math.round((Number(n.posX) || 0) + shiftX);
+        n.posY = Math.round((Number(n.posY) || 0) + shiftY);
+    }
+
+    for (const e of topEdges) {
+        if (e.waypointsJson) {
+            const wps = parseWaypoints(e);
+            if (wps.length > 0) {
+                e.waypointsJson = serializeWaypoints(wps.map(p => ({
+                    x: Math.round(p.x + shiftX),
+                    y: Math.round(p.y + shiftY)
+                })));
+            }
+        }
+    }
+
+    return {
+        nodes: [wrapper, ...nodes],
+        edges,
+        rootContainerId: wrapper.id
+    };
+}
+
+function insertSingleContainerGraphIntoScope(nodes, edges, rootContainerId) {
+    if (!store.isEditMode() || !store.diagram || !nodes?.length) return;
+    const scopeParentId = store.currentScopeParentId || null;
+    const existingScopeNodes = store.getScopeNodes(scopeParentId);
+    const topIncoming = nodes.filter(n => !n.parentNodeId);
+    const rootNode = topIncoming[0];
+    if (!rootNode) return;
+
+    const center = canvas.getViewportCenterWorld();
+    const d = store.diagram;
+    const rootW = Number(rootNode.width) || 320;
+    const rootH = Number(rootNode.height) || 220;
+    let targetX = snapValue(center.x - rootW / 2, d.gridSize, d.gridSnapEnabled, false);
+    let targetY = snapValue(center.y - rootH / 2, d.gridSize, d.gridSnapEnabled, false);
+
+    const overlapsExisting = (x, y) => existingScopeNodes.some(n => {
+        const nw = Number(n.width) || 180;
+        const nh = Number(n.height) || 80;
+        return !(x + rootW + 20 <= n.posX || x >= n.posX + nw + 20 || y + rootH + 20 <= n.posY || y >= n.posY + nh + 20);
+    });
+
+    let attempts = 0;
+    while (overlapsExisting(targetX, targetY) && attempts < 12) {
+        targetX += 40;
+        targetY += 40;
+        attempts++;
+    }
+
+    const dx = targetX - (Number(rootNode.posX) || 0);
+    const dy = targetY - (Number(rootNode.posY) || 0);
+    let nextZ = store.getNextZIndex(scopeParentId);
+
+    store.mutate(diag => {
+        for (const n of nodes) {
+            const copy = JSON.parse(JSON.stringify(n));
+            if (!copy.parentNodeId) {
+                copy.parentNodeId = scopeParentId;
+                copy.posX = Math.round((Number(copy.posX) || 0) + dx);
+                copy.posY = Math.round((Number(copy.posY) || 0) + dy);
+                copy.zIndex = nextZ++;
+            }
+            diag.nodes.push(copy);
+        }
+        for (const e of edges) {
+            diag.edges.push(JSON.parse(JSON.stringify(e)));
+        }
+    });
+
+    const finalRootId = rootContainerId || rootNode.id;
+    store.selectNode(finalRootId);
+    canvas.focusNode(finalRootId);
 }
 
 function bindWorkspaceEvents() {
@@ -1149,8 +1429,7 @@ function bindWorkspaceEvents() {
     document.getElementById('btn-mobile-export-png')?.addEventListener('click', () => { closeMobileMenu(); exportDiagramToPng(store, getExportOptions()); });
     document.getElementById('btn-mobile-export-svg')?.addEventListener('click', () => { closeMobileMenu(); exportDiagramSvg(store, getExportOptions()); });
     document.getElementById('btn-mobile-export-json')?.addEventListener('click', () => { closeMobileMenu(); exportDiagramJson(store, getExportOptions()); });
-    document.getElementById('btn-mobile-import-json')?.addEventListener('click', () => { closeMobileMenu(); document.getElementById('btn-import-json')?.click(); });
-    document.getElementById('btn-mobile-import-opendata')?.addEventListener('click', () => { closeMobileMenu(); document.getElementById('btn-import-opendata')?.click(); });
+    document.getElementById('btn-mobile-import-unified')?.addEventListener('click', () => { closeMobileMenu(); document.getElementById('btn-import-unified')?.click(); });
 
     // Mobile Circular Top-Left Toolbar Toggle + Desktop Width Restoration
     document.getElementById('btn-mobile-toolbar-toggle')?.addEventListener('click', (e) => {
@@ -1160,7 +1439,90 @@ function bindWorkspaceEvents() {
         setMobileToolbarExpanded(nextExpanded);
     });
 
+    // Extensible "Add Other" flyout trigger (Desktop hover + Click toggle + Mobile long-press)
+    const extraTriggerBtn = document.getElementById('btn-extra-tools-trigger');
+    if (extraTriggerBtn) {
+        let extraHoldTimer = null;
+        let extraHoldOpened = false;
+        let extraStartX = 0;
+        let extraStartY = 0;
+
+        const clearExtraHold = () => {
+            if (extraHoldTimer) {
+                clearTimeout(extraHoldTimer);
+                extraHoldTimer = null;
+            }
+        };
+
+        extraTriggerBtn.addEventListener('contextmenu', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+        });
+
+        extraTriggerBtn.addEventListener('pointerenter', (ev) => {
+            if (ev.pointerType !== 'mouse') return;
+            cancelExtraToolsClose();
+            openExtraToolsFlyout(extraTriggerBtn, { pinned: false });
+        });
+
+        extraTriggerBtn.addEventListener('pointerleave', (ev) => {
+            if (ev.pointerType !== 'mouse') return;
+            if (!extraToolsPinned) {
+                scheduleExtraToolsClose(220);
+            }
+        });
+
+        extraTriggerBtn.addEventListener('pointerdown', (ev) => {
+            ev.stopPropagation();
+            extraHoldOpened = false;
+            clearExtraHold();
+            if (ev.pointerType === 'touch' || ev.pointerType === 'pen') {
+                extraStartX = ev.clientX;
+                extraStartY = ev.clientY;
+                extraHoldTimer = setTimeout(() => {
+                    extraHoldTimer = null;
+                    extraHoldOpened = true;
+                    try { navigator.vibrate?.(12); } catch {}
+                    openExtraToolsFlyout(extraTriggerBtn, { pinned: true });
+                }, 380);
+            }
+        });
+
+        extraTriggerBtn.addEventListener('pointermove', (ev) => {
+            if (extraHoldTimer && Math.hypot(ev.clientX - extraStartX, ev.clientY - extraStartY) > 8) {
+                clearExtraHold();
+            }
+        });
+
+        extraTriggerBtn.addEventListener('pointerup', clearExtraHold);
+        extraTriggerBtn.addEventListener('pointercancel', clearExtraHold);
+
+        extraTriggerBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            clearExtraHold();
+            if (extraHoldOpened) {
+                extraHoldOpened = false;
+                return;
+            }
+            const isOpen = Boolean(extraToolsPortalEl && !extraToolsPortalEl.hidden);
+            if (isOpen && extraToolsPinned) {
+                closeExtraToolsFlyout();
+            } else {
+                openExtraToolsFlyout(extraTriggerBtn, { pinned: true });
+            }
+        });
+    }
+
+    window.addEventListener('pointerdown', (ev) => {
+        if (extraToolsPortalEl && !extraToolsPortalEl.hidden) {
+            if (!extraToolsPortalEl.contains(ev.target) && !ev.target.closest?.('#btn-extra-tools-trigger')) {
+                closeExtraToolsFlyout();
+            }
+        }
+    });
+
     window.addEventListener('resize', () => {
+        closeExtraToolsFlyout();
         if (window.innerWidth > 768) {
             setMobileToolbarExpanded(false);
             closeMobileMenu();
@@ -1224,101 +1586,102 @@ function bindWorkspaceEvents() {
     document.getElementById('btn-view-zoom-out')?.addEventListener('click', () => canvas.zoomByStep(0.84));
     document.getElementById('btn-view-fit')?.addEventListener('click', () => canvas.fitView());
 
-    document.getElementById('btn-import-json')?.addEventListener('click', () => {
-        modals.openImportJson({
-            canOverwrite: store.canEditDiagram() && Boolean(store.diagram),
-            onImportNew: async (parsed) => {
-                try {
-                    const created = await apiRequest('/api/diagrams/import', { method: 'POST', body: parsed });
-                    await refreshDiagramList();
-                    store.loadDiagram(created);
-                    localStorage.setItem('nodemind_last_diagram', created.id);
-                    canvas.fitView();
-                    showToast(t('import.successNew'), 'success');
-                } catch (err) {
-                    showToast(err.message, 'error');
-                }
-            },
-            onImportOverwrite: async (parsed) => {
-                const remapped = remapImportedGraphLocally(parsed);
-                if (!remapped.ok) {
-                    showToast(t(`err.${remapped.errorCode}`), 'error');
+    document.getElementById('btn-import-unified')?.addEventListener('click', () => {
+        const canEdit = store.isEditMode() && Boolean(store.diagram);
+        modals.openUnifiedImport({
+            canGroup: canEdit,
+            canOverwrite: canEdit,
+            defaultTarget: canEdit ? 'group' : 'new',
+            onExecute: async (res) => {
+                if (!res) return;
+
+                if (res.target === 'new') {
+                    const runCreateNew = async () => {
+                        try {
+                            const payload = res.kind === 'native'
+                                ? { ...res.parsed, title: res.title || res.parsed.title }
+                                : {
+                                    title: res.built.title,
+                                    description: t('import.importedDesc'),
+                                    gridEnabled: true,
+                                    gridSnapEnabled: true,
+                                    gridSize: 20,
+                                    gridStyle: 'dots',
+                                    defaultEdgeCurve: 'bezier',
+                                    defaultEdgeLineStyle: 'solid',
+                                    defaultEdgeArrowType: 'forward',
+                                    viewportX: 0,
+                                    viewportY: 0,
+                                    viewportZoom: 1,
+                                    nodes: res.built.nodes,
+                                    edges: res.built.edges
+                                };
+                            const created = await apiRequest('/api/diagrams/import', { method: 'POST', body: payload });
+                            await refreshDiagramList();
+                            store.loadDiagram(created);
+                            localStorage.setItem('nodemind_last_diagram', created.id);
+                            canvas.fitView();
+                            showToast(t('import.successNew'), 'success');
+                        } catch (err) {
+                            showToast(err.message || t('err.UNKNOWN'), 'error');
+                        }
+                    };
+                    guardUnsavedChanges(runCreateNew);
                     return;
                 }
-                store.mutate(diag => {
-                    if (parsed.backgroundColor !== undefined) diag.backgroundColor = parsed.backgroundColor;
-                    if (typeof parsed.gridEnabled === 'boolean') diag.gridEnabled = parsed.gridEnabled;
-                    if (typeof parsed.gridSnapEnabled === 'boolean') diag.gridSnapEnabled = parsed.gridSnapEnabled;
-                    if (typeof parsed.gridSize === 'number') diag.gridSize = parsed.gridSize;
-                    if (parsed.gridStyle) diag.gridStyle = parsed.gridStyle;
-                    diag.nodes = remapped.nodes;
-                    diag.edges = remapped.edges;
-                });
-                store.setScope(null);
-                canvas.fitView();
-                showToast(t('import.successOverwrite'), 'success');
-            }
-        });
-    });
 
-    document.getElementById('btn-import-opendata')?.addEventListener('click', () => {
-        if (!store.isEditMode() || !store.diagram) return;
-        modals.openOpenDataImport({
-            canInsertCurrent: true,
-            editorContainerOnly: true,
-            onInsertCurrent: (built) => {
-                if (!store.isEditMode() || !store.diagram || !built?.nodes?.length) return;
-                const scopeParentId = store.currentScopeParentId || null;
-                const existingScopeNodes = store.getScopeNodes(scopeParentId);
-                const topIncoming = built.nodes.filter(n => !n.parentNodeId);
-                const rootNode = topIncoming[0];
-                if (!rootNode) return;
+                if (!store.isEditMode() || !store.diagram) return;
 
-                // Place the new single group container at the viewport center with safe non-overlapping offset
-                const center = canvas.getViewportCenterWorld();
-                const d = store.diagram;
-                const rootW = Number(rootNode.width) || 320;
-                const rootH = Number(rootNode.height) || 220;
-                let targetX = snapValue(center.x - rootW / 2, d.gridSize, d.gridSnapEnabled, false);
-                let targetY = snapValue(center.y - rootH / 2, d.gridSize, d.gridSnapEnabled, false);
-
-                const overlapsExisting = (x, y) => existingScopeNodes.some(n => {
-                    const nw = Number(n.width) || 180;
-                    const nh = Number(n.height) || 80;
-                    return !(x + rootW + 20 <= n.posX || x >= n.posX + nw + 20 || y + rootH + 20 <= n.posY || y >= n.posY + nh + 20);
-                });
-
-                let attempts = 0;
-                while (overlapsExisting(targetX, targetY) && attempts < 12) {
-                    targetX += 40;
-                    targetY += 40;
-                    attempts++;
+                if (res.target === 'group') {
+                    if (res.kind === 'native') {
+                        const remapped = remapImportedGraphLocally(res.parsed);
+                        if (!remapped.ok) {
+                            showToast(t(`err.${remapped.errorCode}`), 'error');
+                            return;
+                        }
+                        // Strip cross-diagram upload filenames safely (external URLs stay intact)
+                        for (const n of remapped.nodes) {
+                            if (n.imageSourceType === 'upload') {
+                                n.imageSourceType = 'none';
+                                n.imageFileName = null;
+                            }
+                        }
+                        const wrapped = wrapRemappedNativeGraphAsSingleContainer(remapped.nodes, remapped.edges, res.title);
+                        insertSingleContainerGraphIntoScope(wrapped.nodes, wrapped.edges, wrapped.rootContainerId);
+                        showToast(t('import.successGroup', { count: wrapped.nodes.length }), 'success');
+                    } else {
+                        insertSingleContainerGraphIntoScope(res.built.nodes, res.built.edges, res.built.rootContainerId);
+                        showToast(t('import.successGroup', { count: res.built.nodes.length }), 'success');
+                    }
+                    return;
                 }
 
-                const dx = targetX - (Number(rootNode.posX) || 0);
-                const dy = targetY - (Number(rootNode.posY) || 0);
-                let nextZ = store.getNextZIndex(scopeParentId);
-
-                store.mutate(diag => {
-                    for (const n of built.nodes) {
-                        const copy = JSON.parse(JSON.stringify(n));
-                        if (!copy.parentNodeId) {
-                            copy.parentNodeId = scopeParentId;
-                            copy.posX = Math.round((Number(copy.posX) || 0) + dx);
-                            copy.posY = Math.round((Number(copy.posY) || 0) + dy);
-                            copy.zIndex = nextZ++;
+                if (res.target === 'overwrite') {
+                    if (res.kind === 'native') {
+                        const remapped = remapImportedGraphLocally(res.parsed);
+                        if (!remapped.ok) {
+                            showToast(t(`err.${remapped.errorCode}`), 'error');
+                            return;
                         }
-                        diag.nodes.push(copy);
+                        store.mutate(diag => {
+                            if (res.parsed.backgroundColor !== undefined) diag.backgroundColor = res.parsed.backgroundColor;
+                            if (typeof res.parsed.gridEnabled === 'boolean') diag.gridEnabled = res.parsed.gridEnabled;
+                            if (typeof res.parsed.gridSnapEnabled === 'boolean') diag.gridSnapEnabled = res.parsed.gridSnapEnabled;
+                            if (typeof res.parsed.gridSize === 'number') diag.gridSize = res.parsed.gridSize;
+                            if (res.parsed.gridStyle) diag.gridStyle = res.parsed.gridStyle;
+                            diag.nodes = remapped.nodes;
+                            diag.edges = remapped.edges;
+                        });
+                    } else {
+                        store.mutate(diag => {
+                            diag.nodes = JSON.parse(JSON.stringify(res.built.nodes));
+                            diag.edges = JSON.parse(JSON.stringify(res.built.edges));
+                        });
                     }
-                    for (const e of built.edges) {
-                        diag.edges.push(JSON.parse(JSON.stringify(e)));
-                    }
-                });
-
-                const rootContainerId = built.rootContainerId || rootNode.id;
-                store.selectNode(rootContainerId);
-                canvas.focusNode(rootContainerId);
-                showToast(t('opendata.successInsertContainer', { count: built.nodes.length }), 'success');
+                    store.setScope(null);
+                    canvas.fitView();
+                    showToast(t('import.successOverwrite'), 'success');
+                }
             }
         });
     });
@@ -1359,6 +1722,10 @@ function bindWorkspaceEvents() {
         }
 
         if (e.key === 'Escape') {
+            if (extraToolsPortalEl && !extraToolsPortalEl.hidden) {
+                closeExtraToolsFlyout();
+                return;
+            }
             if (canvas._quickEditEl && !canvas._quickEditEl.hidden) {
                 canvas.closeQuickEditPopover();
                 return;

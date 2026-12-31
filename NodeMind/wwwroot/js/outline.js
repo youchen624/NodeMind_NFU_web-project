@@ -3,10 +3,14 @@ import { showToast } from './api.js';
 import { getAncestorIds, groupParallelEdges } from './geometry.js';
 
 export class OutlinePanel {
-    constructor(store, canvas, { duplicateNodeTree }) {
+    constructor(store, canvas, { duplicateNodeTree, openNodeModal, openNodeContextMenu, requestDeleteNode, onRevealStickies } = {}) {
         this.store = store;
         this.canvas = canvas;
         this.duplicateNodeTree = duplicateNodeTree;
+        this.openNodeModal = openNodeModal;
+        this.openNodeContextMenu = openNodeContextMenu;
+        this.requestDeleteNode = requestDeleteNode;
+        this.onRevealStickies = onRevealStickies;
 
         this.panel = document.getElementById('outline-panel');
         this.backdrop = document.getElementById('outline-backdrop');
@@ -14,10 +18,11 @@ export class OutlinePanel {
         this.searchInput = document.getElementById('outline-search-input');
         this.tabNodesBtn = document.getElementById('btn-outline-tab-nodes');
         this.tabEdgesBtn = document.getElementById('btn-outline-tab-edges');
+        this.tabStickiesBtn = document.getElementById('btn-outline-tab-stickies');
         this.edgeScopeFilterWrap = document.getElementById('outline-edge-scope-wrap');
         this.edgeScopeFilter = document.getElementById('outline-edge-scope-filter');
 
-        this.activeTab = 'nodes'; // 'nodes' | 'edges'
+        this.activeTab = 'nodes'; // 'nodes' | 'edges' | 'stickies'
         this.edgeScopeMode = 'all'; // 'all' | 'current'
         this.collapsedInTree = new Set();
         this.searchQuery = '';
@@ -34,6 +39,11 @@ export class OutlinePanel {
 
         this.tabEdgesBtn?.addEventListener('click', () => {
             this.activeTab = 'edges';
+            this.render();
+        });
+
+        this.tabStickiesBtn?.addEventListener('click', () => {
+            this.activeTab = 'stickies';
             this.render();
         });
 
@@ -59,16 +69,28 @@ export class OutlinePanel {
 
     updateTabsUi() {
         const d = this.store.diagram;
-        const nodeCount = d?.nodes?.length || 0;
+        const allNodes = d?.nodes || [];
+        const nodeCount = allNodes.filter(n => n.nodeType !== 'sticky').length;
+        const stickyCount = allNodes.filter(n => n.nodeType === 'sticky').length;
         const edgeCount = d?.edges?.length || 0;
 
         if (this.tabNodesBtn) {
-            this.tabNodesBtn.classList.toggle('active', this.activeTab === 'nodes');
+            const isActive = this.activeTab === 'nodes';
+            this.tabNodesBtn.classList.toggle('active', isActive);
+            this.tabNodesBtn.setAttribute('aria-selected', String(isActive));
             this.tabNodesBtn.textContent = `${t('outline.tabNodes')} (${nodeCount})`;
         }
         if (this.tabEdgesBtn) {
-            this.tabEdgesBtn.classList.toggle('active', this.activeTab === 'edges');
+            const isActive = this.activeTab === 'edges';
+            this.tabEdgesBtn.classList.toggle('active', isActive);
+            this.tabEdgesBtn.setAttribute('aria-selected', String(isActive));
             this.tabEdgesBtn.textContent = `${t('outline.tabEdges')} (${edgeCount})`;
+        }
+        if (this.tabStickiesBtn) {
+            const isActive = this.activeTab === 'stickies';
+            this.tabStickiesBtn.classList.toggle('active', isActive);
+            this.tabStickiesBtn.setAttribute('aria-selected', String(isActive));
+            this.tabStickiesBtn.textContent = `${t('outline.tabStickies')} (${stickyCount})`;
         }
         if (this.edgeScopeFilterWrap) {
             this.edgeScopeFilterWrap.hidden = this.activeTab !== 'edges';
@@ -76,7 +98,7 @@ export class OutlinePanel {
         if (this.searchInput) {
             this.searchInput.placeholder = this.activeTab === 'edges'
                 ? t('outline.searchEdges')
-                : t('outline.search');
+                : (this.activeTab === 'stickies' ? t('outline.searchStickies') : t('outline.search'));
         }
     }
 
@@ -89,12 +111,17 @@ export class OutlinePanel {
             this.renderEdgesOutline();
             return;
         }
+        if (this.activeTab === 'stickies') {
+            this.renderStickiesOutline();
+            return;
+        }
         this.renderNodesOutline();
     }
 
     renderNodesOutline() {
         const d = this.store.diagram;
-        if (!d || d.nodes.length === 0) {
+        const nonStickyNodes = d ? d.nodes.filter(n => n.nodeType !== 'sticky') : [];
+        if (nonStickyNodes.length === 0) {
             const empty = document.createElement('div');
             empty.className = 'nm-outline-empty';
             empty.textContent = t('outline.empty');
@@ -103,8 +130,8 @@ export class OutlinePanel {
         }
 
         const childrenByParent = new Map();
-        const nodeIds = new Set(d.nodes.map(n => n.id));
-        for (const n of d.nodes) {
+        const nodeIds = new Set(nonStickyNodes.map(n => n.id));
+        for (const n of nonStickyNodes) {
             const pid = (n.parentNodeId && nodeIds.has(n.parentNodeId)) ? n.parentNodeId : '__root__';
             if (!childrenByParent.has(pid)) childrenByParent.set(pid, []);
             childrenByParent.get(pid).push(n);
@@ -113,11 +140,11 @@ export class OutlinePanel {
         let visibleIds = null;
         if (this.searchQuery) {
             visibleIds = new Set();
-            for (const n of d.nodes) {
+            for (const n of nonStickyNodes) {
                 const hay = `${n.title || ''} ${n.content || ''}`.toLowerCase();
                 if (hay.includes(this.searchQuery)) {
                     visibleIds.add(n.id);
-                    for (const aid of getAncestorIds(d.nodes, n.id)) {
+                    for (const aid of getAncestorIds(nonStickyNodes, n.id)) {
                         visibleIds.add(aid);
                     }
                 }
@@ -356,6 +383,115 @@ export class OutlinePanel {
             const empty = document.createElement('div');
             empty.className = 'nm-outline-empty';
             empty.textContent = t('outline.emptyEdges');
+            this.treeEl.appendChild(empty);
+        }
+    }
+
+    renderStickiesOutline() {
+        const d = this.store.diagram;
+        const stickies = d
+            ? d.nodes.filter(n => n.nodeType === 'sticky').slice().sort((a, b) => (a.posY - b.posY) || (a.posX - b.posX))
+            : [];
+
+        if (stickies.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'nm-outline-empty';
+            empty.textContent = t('outline.emptyStickies');
+            this.treeEl.appendChild(empty);
+            return;
+        }
+
+        const nodeById = new Map((d?.nodes || []).map(n => [n.id, n]));
+        let shownCount = 0;
+
+        for (const sticky of stickies) {
+            const parent = sticky.parentNodeId ? nodeById.get(sticky.parentNodeId) : null;
+            const parentTitle = parent ? (parent.title || t('node.defaultContainerTitle')) : '';
+            const rawPreview = ((sticky.title || '').trim() || (sticky.content || '').trim());
+
+            if (this.searchQuery) {
+                const hay = `${sticky.title || ''} ${sticky.content || ''} ${parentTitle}`.toLowerCase();
+                if (!hay.includes(this.searchQuery)) continue;
+            }
+
+            shownCount++;
+            const row = document.createElement('div');
+            row.className = 'nm-outline-row nm-outline-sticky-row' + (this.store.isNodeSelected(sticky.id) ? ' selected' : '');
+
+            const swatch = document.createElement('span');
+            swatch.className = 'nm-outline-sticky-swatch';
+            swatch.style.backgroundColor = sticky.fillColor || '#fef08a';
+            swatch.style.borderColor = sticky.borderColor || '#eab308';
+            row.appendChild(swatch);
+
+            const mainCol = document.createElement('div');
+            mainCol.className = 'nm-outline-sticky-main';
+
+            const label = document.createElement('span');
+            label.className = 'nm-outline-label' + (sticky.isChecked ? ' is-checked' : '') + (!rawPreview ? ' is-empty-sticky' : '');
+            label.textContent = rawPreview || t('outline.emptyStickyText');
+            mainCol.appendChild(label);
+
+            if (parent) {
+                const scopeTag = document.createElement('span');
+                scopeTag.className = 'nm-outline-sticky-scope';
+                scopeTag.textContent = `▣ ${parentTitle}`;
+                mainCol.appendChild(scopeTag);
+            }
+            row.appendChild(mainCol);
+
+            if (this.store.isEditMode()) {
+                const actionsWrap = document.createElement('div');
+                actionsWrap.className = 'nm-outline-sticky-actions';
+
+                const editBtn = document.createElement('button');
+                editBtn.type = 'button';
+                editBtn.className = 'nm-outline-dup-btn';
+                editBtn.title = t('common.edit');
+                editBtn.textContent = '✎';
+                editBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    this.openNodeModal?.(sticky.id);
+                });
+
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.className = 'nm-outline-dup-btn nm-outline-del-btn';
+                delBtn.title = t('common.delete');
+                delBtn.textContent = '🗑';
+                delBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    this.requestDeleteNode?.(sticky.id);
+                });
+
+                actionsWrap.append(editBtn, delBtn);
+                row.appendChild(actionsWrap);
+            }
+
+            row.addEventListener('click', () => {
+                if (!this.store.showStickyNotes) {
+                    this.onRevealStickies?.();
+                }
+                this.locateNode(sticky.id);
+            });
+
+            row.addEventListener('contextmenu', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!this.store.showStickyNotes) {
+                    this.onRevealStickies?.();
+                }
+                this.locateNode(sticky.id);
+                this.openNodeContextMenu?.(sticky.id, e.clientX, e.clientY);
+            });
+
+            this.treeEl.appendChild(row);
+        }
+
+        if (shownCount === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'nm-outline-empty';
+            empty.textContent = t('outline.emptyStickies');
             this.treeEl.appendChild(empty);
         }
     }

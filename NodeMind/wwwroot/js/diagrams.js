@@ -747,43 +747,32 @@ function bindEvents() {
     });
 
     document.getElementById('btn-mgr-import')?.addEventListener('click', () => {
-        modals.openImportJson({
+        modals.openUnifiedImport({
+            canGroup: false,
             canOverwrite: false,
-            onImportNew: async (parsed) => {
+            defaultTarget: 'new',
+            onExecute: async (res) => {
                 try {
-                    const created = await apiRequest('/api/diagrams/import', { method: 'POST', body: parsed });
-                    showToast(t('import.successNew'), 'success');
-                    window.location.href = `/editor/${created.id}`;
-                } catch (err) {
-                    showToast(err.message, 'error');
-                }
-            }
-        });
-    });
-
-    document.getElementById('btn-mgr-import-opendata')?.addEventListener('click', () => {
-        modals.openOpenDataImport({
-            canInsertCurrent: false,
-            onCreateNew: async (built) => {
-                try {
-                    const payload = {
-                        title: built.title,
-                        description: t('opendata.importedDesc'),
-                        gridEnabled: true,
-                        gridSnapEnabled: true,
-                        gridSize: 20,
-                        gridStyle: 'dots',
-                        defaultEdgeCurve: 'bezier',
-                        defaultEdgeLineStyle: 'solid',
-                        defaultEdgeArrowType: 'forward',
-                        viewportX: 0,
-                        viewportY: 0,
-                        viewportZoom: 1,
-                        nodes: built.nodes,
-                        edges: built.edges
-                    };
+                    const payload = res.kind === 'native'
+                        ? { ...res.parsed, title: res.title || res.parsed.title }
+                        : {
+                            title: res.built.title,
+                            description: t('import.importedDesc'),
+                            gridEnabled: true,
+                            gridSnapEnabled: true,
+                            gridSize: 20,
+                            gridStyle: 'dots',
+                            defaultEdgeCurve: 'bezier',
+                            defaultEdgeLineStyle: 'solid',
+                            defaultEdgeArrowType: 'forward',
+                            viewportX: 0,
+                            viewportY: 0,
+                            viewportZoom: 1,
+                            nodes: res.built.nodes,
+                            edges: res.built.edges
+                        };
                     const created = await apiRequest('/api/diagrams/import', { method: 'POST', body: payload });
-                    showToast(t('opendata.successNew', { count: built.nodes.length }), 'success');
+                    showToast(t('import.successNew'), 'success');
                     window.location.href = `/editor/${created.id}`;
                 } catch (err) {
                     showToast(err.message || t('err.UNKNOWN'), 'error');
