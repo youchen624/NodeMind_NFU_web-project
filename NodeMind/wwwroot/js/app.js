@@ -296,11 +296,15 @@ contextMenu = new ContextMenuManager(store, canvas, {
     cutSelected: () => cutNodesToClipboard(store.getSelectedNodeIds()),
     duplicateSelected: () => duplicateSelectedNodes(),
     pasteAt: (wx, wy) => pasteClipboard(wx, wy),
-    openMoveToContainerModal: (id) => {
-        const node = store.diagram?.nodes.find(n => n.id === id);
-        if (!node) return;
-        modals.openMoveToContainer(node, store.diagram.nodes, {
-            onSelect: (targetParentId) => canvas.moveNodeToTargetScope(id, targetParentId)
+    openMoveToContainerModal: (idOrIds) => {
+        if (!store.diagram) return;
+        const ids = Array.isArray(idOrIds) ? idOrIds : [idOrIds];
+        const targets = ids
+            .map(nid => store.diagram.nodes.find(n => n.id === nid))
+            .filter(Boolean);
+        if (targets.length === 0) return;
+        modals.openMoveToContainer(targets, store.diagram.nodes, {
+            onSelect: (targetParentId) => canvas.moveNodesToTargetScope(targets.map(n => n.id), targetParentId)
         });
     },
     adjustZOrder: (id, dir) => adjustNodeZOrder(id, dir),
@@ -315,7 +319,7 @@ contextMenu = new ContextMenuManager(store, canvas, {
 
 const exportPrefs = {
     scope: 'all',          // 'all' | 'current'
-    includeCollapsed: false
+    includeCollapsed: true
 };
 
 function getExportOptions() {
@@ -1258,59 +1262,51 @@ function bindWorkspaceEvents() {
     });
 
     document.getElementById('btn-import-opendata')?.addEventListener('click', () => {
+        if (!store.isEditMode() || !store.diagram) return;
         modals.openOpenDataImport({
-            canInsertCurrent: store.isEditMode() && Boolean(store.diagram),
-            onCreateNew: async (built) => {
-                try {
-                    const payload = {
-                        title: built.title,
-                        description: t('opendata.importedDesc'),
-                        gridEnabled: true,
-                        gridSnapEnabled: true,
-                        gridSize: 20,
-                        gridStyle: 'dots',
-                        defaultEdgeCurve: 'bezier',
-                        defaultEdgeLineStyle: 'solid',
-                        defaultEdgeArrowType: 'forward',
-                        viewportX: 0,
-                        viewportY: 0,
-                        viewportZoom: 1,
-                        nodes: built.nodes,
-                        edges: built.edges
-                    };
-                    const created = await apiRequest('/api/diagrams/import', { method: 'POST', body: payload });
-                    await refreshDiagramList();
-                    store.loadDiagram(created);
-                    localStorage.setItem('nodemind_last_diagram', created.id);
-                    canvas.fitView();
-                    showToast(t('opendata.successNew', { count: built.nodes.length }), 'success');
-                } catch (err) {
-                    showToast(err.message || t('err.UNKNOWN'), 'error');
-                }
-            },
+            canInsertCurrent: true,
+            editorContainerOnly: true,
             onInsertCurrent: (built) => {
-                if (!store.isEditMode() || !store.diagram) return;
+                if (!store.isEditMode() || !store.diagram || !built?.nodes?.length) return;
                 const scopeParentId = store.currentScopeParentId || null;
                 const existingScopeNodes = store.getScopeNodes(scopeParentId);
-                let offsetX = 0;
-                let offsetY = 0;
-                if (existingScopeNodes.length > 0) {
-                    const existBox = computeNodesBoundingBox(existingScopeNodes);
-                    offsetX = Math.round(existBox.x + existBox.w + 80);
-                    offsetY = Math.round(existBox.y);
+                const topIncoming = built.nodes.filter(n => !n.parentNodeId);
+                const rootNode = topIncoming[0];
+                if (!rootNode) return;
+
+                // Place the new single group container at the viewport center with safe non-overlapping offset
+                const center = canvas.getViewportCenterWorld();
+                const d = store.diagram;
+                const rootW = Number(rootNode.width) || 320;
+                const rootH = Number(rootNode.height) || 220;
+                let targetX = snapValue(center.x - rootW / 2, d.gridSize, d.gridSnapEnabled, false);
+                let targetY = snapValue(center.y - rootH / 2, d.gridSize, d.gridSnapEnabled, false);
+
+                const overlapsExisting = (x, y) => existingScopeNodes.some(n => {
+                    const nw = Number(n.width) || 180;
+                    const nh = Number(n.height) || 80;
+                    return !(x + rootW + 20 <= n.posX || x >= n.posX + nw + 20 || y + rootH + 20 <= n.posY || y >= n.posY + nh + 20);
+                });
+
+                let attempts = 0;
+                while (overlapsExisting(targetX, targetY) && attempts < 12) {
+                    targetX += 40;
+                    targetY += 40;
+                    attempts++;
                 }
+
+                const dx = targetX - (Number(rootNode.posX) || 0);
+                const dy = targetY - (Number(rootNode.posY) || 0);
                 let nextZ = store.getNextZIndex(scopeParentId);
-                const insertedTopIds = [];
 
                 store.mutate(diag => {
                     for (const n of built.nodes) {
                         const copy = JSON.parse(JSON.stringify(n));
                         if (!copy.parentNodeId) {
                             copy.parentNodeId = scopeParentId;
-                            copy.posX += offsetX;
-                            copy.posY += offsetY;
+                            copy.posX = Math.round((Number(copy.posX) || 0) + dx);
+                            copy.posY = Math.round((Number(copy.posY) || 0) + dy);
                             copy.zIndex = nextZ++;
-                            insertedTopIds.push(copy.id);
                         }
                         diag.nodes.push(copy);
                     }
@@ -1319,11 +1315,10 @@ function bindWorkspaceEvents() {
                     }
                 });
 
-                if (insertedTopIds.length > 0) {
-                    store.selectNodes(insertedTopIds);
-                }
-                canvas.fitView();
-                showToast(t('opendata.successInsert', { count: built.nodes.length }), 'success');
+                const rootContainerId = built.rootContainerId || rootNode.id;
+                store.selectNode(rootContainerId);
+                canvas.focusNode(rootContainerId);
+                showToast(t('opendata.successInsertContainer', { count: built.nodes.length }), 'success');
             }
         });
     });
@@ -1441,6 +1436,57 @@ function bindWorkspaceEvents() {
     });
 }
 
+function updateShareViewCountDom(total, unique) {
+    const totalEl = document.getElementById('share-view-count');
+    const uniqueEl = document.getElementById('share-unique-view-count');
+    if (totalEl && Number.isFinite(Number(total))) {
+        totalEl.textContent = String(total);
+    }
+    if (uniqueEl && Number.isFinite(Number(unique))) {
+        uniqueEl.textContent = String(unique);
+    }
+}
+
+function scheduleShareViewBeacon(token) {
+    if (!token) return;
+    const sessionKey = `nm_share_viewed_${token}`;
+    try {
+        if (sessionStorage.getItem(sessionKey) === '1') {
+            return;
+        }
+    } catch {}
+
+    let fired = false;
+    const send = async () => {
+        if (fired || document.visibilityState !== 'visible') return;
+        fired = true;
+        try {
+            const res = await apiRequest(`/api/public/share/${encodeURIComponent(token)}/view`, {
+                method: 'POST',
+                skipAuthRedirect: true
+            });
+            if (res) {
+                updateShareViewCountDom(res.shareViewCount, res.shareUniqueUserViewCount);
+            }
+            try { sessionStorage.setItem(sessionKey, '1'); } catch {}
+        } catch {
+            // Silently ignore view-beacon errors so viewing is never interrupted
+        }
+    };
+
+    if (document.visibilityState === 'visible') {
+        send();
+    } else {
+        const onVis = () => {
+            if (document.visibilityState === 'visible') {
+                document.removeEventListener('visibilitychange', onVis);
+                send();
+            }
+        };
+        document.addEventListener('visibilitychange', onVis);
+    }
+}
+
 async function bootstrap() {
     applyI18n(document);
     try {
@@ -1449,7 +1495,14 @@ async function bootstrap() {
         if (pillEl) {
             hintController = new CollapsibleHintController(pillEl, {
                 hintId: isSharePage ? 'share-status' : 'workspace-status',
-                mountParent: wsEl
+                mountParent: wsEl,
+                onOpenDetail: (text) => {
+                    modals.openHintDialog({
+                        currentHint: text,
+                        isEditMode: store.isEditMode(),
+                        currentTool: store.tool
+                    });
+                }
             });
         }
     } catch (err) {
@@ -1462,10 +1515,12 @@ async function bootstrap() {
         try {
             const detail = await apiRequest(`/api/share/${encodeURIComponent(shareToken)}`, { skipAuthRedirect: true });
             store.loadDiagram(detail);
+            updateShareViewCountDom(detail.shareViewCount, detail.shareUniqueUserViewCount);
             if (store.mode !== 'view') {
                 store.setMode('view');
             }
             canvas.fitView();
+            scheduleShareViewBeacon(shareToken);
         } catch (err) {
             showToast(err.message, 'error');
         }

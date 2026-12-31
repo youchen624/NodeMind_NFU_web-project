@@ -22,6 +22,8 @@ public class PublicDiagramCardDto
     public int EdgeCount { get; set; }
     public string ShareToken { get; set; } = string.Empty;
     public bool AllowPublicDownload { get; set; }
+    public long ShareViewCount { get; set; }
+    public int ShareUniqueUserViewCount { get; set; }
     public DateTimeOffset? PublishedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
     public PublicAuthorSummaryDto Author { get; set; } = new();

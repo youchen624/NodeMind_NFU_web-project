@@ -48,6 +48,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="~/favicon-32x32.png" asp-append-version="true" />
     <link rel="apple-touch-icon" sizes="180x180" href="~/apple-touch-icon.png" asp-append-version="true" />
     <title>@pageTitle</title>
+    @await RenderSectionAsync("Head", required: false)
     <link rel="stylesheet" href="~/css/theme.css" asp-append-version="true" />
     <script type="importmap">@Html.Raw(importMapJson)</script>
     <script>

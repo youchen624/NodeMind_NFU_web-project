@@ -126,6 +126,9 @@ builder.Services.AddDataProtection()
 builder.Services.Configure<LegalOptions>(
     builder.Configuration.GetSection(LegalOptions.SectionName));
 
+builder.Services.Configure<SiteOptions>(
+    builder.Configuration.GetSection(SiteOptions.SectionName));
+
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders =

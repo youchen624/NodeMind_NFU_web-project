@@ -97,9 +97,10 @@ export class CanvasEngine {
         this._lastTap = null;
         this._lastTouchDoubleTapAt = 0;
 
-        // Action-ring Quick Edit (Shape + Font Size) floating portal state
+        // Action-ring Quick Edit (Node Shape+Font / Edge Curve+Style+Arrow) floating portal state
         this._quickEditEl = null;
         this._quickEditNodeId = null;
+        this._quickEditEdgeId = null;
         this._quickEditPinned = false;
         this._quickEditCloseTimer = null;
         this._quickEditAnchorBtn = null;
@@ -131,6 +132,16 @@ export class CanvasEngine {
         return {
             x: wx * vp.zoom + vp.x,
             y: wy * vp.zoom + vp.y
+        };
+    }
+
+    getViewportCenterWorld() {
+        const rect = this.svg.getBoundingClientRect();
+        const vp = this.store.getCurrentViewport();
+        const zoom = vp.zoom || 1;
+        return {
+            x: (rect.width / 2 - vp.x) / zoom,
+            y: (rect.height / 2 - vp.y) / zoom
         };
     }
 
@@ -264,7 +275,7 @@ export class CanvasEngine {
         });
         window.addEventListener('pointerdown', (e) => {
             if (this._quickEditEl && !this._quickEditEl.hidden) {
-                if (!this._quickEditEl.contains(e.target) && !e.target.closest?.('.nm-ring-btn-edit')) {
+                if (!this._quickEditEl.contains(e.target) && !e.target.closest?.('.nm-ring-btn-edit, .nm-ring-btn-edge-edit')) {
                     this.closeQuickEditPopover();
                 }
             }
@@ -3562,6 +3573,9 @@ export class CanvasEngine {
 
         // Selected Single Node Floating Action Ring
         if (this.store.selectedNodeId) {
+            if (this._quickEditEdgeId) {
+                this.closeQuickEditPopover();
+            }
             const node = this.store.getScopeNodes().find(n => n.id === this.store.selectedNodeId);
             if (!node || (node.nodeType === 'sticky' && !this.store.showStickyNotes)) {
                 this.closeQuickEditPopover();
@@ -3726,13 +3740,17 @@ export class CanvasEngine {
             return;
         }
 
-        this.closeQuickEditPopover();
-
-        // Selected Edge Floating Action Bar (Smart Non-Overlapping Placement!)
+        // Selected Edge Floating Action Bar (Smart Non-Overlapping Placement + Quick Edit Popover!)
         if (this.store.selectedEdgeId) {
+            if (this._quickEditNodeId || (this._quickEditEdgeId && this._quickEditEdgeId !== this.store.selectedEdgeId)) {
+                this.closeQuickEditPopover();
+            }
             const edge = d.edges.find(e => e.id === this.store.selectedEdgeId);
             const geom = this.edgeGeomCache.get(this.store.selectedEdgeId);
-            if (!edge || !geom) return;
+            if (!edge || !geom) {
+                this.closeQuickEditPopover();
+                return;
+            }
 
             const rect = this.stage?.getBoundingClientRect() || { width: 1000, height: 640 };
             const vp = this.store.getCurrentViewport();
@@ -3748,6 +3766,81 @@ export class CanvasEngine {
             bar.style.left = `${pos.x}px`;
             bar.style.top = `${pos.y}px`;
 
+            // Enhanced Edge Edit button: Click -> full modal; Desktop hover / Mobile long-press -> Quick Edge Popover
+            const edgeEditBtn = document.createElement('button');
+            edgeEditBtn.type = 'button';
+            edgeEditBtn.className = 'nm-ring-btn nm-ring-btn-edge-edit';
+            edgeEditBtn.textContent = t('ring.edit');
+            edgeEditBtn.title = t('quickEdit.edgeEditBtnHint');
+
+            let edgeHoldTimer = null;
+            let edgeHoldOpened = false;
+            let edgeHoldStartX = 0;
+            let edgeHoldStartY = 0;
+
+            const clearEdgeHold = () => {
+                if (edgeHoldTimer) {
+                    clearTimeout(edgeHoldTimer);
+                    edgeHoldTimer = null;
+                }
+            };
+
+            edgeEditBtn.addEventListener('contextmenu', (ev) => {
+                ev.preventDefault();
+                ev.stopPropagation();
+            });
+
+            edgeEditBtn.addEventListener('pointerenter', (ev) => {
+                if (ev.pointerType !== 'mouse') return;
+                this.cancelQuickEditCloseTimer();
+                this.openEdgeQuickEditPopover(edge.id, edgeEditBtn, { pinned: false });
+            });
+
+            edgeEditBtn.addEventListener('pointerleave', (ev) => {
+                if (ev.pointerType !== 'mouse') return;
+                if (!this._quickEditPinned) {
+                    this.scheduleQuickEditClose();
+                }
+            });
+
+            edgeEditBtn.addEventListener('pointerdown', (ev) => {
+                ev.stopPropagation();
+                edgeHoldOpened = false;
+                clearEdgeHold();
+                if (ev.pointerType === 'touch' || ev.pointerType === 'pen') {
+                    edgeHoldStartX = ev.clientX;
+                    edgeHoldStartY = ev.clientY;
+                    edgeHoldTimer = setTimeout(() => {
+                        edgeHoldTimer = null;
+                        edgeHoldOpened = true;
+                        try { navigator.vibrate?.(12); } catch {}
+                        this.openEdgeQuickEditPopover(edge.id, edgeEditBtn, { pinned: true });
+                    }, QUICK_EDIT_HOLD_MS);
+                }
+            });
+
+            edgeEditBtn.addEventListener('pointermove', (ev) => {
+                if (edgeHoldTimer && Math.hypot(ev.clientX - edgeHoldStartX, ev.clientY - edgeHoldStartY) > 8) {
+                    clearEdgeHold();
+                }
+            });
+
+            edgeEditBtn.addEventListener('pointerup', clearEdgeHold);
+            edgeEditBtn.addEventListener('pointercancel', clearEdgeHold);
+
+            edgeEditBtn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                clearEdgeHold();
+                if (edgeHoldOpened) {
+                    edgeHoldOpened = false;
+                    return;
+                }
+                this.closeQuickEditPopover();
+                this.callbacks.openEdgeModal?.(edge.id);
+            });
+
+            bar.appendChild(edgeEditBtn);
+
             const addEdgeBtn = (label, onClick, isDanger = false) => {
                 const btn = document.createElement('button');
                 btn.type = 'button';
@@ -3758,13 +3851,13 @@ export class CanvasEngine {
                 bar.appendChild(btn);
             };
 
-            addEdgeBtn(t('ring.edit'), () => this.callbacks.openEdgeModal?.(edge.id));
             addEdgeBtn(t('edge.resetPath'), () => this.resetEdgeWaypoints(edge.id));
             addEdgeBtn(t('ring.more'), (ev) => {
                 const r = ev.currentTarget.getBoundingClientRect();
                 this.callbacks.openEdgeContextMenu?.(edge.id, r.left, r.bottom + 4);
             });
             addEdgeBtn(t('ring.delete'), () => {
+                this.closeQuickEditPopover();
                 this.store.mutate(diag => {
                     diag.edges = diag.edges.filter(ed => ed.id !== edge.id);
                 });
@@ -3773,7 +3866,15 @@ export class CanvasEngine {
 
             this.htmlOverlay.appendChild(bar);
             this.clampActionBarToStage(bar, pos.x, pos.y, 'center');
+
+            if (this._quickEditEl && !this._quickEditEl.hidden && this._quickEditEdgeId === edge.id) {
+                this._quickEditAnchorBtn = edgeEditBtn;
+                this.positionQuickEditPopover(edgeEditBtn);
+            }
+            return;
         }
+
+        this.closeQuickEditPopover();
     }
 
     // Add child directly inside container's local coordinate space (centered nicely)
@@ -3822,30 +3923,69 @@ export class CanvasEngine {
         showToast(t('container.childAdded'), 'success');
     }
 
-    moveNodeToTargetScope(nodeId, targetParentId) {
+    moveNodesToTargetScope(nodeIds, targetParentId) {
         const d = this.store.diagram;
         if (!d) return;
-        const node = d.nodes.find(n => n.id === nodeId);
-        if (!node) return;
+        const rawIds = Array.isArray(nodeIds) ? nodeIds : [nodeIds];
         const cleanTarget = targetParentId || null;
-        if ((node.parentNodeId || null) === cleanTarget) return;
 
-        // Place near target scope center / offset from existing siblings
-        const targetSiblings = getDirectChildren(d.nodes, cleanTarget);
-        let newX = 120, newY = 100;
-        if (targetSiblings.length > 0) {
-            const box = computeNodesBoundingBox(targetSiblings);
-            newX = Math.round(box.x + box.w + 30);
-            newY = Math.round(box.y + 30);
+        if (cleanTarget) {
+            const targetContainer = d.nodes.find(n => n.id === cleanTarget && n.nodeType === 'container');
+            if (!targetContainer) return;
         }
 
+        const topIds = this.filterTopLevelNodeIds(rawIds).filter(id => {
+            const n = d.nodes.find(x => x.id === id);
+            if (!n) return false;
+            if ((n.parentNodeId || null) === cleanTarget) return false;
+            if (cleanTarget && (n.id === cleanTarget || isCircularNesting(d.nodes, n.id, cleanTarget))) {
+                return false;
+            }
+            return true;
+        });
+
+        if (topIds.length === 0) return;
+
+        const movingSet = new Set(topIds);
+        const movingNodes = topIds.map(id => d.nodes.find(x => x.id === id)).filter(Boolean);
+        const internalEdges = d.edges.filter(e => movingSet.has(e.sourceNodeId) && movingSet.has(e.targetNodeId));
+        const movingBox = computeNodesBoundingBox(movingNodes, internalEdges);
+
+        const targetSiblings = getDirectChildren(d.nodes, cleanTarget).filter(s => !movingSet.has(s.id));
+        let destX = 120;
+        let destY = 100;
+        if (targetSiblings.length > 0) {
+            const sibBox = computeNodesBoundingBox(targetSiblings);
+            destX = Math.round(sibBox.x + sibBox.w + 40);
+            destY = Math.round(sibBox.y);
+        }
+
+        const dx = Math.round(destX - movingBox.x);
+        const dy = Math.round(destY - movingBox.y);
+        let nextZ = this.store.getNextZIndex(cleanTarget);
+        let prunedEdges = 0;
+
         this.store.mutate(diag => {
-            const target = diag.nodes.find(n => n.id === nodeId);
-            if (!target) return;
-            target.parentNodeId = cleanTarget;
-            target.posX = newX;
-            target.posY = newY;
-            target.zIndex = this.store.getNextZIndex(cleanTarget);
+            for (const id of topIds) {
+                const target = diag.nodes.find(n => n.id === id);
+                if (!target) continue;
+                target.parentNodeId = cleanTarget;
+                target.posX = Math.round(target.posX + dx);
+                target.posY = Math.round(target.posY + dy);
+                target.zIndex = nextZ++;
+            }
+
+            // Preserve waypoints of internal edges moved together as a batch
+            if (dx !== 0 || dy !== 0) {
+                for (const ed of diag.edges) {
+                    if (movingSet.has(ed.sourceNodeId) && movingSet.has(ed.targetNodeId) && ed.waypointsJson) {
+                        const wps = parseWaypoints(ed);
+                        if (wps.length > 0) {
+                            ed.waypointsJson = serializeWaypoints(wps.map(p => ({ x: p.x + dx, y: p.y + dy })));
+                        }
+                    }
+                }
+            }
 
             const before = diag.edges.length;
             diag.edges = diag.edges.filter(ed => {
@@ -3853,11 +3993,17 @@ export class CanvasEngine {
                 const tg = diag.nodes.find(n => n.id === ed.targetNodeId);
                 return s && tg && (s.parentNodeId || null) === (tg.parentNodeId || null);
             });
-            if (diag.edges.length < before) {
-                showToast(t('edge.crossNestingDenied'), 'warning');
-            }
+            prunedEdges = before - diag.edges.length;
         });
+
+        if (prunedEdges > 0) {
+            showToast(t('edge.crossNestingDenied'), 'warning');
+        }
         showToast(t('node.movedToScope'), 'success');
+    }
+
+    moveNodeToTargetScope(nodeId, targetParentId) {
+        this.moveNodesToTargetScope([nodeId], targetParentId);
     }
 
     moveNodeToParentScope(nodeId) {
@@ -4113,6 +4259,7 @@ export class CanvasEngine {
     closeQuickEditPopover() {
         this.cancelQuickEditCloseTimer();
         this._quickEditNodeId = null;
+        this._quickEditEdgeId = null;
         this._quickEditPinned = false;
         this._quickEditAnchorBtn = null;
         if (this._quickEditEl) {
@@ -4169,6 +4316,7 @@ export class CanvasEngine {
 
         this.cancelQuickEditCloseTimer();
         this._quickEditNodeId = nodeId;
+        this._quickEditEdgeId = null;
         this._quickEditPinned = Boolean(pinned || this._quickEditPinned);
         this._quickEditAnchorBtn = anchorBtn;
 
@@ -4304,6 +4452,205 @@ export class CanvasEngine {
         }
         fontSec.appendChild(presetsRow);
         pop.appendChild(fontSec);
+
+        this.positionQuickEditPopover(anchorBtn);
+    }
+
+    buildEdgeCurveGlyphSvg(curveType) {
+        const svg = svgEl('svg', { viewBox: '0 0 28 16', width: 24, height: 14, 'aria-hidden': 'true' });
+        const attrs = { fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+        if (curveType === 'straight') {
+            svg.appendChild(svgEl('path', { d: 'M 3 13 L 25 3', ...attrs }));
+        } else if (curveType === 'orthogonal') {
+            svg.appendChild(svgEl('path', { d: 'M 3 13 H 14 V 3 H 25', ...attrs }));
+        } else {
+            svg.appendChild(svgEl('path', { d: 'M 3 13 C 12 13, 16 3, 25 3', ...attrs }));
+        }
+        return svg;
+    }
+
+    buildEdgeLineStyleGlyphSvg(lineStyle) {
+        const svg = svgEl('svg', { viewBox: '0 0 32 10', width: 26, height: 10, 'aria-hidden': 'true' });
+        const attrs = { x1: 2, y1: 5, x2: 30, y2: 5, stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linecap': 'round' };
+        if (lineStyle === 'dashed') {
+            attrs['stroke-dasharray'] = '6 4';
+        } else if (lineStyle === 'dotted') {
+            attrs['stroke-dasharray'] = '1.5 4.5';
+        }
+        svg.appendChild(svgEl('line', attrs));
+        return svg;
+    }
+
+    openEdgeQuickEditPopover(edgeId, anchorBtn, { pinned = false } = {}) {
+        const d = this.store.diagram;
+        if (!d || !this.store.isEditMode()) return;
+        const edge = d.edges.find(e => e.id === edgeId);
+        if (!edge) return;
+
+        this.cancelQuickEditCloseTimer();
+        this._quickEditNodeId = null;
+        this._quickEditEdgeId = edgeId;
+        this._quickEditPinned = Boolean(pinned || this._quickEditPinned);
+        this._quickEditAnchorBtn = anchorBtn;
+
+        const pop = this.ensureQuickEditPopover();
+        pop.replaceChildren();
+
+        const refreshAfterMutate = () => {
+            if (this._quickEditAnchorBtn && document.body.contains(this._quickEditAnchorBtn)) {
+                this.openEdgeQuickEditPopover(edgeId, this._quickEditAnchorBtn, { pinned: this._quickEditPinned });
+            }
+        };
+
+        // Section 1: Curve Type (3 visual buttons)
+        const curveSec = document.createElement('div');
+        curveSec.className = 'nm-quick-edit-section';
+        const curveTitle = document.createElement('div');
+        curveTitle.className = 'nm-quick-edit-label';
+        curveTitle.textContent = t('edge.curveType');
+        curveSec.appendChild(curveTitle);
+
+        const curveRow = document.createElement('div');
+        curveRow.className = 'nm-quick-edge-grid-3';
+        const curves = [
+            ['bezier', 'edge.curveBezier', 'edge.curveBezierShort'],
+            ['straight', 'edge.curveStraight', 'edge.curveStraightShort'],
+            ['orthogonal', 'edge.curveOrthogonal', 'edge.curveOrthogonalShort']
+        ];
+        for (const [val, fullKey, shortKey] of curves) {
+            const active = (edge.curveType || 'bezier') === val;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'nm-quick-edge-btn' + (active ? ' is-active' : '');
+            btn.title = t(fullKey);
+            btn.setAttribute('aria-label', t(fullKey));
+            btn.setAttribute('aria-pressed', String(active));
+            btn.appendChild(this.buildEdgeCurveGlyphSvg(val));
+            const txt = document.createElement('span');
+            txt.textContent = t(shortKey);
+            btn.appendChild(txt);
+            btn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                if (edge.curveType === val) return;
+                this.store.mutate(diag => {
+                    const target = diag.edges.find(x => x.id === edgeId);
+                    if (target) target.curveType = val;
+                });
+                refreshAfterMutate();
+            });
+            curveRow.appendChild(btn);
+        }
+        curveSec.appendChild(curveRow);
+        pop.appendChild(curveSec);
+
+        // Section 2: Line Style (Solid / Dashed / Dotted)
+        const styleSec = document.createElement('div');
+        styleSec.className = 'nm-quick-edit-section';
+        const styleTitle = document.createElement('div');
+        styleTitle.className = 'nm-quick-edit-label';
+        styleTitle.textContent = t('edge.lineStyle');
+        styleSec.appendChild(styleTitle);
+
+        const styleRow = document.createElement('div');
+        styleRow.className = 'nm-quick-edge-grid-3';
+        const styles = [
+            ['solid', 'node.styleSolid'],
+            ['dashed', 'node.styleDashed'],
+            ['dotted', 'node.styleDotted']
+        ];
+        for (const [val, labelKey] of styles) {
+            const active = (edge.lineStyle || 'solid') === val;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'nm-quick-edge-btn' + (active ? ' is-active' : '');
+            btn.title = t(labelKey);
+            btn.setAttribute('aria-label', t(labelKey));
+            btn.setAttribute('aria-pressed', String(active));
+            btn.appendChild(this.buildEdgeLineStyleGlyphSvg(val));
+            const txt = document.createElement('span');
+            txt.textContent = t(labelKey);
+            btn.appendChild(txt);
+            btn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                if (edge.lineStyle === val) return;
+                this.store.mutate(diag => {
+                    const target = diag.edges.find(x => x.id === edgeId);
+                    if (target) target.lineStyle = val;
+                });
+                refreshAfterMutate();
+            });
+            styleRow.appendChild(btn);
+        }
+        styleSec.appendChild(styleRow);
+        pop.appendChild(styleSec);
+
+        // Section 3: Arrow Direction (Forward / Backward / Both / None + Flip Endpoints)
+        const arrowSec = document.createElement('div');
+        arrowSec.className = 'nm-quick-edit-section';
+        const arrowTitle = document.createElement('div');
+        arrowTitle.className = 'nm-quick-edit-label';
+        arrowTitle.textContent = t('edge.arrowType');
+        arrowSec.appendChild(arrowTitle);
+
+        const arrowRow = document.createElement('div');
+        arrowRow.className = 'nm-quick-edge-arrow-row';
+        const arrows = [
+            ['forward', '→', 'edge.arrowForward'],
+            ['backward', '←', 'edge.arrowBackward'],
+            ['both', '↔', 'edge.arrowBoth'],
+            ['none', '—', 'edge.arrowNone']
+        ];
+        for (const [val, sym, labelKey] of arrows) {
+            const active = (edge.arrowType || 'forward') === val;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'nm-quick-arrow-btn' + (active ? ' is-active' : '');
+            btn.textContent = sym;
+            btn.title = t(labelKey);
+            btn.setAttribute('aria-label', t(labelKey));
+            btn.setAttribute('aria-pressed', String(active));
+            btn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                if (edge.arrowType === val) return;
+                this.store.mutate(diag => {
+                    const target = diag.edges.find(x => x.id === edgeId);
+                    if (target) target.arrowType = val;
+                });
+                refreshAfterMutate();
+            });
+            arrowRow.appendChild(btn);
+        }
+
+        // Extra convenience button: Flip source/target endpoints
+        const flipBtn = document.createElement('button');
+        flipBtn.type = 'button';
+        flipBtn.className = 'nm-quick-arrow-btn';
+        flipBtn.textContent = '⇄';
+        flipBtn.title = t('ctx.reverseEdge');
+        flipBtn.setAttribute('aria-label', t('ctx.reverseEdge'));
+        flipBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            this.store.mutate(diag => {
+                const ed = diag.edges.find(x => x.id === edgeId);
+                if (!ed) return;
+                [ed.sourceNodeId, ed.targetNodeId] = [ed.targetNodeId, ed.sourceNodeId];
+                [ed.sourceAnchorMode, ed.targetAnchorMode] = [ed.targetAnchorMode, ed.sourceAnchorMode];
+                [ed.sourceAnchorX, ed.targetAnchorX] = [ed.targetAnchorX, ed.sourceAnchorX];
+                [ed.sourceAnchorY, ed.targetAnchorY] = [ed.targetAnchorY, ed.sourceAnchorY];
+                ed.labelPositionT = Math.round((1 - (ed.labelPositionT ?? 0.5)) * 1000) / 1000;
+                if (ed.waypointsJson) {
+                    try {
+                        const arr = JSON.parse(ed.waypointsJson);
+                        if (Array.isArray(arr)) ed.waypointsJson = JSON.stringify(arr.reverse());
+                    } catch {}
+                }
+            });
+            refreshAfterMutate();
+        });
+        arrowRow.appendChild(flipBtn);
+
+        arrowSec.appendChild(arrowRow);
+        pop.appendChild(arrowSec);
 
         this.positionQuickEditPopover(anchorBtn);
     }

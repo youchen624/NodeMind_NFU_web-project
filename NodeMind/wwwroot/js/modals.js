@@ -1,6 +1,6 @@
 import { t } from './i18n.js';
 import { apiRequest, showToast } from './api.js';
-import { isCircularNesting } from './geometry.js';
+import { getAncestorIds, getDescendantIds } from './geometry.js';
 import {
     analyzeOpenData,
     buildDiagramFromOpenData,
@@ -164,6 +164,7 @@ export class ModalManager {
         const dialog = el('div', { className: large ? 'nm-modal nm-modal-lg' : 'nm-modal' }, [header, body, footer]);
         this.root.appendChild(dialog);
         this.root.hidden = false;
+        document.body.classList.add('nm-modal-open');
     }
 
     close() {
@@ -173,6 +174,50 @@ export class ModalManager {
         this._startedOnBackdrop = false;
         this.root.hidden = true;
         this.root.replaceChildren();
+        document.body.classList.remove('nm-modal-open');
+    }
+
+    openHintDialog({ currentHint, isEditMode = true, currentTool = 'select' } = {}) {
+        const modeLabel = isEditMode ? t('nav.editMode') : t('nav.viewMode');
+        const currentCard = el('div', { className: 'nm-hint-dialog-current' }, [
+            el('div', { className: 'nm-hint-dialog-badge', textContent: `${t('hint.dialogCurrentMode')}：${modeLabel}` }),
+            el('p', { className: 'nm-hint-dialog-fulltext', textContent: currentHint || (isEditMode ? t('status.editHint') : t('status.viewHint')) })
+        ]);
+
+        const rows = isEditMode
+            ? [
+                [t('hint.guideSelectTitle'), t('hint.guideSelectDesc')],
+                [t('hint.guidePanZoomTitle'), t('hint.guidePanZoomDesc')],
+                [t('hint.guideConnectTitle'), t('hint.guideConnectDesc')],
+                [t('hint.guideTouchTitle'), t('hint.guideTouchDesc')],
+                [t('hint.guideShortcutsTitle'), t('hint.guideShortcutsDesc')]
+            ]
+            : [
+                [t('hint.guideViewNavTitle'), t('hint.guideViewNavDesc')],
+                [t('hint.guideViewNodeTitle'), t('hint.guideViewNodeDesc')],
+                [t('hint.guideTouchTitle'), t('hint.guideTouchViewDesc')]
+            ];
+
+        const guideList = el('div', { className: 'nm-hint-guide-list' }, rows.map(([k, v]) =>
+            el('div', { className: 'nm-hint-guide-item' }, [
+                el('div', { className: 'nm-hint-guide-key', textContent: k }),
+                el('div', { className: 'nm-hint-guide-val', textContent: v })
+            ])
+        ));
+
+        const guideCard = el('div', { className: 'nm-section-card' }, [
+            el('h4', { textContent: t('hint.dialogGuideHeading') }),
+            guideList
+        ]);
+
+        const closeBtn = el('button', {
+            type: 'button',
+            className: 'nm-btn nm-btn-primary',
+            textContent: t('common.close'),
+            onClick: () => this.close()
+        });
+
+        this.open(t('hint.dialogTitle'), [currentCard, guideCard], [closeBtn]);
     }
 
     openConfirm({ title, message, confirmText = t('common.confirm'), danger = false, onConfirm }) {
@@ -249,16 +294,55 @@ export class ModalManager {
     }
 
     openNodeViewer(node, { imageUrl }) {
+        const rawContent = typeof node.content === 'string' ? node.content : '';
+        const hasContent = rawContent.trim().length > 0;
+
         const nodes = [
-            el('div', { style: 'font-size:17px; font-weight:700;' }, [node.title || t('node.defaultTitle')])
+            el('div', { className: 'nm-readonly-title', textContent: node.title || t('node.defaultTitle') })
         ];
         if (imageUrl) {
             nodes.push(el('img', { src: imageUrl, alt: node.title || '', className: 'nm-readonly-image' }));
         }
-        nodes.push(el('div', {
-            className: 'nm-readonly-content',
-            textContent: (node.content && node.content.trim()) ? node.content : t('node.noContent')
-        }));
+
+        const contentEl = el('div', {
+            className: 'nm-readonly-content' + (hasContent ? ' has-copy-btn' : ''),
+            textContent: hasContent ? rawContent : t('node.noContent')
+        });
+
+        const copySvgMarkup = '<svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><rect x="7" y="7" width="9" height="10" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13 7V4.8A1.8 1.8 0 0011.2 3H5.8A1.8 1.8 0 004 4.8v7.4A1.8 1.8 0 005.8 14H7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+        const checkSvgMarkup = '<svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+        let resetTimer = null;
+        const copyBtn = el('button', {
+            type: 'button',
+            className: 'nm-copy-content-btn',
+            title: t('node.copyContent'),
+            'aria-label': t('node.copyContent'),
+            hidden: !hasContent,
+            disabled: !hasContent
+        });
+        copyBtn.innerHTML = copySvgMarkup;
+        copyBtn.addEventListener('click', async (ev) => {
+            ev.stopPropagation();
+            if (!hasContent) return;
+            const ok = await copyTextSafe(rawContent);
+            if (ok) {
+                copyBtn.classList.add('is-copied');
+                copyBtn.innerHTML = checkSvgMarkup;
+                showToast(t('node.contentCopied'), 'success', 2200);
+                if (resetTimer) clearTimeout(resetTimer);
+                resetTimer = setTimeout(() => {
+                    copyBtn.classList.remove('is-copied');
+                    copyBtn.innerHTML = copySvgMarkup;
+                    resetTimer = null;
+                }, 1800);
+            } else {
+                showToast(t('node.copyFailed'), 'error');
+            }
+        });
+
+        const contentWrap = el('div', { className: 'nm-readonly-content-wrap' }, [contentEl, copyBtn]);
+        nodes.push(contentWrap);
 
         const closeBtn = el('button', { type: 'button', className: 'nm-btn nm-btn-primary', textContent: t('common.close'), onClick: () => this.close() });
         this.open(t('node.viewerTitle'), nodes, [closeBtn]);
@@ -276,43 +360,247 @@ export class ModalManager {
         this.open(t('ctx.viewEdgeInfo'), rows, [closeBtn]);
     }
 
-    openMoveToContainer(node, allNodes, { onSelect }) {
-        const options = [
-            el('option', { value: '', selected: !node.parentNodeId, textContent: t('breadcrumb.root') })
-        ];
-        const containers = allNodes.filter(n =>
-            n.nodeType === 'container' &&
-            n.id !== node.id &&
-            !isCircularNesting(allNodes, node.id, n.id)
-        );
-        for (const c of containers) {
-            options.push(el('option', {
-                value: c.id,
-                selected: node.parentNodeId === c.id,
-                textContent: `▣ ${c.title || t('node.defaultContainerTitle')}`
-            }));
+    openMoveToContainer(targetNodesOrSingle, allNodes, { onSelect }) {
+        const movingList = Array.isArray(targetNodesOrSingle)
+            ? targetNodesOrSingle.filter(Boolean)
+            : (targetNodesOrSingle ? [targetNodesOrSingle] : []);
+        if (movingList.length === 0) return;
+
+        const movingIds = new Set(movingList.map(n => n.id));
+        const descendantIds = new Set();
+        for (const n of movingList) {
+            if (n.nodeType === 'container') {
+                for (const did of getDescendantIds(allNodes, n.id)) {
+                    descendantIds.add(did);
+                }
+            }
         }
 
-        const select = el('select', { className: 'nm-select' }, options);
-        const body = [
-            el('div', { className: 'nm-field' }, [
-                el('label', { textContent: t('node.selectTargetScope') }),
-                select
-            ])
-        ];
+        // Determine if all moving items currently share the same parent scope
+        const firstParent = movingList[0].parentNodeId || null;
+        const allShareSameParent = movingList.every(n => (n.parentNodeId || null) === firstParent);
+        const currentParentId = allShareSameParent ? firstParent : undefined;
+        const allAtRoot = allShareSameParent && firstParent === null;
 
-        const cancelBtn = el('button', { type: 'button', className: 'nm-btn', textContent: t('common.cancel'), onClick: () => this.close() });
+        // Build children map matching outline.js
+        const nodeIds = new Set(allNodes.map(n => n.id));
+        const childrenByParent = new Map();
+        for (const n of allNodes) {
+            const pid = (n.parentNodeId && nodeIds.has(n.parentNodeId)) ? n.parentNodeId : '__root__';
+            if (!childrenByParent.has(pid)) childrenByParent.set(pid, []);
+            childrenByParent.get(pid).push(n);
+        }
+
+        const collapsedSet = new Set();
+        let searchQuery = '';
+        let selectedTarget = undefined; // undefined = none chosen yet; null = root canvas; string = containerId
+
+        const searchInput = el('input', {
+            type: 'text',
+            className: 'nm-input nm-input-sm',
+            placeholder: t('move.searchPlaceholder'),
+            autocomplete: 'off'
+        });
+        const treeEl = el('div', { className: 'nm-move-tree', role: 'tree' });
+
         const okBtn = el('button', {
             type: 'button',
             className: 'nm-btn nm-btn-primary',
             textContent: t('common.confirm'),
+            disabled: true,
             onClick: () => {
-                const targetId = select.value || null;
+                if (selectedTarget === undefined) return;
+                const chosen = selectedTarget;
                 this.close();
-                onSelect?.(targetId);
+                onSelect?.(chosen);
             }
         });
 
+        const confirmImmediately = (targetVal) => {
+            selectedTarget = targetVal;
+            this.close();
+            onSelect?.(targetVal);
+        };
+
+        const renderTree = () => {
+            treeEl.replaceChildren();
+
+            let visibleIds = null;
+            if (searchQuery) {
+                visibleIds = new Set();
+                for (const n of allNodes) {
+                    const titleTxt = (n.title || '').toLowerCase();
+                    if (titleTxt.includes(searchQuery)) {
+                        visibleIds.add(n.id);
+                        for (const aid of getAncestorIds(allNodes, n.id)) {
+                            visibleIds.add(aid);
+                        }
+                    }
+                }
+            }
+
+            // Top row: Root Canvas
+            const rootDisabled = allAtRoot;
+            const rootSelected = !rootDisabled && selectedTarget === null;
+            const rootRow = el('div', {
+                className: 'nm-move-tree-row nm-move-tree-root' +
+                    (rootDisabled ? ' is-disabled' : ' is-selectable') +
+                    (rootSelected ? ' is-selected' : ''),
+                role: 'treeitem',
+                'aria-disabled': String(rootDisabled),
+                'aria-selected': String(rootSelected),
+                tabindex: rootDisabled ? '-1' : '0'
+            });
+            rootRow.append(
+                el('span', { className: 'nm-move-tree-icon', textContent: '⊞' }),
+                el('span', { className: 'nm-move-tree-label', textContent: t('move.rootCanvas') })
+            );
+            if (rootDisabled) {
+                rootRow.appendChild(el('span', { className: 'nm-move-tree-tag', textContent: t('move.tagCurrentLocation') }));
+            } else {
+                rootRow.addEventListener('click', () => {
+                    selectedTarget = null;
+                    okBtn.disabled = false;
+                    renderTree();
+                });
+                rootRow.addEventListener('dblclick', () => confirmImmediately(null));
+                rootRow.addEventListener('keydown', (ev) => {
+                    if (ev.key === 'Enter' || ev.key === ' ') {
+                        ev.preventDefault();
+                        selectedTarget = null;
+                        okBtn.disabled = false;
+                        renderTree();
+                    }
+                });
+            }
+            treeEl.appendChild(rootRow);
+
+            const renderBranch = (parentKey, depth) => {
+                const list = (childrenByParent.get(parentKey) || [])
+                    .slice()
+                    .sort((a, b) => (a.posY - b.posY) || (a.posX - b.posX));
+
+                for (const node of list) {
+                    if (visibleIds && !visibleIds.has(node.id)) continue;
+
+                    const kids = childrenByParent.get(node.id) || [];
+                    const hasKids = kids.length > 0;
+                    const isCollapsed = collapsedSet.has(node.id) && !searchQuery;
+                    const isMovingSelf = movingIds.has(node.id);
+                    const isDescendant = descendantIds.has(node.id);
+                    const isCurrentParent = currentParentId !== undefined && node.id === currentParentId;
+                    const isContainer = node.nodeType === 'container';
+
+                    const isSelectable = isContainer && !isMovingSelf && !isDescendant && !isCurrentParent;
+                    const isSelected = isSelectable && selectedTarget === node.id;
+
+                    let statusTag = '';
+                    if (isMovingSelf) statusTag = t('move.tagCurrentItem');
+                    else if (isDescendant) statusTag = t('move.tagDescendant');
+                    else if (isCurrentParent) statusTag = t('move.tagCurrentLocation');
+
+                    const row = el('div', {
+                        className: 'nm-move-tree-row' +
+                            (isSelectable ? ' is-selectable' : ' is-disabled') +
+                            (isMovingSelf ? ' is-current-self' : '') +
+                            (!isContainer && !isMovingSelf ? ' is-leaf-ref' : '') +
+                            (isSelected ? ' is-selected' : ''),
+                        role: 'treeitem',
+                        'aria-disabled': String(!isSelectable),
+                        'aria-selected': String(isSelected),
+                        tabindex: isSelectable ? '0' : '-1',
+                        style: `padding-left:${10 + depth * 18}px;`
+                    });
+
+                    // Indentation guide bars for nested depth
+                    if (depth > 0) {
+                        row.style.setProperty('--nm-tree-depth', String(depth));
+                    }
+
+                    const chev = el('button', {
+                        type: 'button',
+                        className: 'nm-outline-chevron nm-move-tree-chev',
+                        tabindex: '-1'
+                    });
+                    if (hasKids) {
+                        chev.textContent = isCollapsed ? '▸' : '▾';
+                        chev.addEventListener('click', (ev) => {
+                            ev.stopPropagation();
+                            if (collapsedSet.has(node.id)) collapsedSet.delete(node.id);
+                            else collapsedSet.add(node.id);
+                            renderTree();
+                        });
+                    } else {
+                        chev.style.visibility = 'hidden';
+                        chev.textContent = '•';
+                    }
+                    row.appendChild(chev);
+
+                    const iconTxt = isContainer
+                        ? '▣'
+                        : (node.nodeType === 'sticky' ? '📌' : (node.nodeType === 'image' || node.imageSourceType !== 'none' ? '🖼' : '◉'));
+                    row.appendChild(el('span', { className: 'nm-move-tree-icon', textContent: iconTxt }));
+
+                    const fallbackKey = isContainer
+                        ? 'node.defaultContainerTitle'
+                        : (node.nodeType === 'sticky' ? 'node.defaultStickyTitle' : 'node.defaultTitle');
+                    row.appendChild(el('span', {
+                        className: 'nm-move-tree-label',
+                        textContent: node.title || t(fallbackKey)
+                    }));
+
+                    if (statusTag) {
+                        row.appendChild(el('span', {
+                            className: 'nm-move-tree-tag' + (isMovingSelf ? ' is-self-tag' : ''),
+                            textContent: statusTag
+                        }));
+                    }
+
+                    if (isSelectable) {
+                        row.addEventListener('click', () => {
+                            selectedTarget = node.id;
+                            okBtn.disabled = false;
+                            renderTree();
+                        });
+                        row.addEventListener('dblclick', () => confirmImmediately(node.id));
+                        row.addEventListener('keydown', (ev) => {
+                            if (ev.key === 'Enter' || ev.key === ' ') {
+                                ev.preventDefault();
+                                selectedTarget = node.id;
+                                okBtn.disabled = false;
+                                renderTree();
+                            }
+                        });
+                    }
+
+                    treeEl.appendChild(row);
+                    if (hasKids && !isCollapsed) {
+                        renderBranch(node.id, depth + 1);
+                    }
+                }
+            };
+
+            renderBranch('__root__', 1);
+        };
+
+        searchInput.addEventListener('input', () => {
+            searchQuery = searchInput.value.trim().toLowerCase();
+            renderTree();
+        });
+
+        renderTree();
+
+        const summaryText = movingList.length === 1
+            ? t('move.movingSingleHint', { title: movingList[0].title || t('node.defaultTitle') })
+            : t('move.movingBatchHint', { count: movingList.length });
+
+        const body = [
+            el('div', { className: 'nm-help-text', textContent: summaryText }),
+            el('div', { className: 'nm-field' }, [searchInput]),
+            treeEl
+        ];
+
+        const cancelBtn = el('button', { type: 'button', className: 'nm-btn', textContent: t('common.cancel'), onClick: () => this.close() });
         this.open(t('ctx.moveToContainer'), body, [cancelBtn, okBtn]);
     }
 
@@ -1044,6 +1332,18 @@ export class ModalManager {
             }
         });
 
+        const shareStatsStrip = el('div', { className: 'nm-share-stats-grid' }, [
+            el('div', { className: 'nm-stat-box' }, [
+                el('div', { className: 'nm-stat-num', textContent: String(summary.shareViewCount ?? 0) }),
+                el('div', { className: 'nm-stat-label', textContent: t('share.totalViewsLabel') })
+            ]),
+            el('div', { className: 'nm-stat-box' }, [
+                el('div', { className: 'nm-stat-num', textContent: String(summary.shareUniqueUserViewCount ?? 0) }),
+                el('div', { className: 'nm-stat-label', textContent: t('share.uniqueViewsLabel') })
+            ])
+        ]);
+        const shareStatsNote = el('div', { className: 'nm-help-text', textContent: t('share.statsPrivacyNote') });
+
         const body = [
             el('div', { className: 'nm-section-card' }, [
                 el('h4', { textContent: t('share.publicSection') }),
@@ -1051,7 +1351,9 @@ export class ModalManager {
                 el('label', { className: 'nm-checkbox-label' }, [isListedCheck, t('share.enableGallery')]),
                 galleryBadgeNote,
                 el('label', { className: 'nm-checkbox-label' }, [allowDlCheck, t('share.allowDownload')]),
-                linkRow
+                linkRow,
+                shareStatsStrip,
+                shareStatsNote
             ]),
             el('div', { className: 'nm-section-card' }, [
                 el('h4', { textContent: t('share.permissionsSection') }),
@@ -1124,7 +1426,7 @@ export class ModalManager {
         this.open(t('import.modalTitle'), body, [cancelBtn, okBtn]);
     }
 
-    openOpenDataImport({ canInsertCurrent = false, onCreateNew, onInsertCurrent }) {
+    openOpenDataImport({ canInsertCurrent = false, editorContainerOnly = false, onCreateNew, onInsertCurrent }) {
         let currentAnalysis = null;
         let currentFileName = '';
 
@@ -1199,17 +1501,21 @@ export class ModalManager {
         const previewList = el('div', { className: 'nm-opendata-preview-list' });
         const limitWarn = el('div', { className: 'nm-alert nm-alert-warning', hidden: true });
 
+        const targetFieldWrap = editorContainerOnly
+            ? el('div', { className: 'nm-alert nm-alert-info', textContent: t('opendata.editorContainerNote') })
+            : el('div', { className: 'nm-field' }, [el('label', { textContent: t('opendata.targetLabel') }), targetSelect]);
+
         configSection.append(
             el('h4', { textContent: t('opendata.previewTitle') }),
             el('div', { className: 'nm-field-row nm-field-row-4' }, [
-                el('div', { className: 'nm-field' }, [el('label', { textContent: t('diagram.titleLabel') }), titleInput]),
+                el('div', { className: 'nm-field' }, [el('label', { textContent: editorContainerOnly ? t('opendata.containerTitleLabel') : t('diagram.titleLabel') }), titleInput]),
                 el('div', { className: 'nm-field' }, [el('label', { textContent: t('opendata.modeLabel') }), modeSelect]),
                 el('div', { className: 'nm-field' }, [el('label', { textContent: t('opendata.maxNodesLabel') }), maxNodesInput]),
                 maxDepthField
             ]),
             recordsOptsWrap,
             expandLeafWrap,
-            el('div', { className: 'nm-field' }, [el('label', { textContent: t('opendata.targetLabel') }), targetSelect]),
+            targetFieldWrap,
             limitWarn,
             previewSummary,
             previewList
@@ -1243,7 +1549,8 @@ export class ModalManager {
                 noteField: noteFieldSelect.value,
                 maxNodes: maxNodesInput.value,
                 maxDepth: maxDepthInput.value,
-                expandLeafNodes: expandLeafCheck.checked
+                expandLeafNodes: expandLeafCheck.checked,
+                wrapInSingleContainer: editorContainerOnly
             });
 
             if (built.truncated) {
@@ -1414,12 +1721,17 @@ export class ModalManager {
                 noteField: noteFieldSelect.value,
                 maxNodes: maxNodesInput.value,
                 maxDepth: maxDepthInput.value,
-                expandLeafNodes: expandLeafCheck.checked
+                expandLeafNodes: expandLeafCheck.checked,
+                wrapInSingleContainer: editorContainerOnly
             });
             if (built.nodes.length === 0) return;
 
-            const target = targetSelect.value;
             this.close();
+            if (editorContainerOnly) {
+                await onInsertCurrent?.(built);
+                return;
+            }
+            const target = targetSelect.value;
             if (target === 'insert' && canInsertCurrent) {
                 await onInsertCurrent?.(built);
             } else {
@@ -1442,7 +1754,7 @@ export class ModalManager {
         ]);
 
         const cancelBtn = el('button', { type: 'button', className: 'nm-btn', textContent: t('common.cancel'), onClick: () => this.close() });
-        this.open(t('opendata.modalTitle'), [inputCard, statusBanner, configSection], [cancelBtn, okBtn], { large: true });
+        this.open(editorContainerOnly ? t('opendata.editorModalTitle') : t('opendata.modalTitle'), [inputCard, statusBanner, configSection], [cancelBtn, okBtn], { large: true });
     }
 
     openDiagramInfoViewer(diagram) {
@@ -1487,4 +1799,31 @@ function toHexColor(color, fallback) {
         return '#' + color[1] + color[1] + color[2] + color[2] + color[3] + color[3];
     }
     return fallback;
+}
+
+async function copyTextSafe(text) {
+    const str = String(text ?? '');
+    if (navigator?.clipboard?.writeText) {
+        try {
+            await navigator.clipboard.writeText(str);
+            return true;
+        } catch {}
+    }
+    try {
+        const ta = document.createElement('textarea');
+        ta.value = str;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.left = '-9999px';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, str.length);
+        const ok = document.execCommand('copy');
+        ta.remove();
+        return Boolean(ok);
+    } catch {
+        return false;
+    }
 }

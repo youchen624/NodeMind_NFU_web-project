@@ -14,6 +14,7 @@ public class NodeMindDbContext : DbContext
     public DbSet<DiagramNode> DiagramNodes => Set<DiagramNode>();
     public DbSet<DiagramEdge> DiagramEdges => Set<DiagramEdge>();
     public DbSet<DiagramPermission> DiagramPermissions => Set<DiagramPermission>();
+    public DbSet<DiagramShareView> DiagramShareViews => Set<DiagramShareView>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -68,6 +69,8 @@ public class NodeMindDbContext : DbContext
             entity.Property(d => d.AllowPublicDownload).HasDefaultValue(true);
             entity.Property(d => d.IsListedInGallery).HasDefaultValue(false);
             entity.Property(d => d.PublishedAt);
+            entity.Property(d => d.ShareViewCount).HasDefaultValue(0L);
+            entity.Property(d => d.ShareUniqueUserViewCount).HasDefaultValue(0);
             entity.Property(d => d.Revision).HasDefaultValue(1);
 
             entity.HasIndex(d => d.ShareToken).IsUnique().HasFilter("[ShareToken] IS NOT NULL");
@@ -177,6 +180,27 @@ public class NodeMindDbContext : DbContext
             entity.HasOne(p => p.GrantedByUser)
                 .WithMany(u => u.GrantedPermissions)
                 .HasForeignKey(p => p.GrantedByUserId)
+                .OnDelete(DeleteBehavior.NoAction);
+        });
+
+        modelBuilder.Entity<DiagramShareView>(entity =>
+        {
+            entity.ToTable("DiagramShareViews");
+            entity.HasKey(v => new { v.DiagramId, v.UserId });
+            entity.Property(v => v.FirstViewedAt).IsRequired();
+            entity.Property(v => v.LastViewedAt).IsRequired();
+            entity.Property(v => v.ViewCount).HasDefaultValue(1);
+
+            entity.HasIndex(v => v.UserId);
+
+            entity.HasOne(v => v.Diagram)
+                .WithMany(d => d.ShareViews)
+                .HasForeignKey(v => v.DiagramId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(v => v.User)
+                .WithMany(u => u.DiagramShareViews)
+                .HasForeignKey(v => v.UserId)
                 .OnDelete(DeleteBehavior.NoAction);
         });
     }

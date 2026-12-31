@@ -1477,6 +1477,109 @@ function buildTreeGraph(analysis, { maxNodes, maxDepth }) {
     };
 }
 
+function wrapNodesInSingleGroupContainer(built, title) {
+    const nodes = built.nodes || [];
+    const edges = built.edges || [];
+    if (nodes.length === 0) {
+        return { ...built, rootContainerId: null };
+    }
+
+    const topNodes = nodes.filter(n => !n.parentNodeId);
+
+    // If nestedGroups already produced a single top-level container, reuse it (no redundant double-wrapping)
+    if (topNodes.length === 1 && topNodes[0].nodeType === 'container') {
+        const root = topNodes[0];
+        if (title && title.trim()) {
+            root.title = title.trim().slice(0, 120);
+        }
+        return {
+            ...built,
+            rootContainerId: root.id
+        };
+    }
+
+    // Compute bounding box of all top-level nodes
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    const topIds = new Set();
+    for (const n of topNodes) {
+        topIds.add(n.id);
+        const w = Number(n.width) || 180;
+        const h = Number(n.height) || 80;
+        if (n.posX < minX) minX = n.posX;
+        if (n.posY < minY) minY = n.posY;
+        if (n.posX + w > maxX) maxX = n.posX + w;
+        if (n.posY + h > maxY) maxY = n.posY + h;
+    }
+    if (!Number.isFinite(minX)) {
+        minX = 0; minY = 0; maxX = 240; maxY = 120;
+    }
+
+    const pad = 36;
+    const shiftX = pad - minX;
+    const shiftY = pad - minY;
+    const contentW = Math.max(180, (maxX - minX) + pad * 2);
+    const contentH = Math.max(120, (maxY - minY) + pad * 2);
+
+    const headerH = 38;
+    const framePad = 24;
+    const scale = Math.min(1, 660 / contentW, 480 / contentH);
+    const wrapperW = Math.max(280, Math.round(contentW * scale) + framePad);
+    const wrapperH = Math.max(200, Math.round(contentH * scale) + headerH + framePad);
+
+    const wrapper = makeStandardNode({
+        nodeType: 'container',
+        shape: 'rounded',
+        title: (title || 'OpenData').trim().slice(0, 120) || 'OpenData',
+        content: `OpenData (${nodes.length} items${edges.length > 0 ? `, ${edges.length} edges` : ''})`,
+        posX: 60,
+        posY: 60,
+        width: wrapperW,
+        height: wrapperH,
+        zIndex: 1,
+        fillColor: DEPTH_GROUP_STYLES[0].fill,
+        borderColor: DEPTH_GROUP_STYLES[0].border,
+        textColor: DEPTH_GROUP_STYLES[0].text,
+        borderWidth: 2.5,
+        borderRadius: 12,
+        isCollapsed: false
+    });
+
+    for (const n of topNodes) {
+        n.parentNodeId = wrapper.id;
+        n.posX = Math.round(n.posX + shiftX);
+        n.posY = Math.round(n.posY + shiftY);
+    }
+
+    // Shift any custom waypoints on edges directly connecting top-level nodes (preserves tree edges cleanly)
+    for (const e of edges) {
+        if (topIds.has(e.sourceNodeId) && topIds.has(e.targetNodeId) && e.waypointsJson) {
+            try {
+                const pts = JSON.parse(e.waypointsJson);
+                if (Array.isArray(pts) && pts.length > 0) {
+                    e.waypointsJson = JSON.stringify(pts.map(p => ({
+                        x: Math.round((Number(p.x) || 0) + shiftX),
+                        y: Math.round((Number(p.y) || 0) + shiftY)
+                    })));
+                }
+            } catch {}
+        }
+    }
+
+    const wrappedNodes = [wrapper, ...nodes];
+    return {
+        ...built,
+        nodes: wrappedNodes,
+        edges,
+        groupCount: (built.groupCount || 0) + 1,
+        maxDepthReached: Math.max(2, (built.maxDepthReached || 1) + 1),
+        generatedNodeCount: wrappedNodes.length,
+        rootContainerId: wrapper.id
+    };
+}
+
 export function buildDiagramFromOpenData(analysis, options = {}) {
     const requestedMode = options.mode || analysis.suggestedMode || 'nestedGroups';
     const mode = requestedMode === 'records' && analysis.records.length > 0
@@ -1484,6 +1587,13 @@ export function buildDiagramFromOpenData(analysis, options = {}) {
         : (requestedMode === 'tree' ? 'tree' : 'nestedGroups');
 
     const title = (options.diagramTitle || analysis.rootLabel || 'OpenData').trim().slice(0, 120) || 'OpenData';
+    const wrapInSingleContainer = Boolean(options.wrapInSingleContainer);
+    const effectiveCap = clampCap(options.maxNodes || OPENDATA_DEFAULT_MAX_NODES);
+
+    // Reserve 1 slot for the outer wrapper container in records/tree modes so total never exceeds OPENDATA_HARD_MAX_NODES (300)
+    const innerCap = (wrapInSingleContainer && mode !== 'nestedGroups')
+        ? Math.max(1, effectiveCap - 1)
+        : effectiveCap;
 
     let built;
     if (mode === 'records') {
@@ -1491,21 +1601,39 @@ export function buildDiagramFromOpenData(analysis, options = {}) {
             titleField: options.titleField || analysis.suggestedTitleField,
             groupField: options.groupField || '',
             noteField: options.noteField || '__all__',
-            maxNodes: options.maxNodes || OPENDATA_DEFAULT_MAX_NODES
+            maxNodes: innerCap
         });
     } else if (mode === 'tree') {
         built = buildTreeGraph(analysis, {
-            maxNodes: options.maxNodes || OPENDATA_DEFAULT_MAX_NODES,
+            maxNodes: innerCap,
             maxDepth: options.maxDepth || OPENDATA_MAX_DEPTH
         });
     } else {
         built = buildNestedGroupsGraph(analysis, {
             titleField: options.titleField || analysis.suggestedTitleField,
             groupField: options.groupField || '',
-            maxNodes: options.maxNodes || OPENDATA_DEFAULT_MAX_NODES,
+            maxNodes: effectiveCap,
             maxDepth: options.maxDepth || OPENDATA_MAX_DEPTH,
             expandLeafNodes: Boolean(options.expandLeafNodes)
         });
+        // If nestedGroups produced a single leaf (or multiple top-level items) at capacity, rebuild with 1 reserved slot before wrapping
+        if (wrapInSingleContainer && built.nodes.length >= effectiveCap) {
+            const topNodes = built.nodes.filter(n => !n.parentNodeId);
+            const alreadySingleContainer = topNodes.length === 1 && topNodes[0].nodeType === 'container';
+            if (!alreadySingleContainer) {
+                built = buildNestedGroupsGraph(analysis, {
+                    titleField: options.titleField || analysis.suggestedTitleField,
+                    groupField: options.groupField || '',
+                    maxNodes: Math.max(1, effectiveCap - 1),
+                    maxDepth: options.maxDepth || OPENDATA_MAX_DEPTH,
+                    expandLeafNodes: Boolean(options.expandLeafNodes)
+                });
+            }
+        }
+    }
+
+    if (wrapInSingleContainer) {
+        built = wrapNodesInSingleGroupContainer(built, title);
     }
 
     return {

@@ -13,6 +13,8 @@ public class DiagramListItemDto
     public bool IsListedInGallery { get; set; }
     public DateTimeOffset? PublishedAt { get; set; }
     public string? ShareToken { get; set; }
+    public long ShareViewCount { get; set; }
+    public int ShareUniqueUserViewCount { get; set; }
     public int NodeCount { get; set; }
     public int EdgeCount { get; set; }
     public int Revision { get; set; }
@@ -94,6 +96,11 @@ public class PublicSharePageMetaDto
 {
     public Guid Id { get; set; }
     public string Title { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public int NodeCount { get; set; }
+    public int EdgeCount { get; set; }
+    public long ShareViewCount { get; set; }
+    public int ShareUniqueUserViewCount { get; set; }
     public bool IsListedInGallery { get; set; }
     public bool AllowPublicDownload { get; set; }
     public string AuthorDisplayName { get; set; } = string.Empty;
@@ -129,6 +136,8 @@ public class DiagramDetailDto
     public DateTimeOffset? PublishedAt { get; set; }
     public string? ShareToken { get; set; }
     public bool AllowPublicDownload { get; set; }
+    public long ShareViewCount { get; set; }
+    public int ShareUniqueUserViewCount { get; set; }
     public string? AuthorDisplayName { get; set; }
     public string? AuthorSlug { get; set; }
     public string? AuthorAvatarUrl { get; set; }

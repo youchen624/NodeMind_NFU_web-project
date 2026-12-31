@@ -1,10 +1,14 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using NodeMind.Data;
 using NodeMind.Models.Dtos;
+using NodeMind.Models.Entities;
 using NodeMind.Security;
 using NodeMind.Services;
 
@@ -14,18 +18,32 @@ namespace NodeMind.Controllers;
 [Route("api/public")]
 public class PublicController : ControllerBase
 {
+    private static readonly string[] CrawlerTokens =
+    {
+        "bot", "crawler", "spider", "slurp", "discordbot", "line-poker", "line/",
+        "facebookexternalhit", "facebot", "twitterbot", "slackbot", "telegrambot",
+        "whatsapp", "linkedinbot", "pinterest", "embedly", "quora link preview",
+        "bingpreview", "preview", "curl/", "wget/", "python-requests", "python-urllib",
+        "httpx", "aiohttp", "go-http-client", "java/", "headlesschrome", "lighthouse"
+    };
+
+    private static readonly TimeSpan ShareViewCooldown = TimeSpan.FromMinutes(5);
+
     private readonly NodeMindDbContext _db;
     private readonly DiagramService _diagramService;
     private readonly ImageValidationService _imageService;
+    private readonly IMemoryCache _cache;
 
     public PublicController(
         NodeMindDbContext db,
         DiagramService diagramService,
-        ImageValidationService imageService)
+        ImageValidationService imageService,
+        IMemoryCache cache)
     {
         _db = db;
         _diagramService = diagramService;
         _imageService = imageService;
+        _cache = cache;
     }
 
     [HttpGet("diagrams")]
@@ -203,6 +221,173 @@ public class PublicController : ControllerBase
         Response.Headers.CacheControl = "public, max-age=3600";
         Response.Headers["X-Content-Type-Options"] = "nosniff";
         return PhysicalFile(resolved.FullPath, resolved.ContentType);
+    }
+
+    [HttpPost("share/{shareToken}/view")]
+    [AllowAnonymous]
+    [ValidateAntiForgeryToken]
+    [EnableRateLimiting("share")]
+    public async Task<IActionResult> RecordShareView(string shareToken)
+    {
+        if (string.IsNullOrWhiteSpace(shareToken))
+        {
+            return NotFound(new { errorCode = "SHARE_NOT_FOUND" });
+        }
+
+        string trimmedToken = shareToken.Trim();
+        var diagram = await _db.Diagrams.AsNoTracking()
+            .Where(d => d.IsPublic && d.ShareToken == trimmedToken)
+            .Select(d => new
+            {
+                d.Id,
+                d.OwnerId,
+                d.ShareViewCount,
+                d.ShareUniqueUserViewCount
+            })
+            .FirstOrDefaultAsync();
+
+        if (diagram is null)
+        {
+            return NotFound(new { errorCode = "SHARE_NOT_FOUND" });
+        }
+
+        string ua = Request.Headers.UserAgent.ToString();
+        if (IsLikelyCrawler(ua))
+        {
+            return Ok(new
+            {
+                shareViewCount = diagram.ShareViewCount,
+                shareUniqueUserViewCount = diagram.ShareUniqueUserViewCount,
+                counted = false
+            });
+        }
+
+        Guid? currentUserId = TryGetUserId();
+
+        // Owner self-views do not inflate total or unique user counts
+        if (currentUserId.HasValue && currentUserId.Value == diagram.OwnerId)
+        {
+            return Ok(new
+            {
+                shareViewCount = diagram.ShareViewCount,
+                shareUniqueUserViewCount = diagram.ShareUniqueUserViewCount,
+                counted = false
+            });
+        }
+
+        string cooldownKey;
+        if (currentUserId.HasValue)
+        {
+            cooldownKey = $"NodeMind:ShareView:U:{diagram.Id:N}:{currentUserId.Value:N}";
+        }
+        else
+        {
+            string remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            string anonSig = ComputeShortHash($"{remoteIp}|{ua}");
+            cooldownKey = $"NodeMind:ShareView:A:{diagram.Id:N}:{anonSig}";
+        }
+
+        bool isCoolingDown = _cache.TryGetValue(cooldownKey, out _);
+        bool counted = false;
+
+        if (!isCoolingDown)
+        {
+            _cache.Set(cooldownKey, true, ShareViewCooldown);
+
+            await _db.Diagrams
+                .Where(d => d.Id == diagram.Id && d.IsPublic && d.ShareToken == trimmedToken)
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.ShareViewCount, d => d.ShareViewCount + 1));
+            counted = true;
+        }
+
+        // Track authenticated non-owner unique account views atomically
+        if (currentUserId.HasValue)
+        {
+            Guid viewerUserId = currentUserId.Value;
+            DateTime nowUtc = DateTime.UtcNow;
+
+            if (counted)
+            {
+                int updated = await _db.DiagramShareViews
+                    .Where(v => v.DiagramId == diagram.Id && v.UserId == viewerUserId)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(v => v.LastViewedAt, nowUtc)
+                        .SetProperty(v => v.ViewCount, v => v.ViewCount + 1));
+
+                if (updated == 0)
+                {
+                    await TryInsertUniqueShareViewAsync(diagram.Id, viewerUserId, nowUtc);
+                }
+            }
+            else
+            {
+                bool alreadyRecorded = await _db.DiagramShareViews.AsNoTracking()
+                    .AnyAsync(v => v.DiagramId == diagram.Id && v.UserId == viewerUserId);
+                if (!alreadyRecorded)
+                {
+                    await TryInsertUniqueShareViewAsync(diagram.Id, viewerUserId, nowUtc);
+                }
+            }
+        }
+
+        var latest = await _db.Diagrams.AsNoTracking()
+            .Where(d => d.Id == diagram.Id)
+            .Select(d => new { d.ShareViewCount, d.ShareUniqueUserViewCount })
+            .FirstOrDefaultAsync();
+
+        return Ok(new
+        {
+            shareViewCount = latest?.ShareViewCount ?? diagram.ShareViewCount,
+            shareUniqueUserViewCount = latest?.ShareUniqueUserViewCount ?? diagram.ShareUniqueUserViewCount,
+            counted
+        });
+    }
+
+    private async Task TryInsertUniqueShareViewAsync(Guid diagramId, Guid viewerUserId, DateTime nowUtc)
+    {
+        try
+        {
+            _db.DiagramShareViews.Add(new DiagramShareView
+            {
+                DiagramId = diagramId,
+                UserId = viewerUserId,
+                FirstViewedAt = nowUtc,
+                LastViewedAt = nowUtc,
+                ViewCount = 1
+            });
+            await _db.SaveChangesAsync();
+
+            await _db.Diagrams
+                .Where(d => d.Id == diagramId)
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.ShareUniqueUserViewCount, d => d.ShareUniqueUserViewCount + 1));
+        }
+        catch (DbUpdateException)
+        {
+            // Concurrent duplicate (DiagramId, UserId) insert: safely ignore without 500 or double-counting
+            _db.ChangeTracker.Clear();
+        }
+    }
+
+    private static bool IsLikelyCrawler(string userAgent)
+    {
+        if (string.IsNullOrWhiteSpace(userAgent))
+        {
+            return true;
+        }
+        foreach (string token in CrawlerTokens)
+        {
+            if (userAgent.Contains(token, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static string ComputeShortHash(string input)
+    {
+        byte[] bytes = SHA256.HashData(Encoding.UTF8.GetBytes(input));
+        return Convert.ToHexString(bytes.AsSpan(0, 12));
     }
 
     private Guid? TryGetUserId()

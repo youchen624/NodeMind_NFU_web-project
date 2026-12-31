@@ -1889,3 +1889,189 @@ Uncaught (in promise) TypeError: Cannot read properties of undefined (reading 'a
 
 
 
+
+
+
+```
+1. 左下角提示應該要能夠點擊展開dialog說明 避免因畫面過窄文字被截斷
+2. 針對"連線"的編輯按鈕懸停與手機長按向上展開
+- 能夠快速切換三種不同類型的按鈕
+- 線條樣式
+- 快速切換箭頭兩邊方向
+3. "https://nodemind.bkhome.cc/share/*" 能夠被社群媒體軟體 預覽
+4. "下載功能"中的"一併展開以收合容器"預設勾選
+5. 檢視模式的"節點詳細內容"中 顯示區右側上方帶有複製按鈕(圖案按鈕) 點擊後複製所有節點詳細內容(description)
+6. 公開連結計算瀏覽次數與不同人瀏覽次數(針對具體帳號的次數計算)
+7. 選中元素後的選單及右鍵選單 在展開二層選單時錯誤的於內部顯示 二級選單出現位置異常
+8. 節點詳細內容過長時沒有自動換行甚至導致內部需要左右滾動 這需要修正
+9. 優化"移至指定容器.."功能 使其顯示成像大綱一樣的層級結構 同時保留移動前的自身元素但處於不可選種狀態 讓使用者了解其相對位置
+10. 針對"/editor/*"的左側選單中的"匯入JSON/GeoJSON/XML)"修改成導入一個群組容器與"建立圖"時的匯入不同 因為他是編輯的選單 而非圖管理的選單
+```
+"""""""
+# NodeMind v1.2.0 開發任務（編輯器體驗、社群預覽、公開連結統計、二層選單與換行修復）
+
+請從目前最新的 `main` 切出新分支（例如 `feat/v1.2.0-editor-ux-og-views`），完成以下 10 項需求與修復。
+
+> **執行硬性原則：**
+> 1. **先盤點再動工：** 動工前請實際讀取 `NodeMind.csproj`、`Diagram.cs`、`DiagramEdge.cs`、`DiagramNode.cs`、`User.cs`、`NodeMindDbContext.cs`、`DiagramDtos.cs`、`PublicDtos.cs`、`DiagramService.cs`、`ShareController.cs`、`PublicController.cs`、`HomeController.cs`、`ImagesController.cs`、`Privacy.cshtml`、`Terms.cshtml`、`Share.cshtml`、`Index.cshtml`、`Diagrams.cshtml`、`_Layout.cshtml`、`hints.js`、`canvas.js`、`contextmenu.js`、`modals.js`、`outline.js`、`exporter.js`、`opendata.js`、`app.js`、`diagrams.js`、`state.js`、`i18n.js`、`theme.css`。先列出：
+>    - 實際查到的根因位置（尤其是任務七的二層選單 DOM/CSS 與任務八的詳細內容換行樣式）
+>    - `DiagramEdge` 實際支援的 `curveType` / `lineStyle` / `arrowType` 字串值
+>    - 第 6 個 Migration 的欄位與索引設計
+>    - 預計異動的完整檔案清單
+>    確認無疑慮後再開始修改。
+> 2. **禁止修改既有 5 個已部署 Migration**（`InitialCreate`、`AddRoutingNestedViewportAndProfile`、`AddGoogleAuthBinding`、`AddNodeChecklistState`、`AddPublicGalleryAndUserProfileSlug`）。本次僅允許新增 **第 6 個 Expand-only EF Core Migration**（不可破壞既有資料）。
+> 3. **安全與規範：** 保留既有 CSRF、XSS 純文字渲染（禁未跳脫 `innerHTML`）、XML XXE/JSON Prototype Pollution 防護、公開白名單（絕不外洩 Email / GoogleId / 私人圖表 / 瀏覽者身分清單）；所有新增或變更介面文案同步更新 `i18n.js` 繁中／英文鍵值；更新靜態資源快取破壞機制避免 Cloudflare／手機混用舊檔；確認 `.gitignore` / `.dockerignore` 仍排除 `*.tar` 且不異動 `.env`。
+
+---
+
+## 任務一：左下角提示列可點擊展開說明 Dialog
+
+1. 將編輯器左下角提示列（`hints.js` 對應元件）改為可點擊互動元素（`role="button"`、`tabindex="0"`，右側加上小資訊圖示或展開提示，觸控高度 `>= 36px`；若原本含關閉鈕則做好 `stopPropagation` 防止誤觸）。
+2. 點擊後開啟乾淨的 Dialog / Modal，完整顯示當前提示全文（避免手機或窄螢幕被省略號截斷），並可選擇性附上目前操作模式（選取／平移／連線／觸控手勢）的精簡對照說明。
+3. 支援點擊背景、`✕` 與 `Escape` 關閉，且開啟期間不觸發畫布快捷鍵與背景滾動。
+
+---
+
+## 任務二：選中「連線」後，編輯按鈕懸停／手機長按向上展開快捷控制
+
+針對**已選取之連線（Edge）**的 `.nm-action-ring` 上「編輯」按鈕（**注意不要誤改一般節點用來開始畫線的「連線」按鈕**，先回報目前選中 Edge 的 ring 結構）：
+
+1. **觸發行為（與節點快捷控制一致）：**
+   - 點擊按鈕：維持開啟完整「編輯連線屬性」Modal。
+   - **桌機滑鼠懸停**（含防誤關延遲緩衝，滑鼠移進面板不會立刻收合）或 **手機長按**（抑制原生 `contextmenu`）：預設在按鈕**上方**展開快捷面板（若貼近視窗頂邊則自動翻轉到下方，左右 clamp 防裁切）。
+2. **快捷控制內容（即時生效，高亮目前樣式）：**
+   - **連線類型（3 種按鈕）**：對應 `DiagramEdge` 實際支援的 3 種 `curveType`（例如貝茲曲線／直線／正交折線，以視覺化小圖示 + 短文字呈現）。
+   - **線條樣式**：實線 / 虛線 / 點線（`lineStyle`）。
+   - **箭頭方向快速切換**：提供明確按鈕（例如：單向正向 `→`、反向 `←`、雙向 `↔`、無箭頭 `—`；**若後端模型未獨立支援反向 `arrowType`，請新增一顆「翻轉方向（對調起終點）」動作或於盤點回報確認**，勿隨意寫入未支援值）。
+3. 每次切換都正確寫入 **Undo/Redo 堆疊**並標記未存檔變更（dirty / auto-save）；手機展開後點外部／切換選取／`Escape` 關閉。
+
+---
+
+## 任務三：`https://nodemind.bkhome.cc/share/*` 社群媒體連結預覽（Open Graph / Twitter Card）
+
+1. **伺服器端渲染（SSR）**：由於 LINE、Discord、Facebook、Telegram、Slack、X 爬蟲通常不執行 JS，請在 `ShareController.cs` + `Share.cshtml`（透過 `_Layout.cshtml` 的 `@section Head` 或等效區塊）直接於 HTML `<head>` 輸出正確跳脫的 meta 標籤：
+   - `og:type="website"`、`og:site_name="圖網 NodeMind"`
+   - `og:title`（圖表標題）、`og:description`（作者顯示名稱、節點/連線摘要或圖表簡介前段，**不可洩漏任何非公開資料或 Email**）
+   - `og:url`（使用設定檔的公開網域產生 Canonical URL，勿直接盲信外部 `Host` header；`Share` 無效 token 回傳適當狀態碼）
+   - `twitter:card`、`twitter:title`、`twitter:description`、`twitter:image`
+2. **`og:image`（避免 SVG 破圖）：**
+   - 社群爬蟲普遍不支援 SVG 作為 `og:image`。請先檢查 `NodeMind.csproj` 是否已有影像處理套件；**勿在未確認 Linux 容器相容性前任意新增重型原生依賴**（如 SkiaSharp）。
+   - 建議製作／提供一張乾淨的靜態 **`1200×630` PNG** 品牌分享預設圖（放置於 `wwwroot/`，支援 `og:image:width="1200"`、`og:image:height="630"`、`og:image:type="image/png"`），或若圖表本身已有公開合規的 PNG/JPG 封面縮圖可優先使用；確認爬蟲免登入即可取得 HTTP `200`。
+3. 確認 `Share` 路由不會因 `robots` / Cookie 導轉攔截而無法讀取預覽 HTML，但仍可保留既有避免無效頁面被亂收錄的設定考量（於回報說明 `noindex` 是否影響預覽，一般 `og:` 標籤仍會被社群爬蟲讀取）。
+
+---
+
+## 任務四：下載功能「一併展開已收合容器」預設勾選
+
+1. 盤點所有下載／匯出 UI 與函式（編輯器下載彈窗、`Share.cshtml` 下載、`/explore` 下載（若有）、`exporter.js`、`modals.js`）。
+2. 將 **「一併展開已收合容器」** 核取方塊設為 **預設勾選（`checked`）**，對應函式預設參數若未傳入亦設為 `true`；保留使用者手動取消勾選的能力。
+
+---
+
+## 任務五：檢視模式「節點詳細內容」右上角新增複製按鈕
+
+1. 在檢視模式（`Share.cshtml` 唯讀頁與編輯器內「檢視詳細內容」Modal）的 **詳細內容顯示區右上方**，加入一顆俐落的 **圖案複製按鈕**（SVG icon，`title` 與 `aria-label` 同步支援 `i18n.js` 雙語）。
+2. 點擊後複製該節點**完整原始詳細內容（`description` / `content` 全文）**，不得只複製畫面截斷文字或帶入 HTML 標籤。
+3. 使用 `navigator.clipboard.writeText(...)` 並附非 HTTPS / 舊版 WebView 的安全 fallback（`textarea` + `execCommand('copy')`）；成功後圖示短暫切換為勾勾 `✓`（約 1.5–2 秒）並顯示輕量 toast。
+4. 內容為空時停用按鈕或隱藏，且確保按鈕位置固定於顯示區右上角，文字留足 `padding-right` 不會重疊、也不會隨橫向內容滾走。
+
+---
+
+## 任務六：公開連結計算「總瀏覽次數」與「不同帳號瀏覽次數」
+
+1. **第 6 個 EF Core Migration（Expand-only）：**
+   - `Diagrams` 表新增：`ShareViewCount`（`bigint` / `long`，預設 `0`）與 `ShareUniqueUserViewCount`（`int`，預設 `0`）。
+   - 新增記錄表（例如 `DiagramShareViews`）：包含 `DiagramId`、`UserId`（複合主鍵或唯一索引 `(DiagramId, UserId)`）、`FirstViewedAt`、`LastViewedAt`、`ViewCount`（預設 `1`）。
+   - **SQL Server 多重串聯刪除防呆（必查）**：避免 `Users → Diagrams → DiagramShareViews` 與 `Users → DiagramShareViews` 雙雙設定 `Cascade` 導致 Migration 失敗（`User` 外鍵請設 `DeleteBehavior.NoAction` / `Restrict`，並確認刪除帳號流程妥善清理對應紀錄；`Diagram` 外鍵設 `Cascade`）。
+2. **計數端點與防灌水（避免任務三社群爬蟲誤灌）：**
+   - **不可**直接在 `GET /share/{token}` 時累加計數。
+   - 新增輕量 `POST` 計數端點（例如 `POST /api/public/share/{token}/view`，確認 CSRF 與 Rate Limit / Anti-abuse 設計；若允許匿名訪客計數「總瀏覽次數」，僅放寬該單純計數端點但加上 `IMemoryCache` 冷卻去重，例如同訪客/IP 或同帳號在 5–10 分鐘內重複打開同圖只加一次總瀏覽次數，並過濾常見 crawler User-Agent）。
+   - 由 `Share.cshtml` 前端在真實瀏覽器載入且 `document.visibilityState === 'visible'` 時觸發一次（`sessionStorage` 可順便防單次 F5 抖動，但後端仍須自行驗證）。
+   - **不同帳號瀏覽次數**：僅當**已登入**（具備 `UserId`）且**非圖表擁有者本人**（擁有人自己預覽不灌水；`總瀏覽次數` 建議也預設排除擁有者本人，並於回報中清楚標註此口徑）時，以原子操作寫入／更新 `DiagramShareViews`；只有**首次新增該 `(DiagramId, UserId)` 列**時才累加 `ShareUniqueUserViewCount`（處理併發重複鍵例外避免 500）。
+   - `GET /share/{token}` 與公開圖表 DTO 均採 `.AsNoTracking()`，只回傳**總數聚合欄位**（`ShareViewCount`、`ShareUniqueUserViewCount`），**嚴禁對外回傳曾瀏覽過的具體帳號清單 / Email / 名稱**。
+3. **介面顯示與隱私權政策同步：**
+   - 在 `Share.cshtml` 資訊列、擁有者的「分享設定」Modal（以及圖表管理頁／`/explore` 若空間合適）顯示 **總瀏覽次數** 與 **不同帳號瀏覽數**。
+   - 同步在 `Privacy.cshtml`（及 `Legal:EffectiveDate` 提醒）補上簡短說明：登入狀態檢視公開連結會記錄帳號與該圖表之瀏覽關聯，僅用於計算去重後的總覽統計數字，不會公開瀏覽者身分。
+
+---
+
+## 任務七：修復「選中元素選單」與「右鍵選單」二層選單錯位與橫向捲動
+
+參考實況截圖問題：展開「置頂 / 上移一層 / 下移一層 / 置底」二級選單時，二級選單錯誤嵌在主選單內部，造成主選單出現白色橫向捲軸且左側選項文字被捲出框外。
+
+1. **全面檢查** `contextmenu.js`、選取後浮動選單／多選列（`.nm-action-ring` 或浮動條）及 `theme.css` 所有含二級子選單的元件。
+2. **改為獨立 `document.body` Portal 浮動二層選單（`position: fixed`）：**
+   - 將所有二層選單移出主選單 DOM 容器，直接掛載於 `document.body` 下，使用 `position: fixed` 與高於主選單的 `z-index`（仍低於 Modal 彈窗）。
+   - 依觸發列 `getBoundingClientRect()` 計算座標：預設貼齊主選單右側並對齊該列頂部；右側空間不足自動翻轉至左側；底部空間不足自動向上對齊／clamp 並加 `max-height` + `overflow-y: auto`；支援滑鼠從主選單斜向移入子選單的短延遲緩衝（Hover Intent）不誤關，以及手機**點擊**展開/切換不超出螢幕寬度。
+   - **清除異常捲軸**：主選單移除非必要之橫向捲動（改為 `overflow-x: hidden`，僅在極矮螢幕需要時開 `overflow-y: auto`），並確認 `選中元素後的工具列` 不會與開啟的右鍵選單異常互壓或被截斷。
+3. 點擊外部、捲動（`capture: true, passive: true`）、`resize`、`Escape` 或主選單關閉時，強制同步關閉二層選單。
+
+---
+
+## 任務八：修復「節點詳細內容」過長字串無自動換行與左右滾動
+
+參考實況截圖問題：長網址（如 GitHub URL）直接突破內框邊界，造成左側標題被擠壓裁切且 Modal 底部出現橫向捲軸。
+
+1. 全面修正 **檢視模式（`Share.cshtml` / 唯讀 Modal）與編輯模式預覽** 中「節點詳細內容」的容器與文字 CSS：
+   - 文字區：`white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; max-width: 100%; box-sizing: border-box;`。
+   - 外層 Modal、`.nm-modal-body`、內框卡片、所有 Flex/Grid 父子層：補齊 `min-width: 0; max-width: 100%; box-sizing: border-box; overflow-x: hidden;`（保留垂直捲動 `overflow-y: auto`）。
+2. 同步檢查任務五新增的「右上角複製按鈕」是否與折行文字衝突，確保長網址在桌機與 `390px` 手機寬度下都能自動折行且**零橫向捲軸**（標題也不會被左推裁切）。
+3. 確認維持純文字安全渲染（防 XSS）。
+
+---
+
+## 任務九：優化「移至指定容器..」為大綱樹狀結構並保留自身（不可選）
+
+1. 將「移至指定容器..」選擇彈窗重構為與 `outline.js` 風格一致的**階層樹狀結構**（支援縮排階層線、收合/展開箭頭、明確區分頂層畫布／群組容器／一般節點圖示，可附簡易關鍵字過濾）。
+2. **保留自身相對位置與防循環機制：**
+   - 最上方保留 `頂層畫布（根層）` 選項（若該元素目前已在頂層，則標記 `（目前所在）` 並設為不可選）。
+   - 顯示目前正在移動的**元素本身**於原本實際的樹狀位置上，加上清晰標記（例如 `（目前項目）`）與視覺淡化樣式（`disabled` / `aria-disabled="true"` / `pointer-events: none` 或攔截點擊），讓使用者一眼看懂相對位置。
+   - 該元素的**目前直接父容器**標記 `（目前所在）` 設為不可選。
+   - 該元素若本身為群組容器，其**所有子孫元素**標記 `（子項目／不可移入自身）` 設為不可選，嚴防循環嵌套；若為**多選批次移動**，所有選中項目與其子孫皆套用相同規則。
+   - 一般非容器葉節點顯示為淡化不可選（作為位置參照），僅合法目標容器與根層可選取移動。
+3. 移動後正確維持視覺世界座標（或相對座標換算）、記錄單筆 Undo/Redo 並即時同步更新畫布與大綱面板。
+
+---
+
+## 任務十：將 `/editor/*` 左側選單「匯入 JSON/GeoJSON/XML」改為導入單一群組容器
+
+與圖表管理頁（`/diagrams`）的「匯入建立新圖表」明確區隔：
+
+1. **入口與文案區分：**
+   - `/diagrams`（圖表管理）：維持原本行為（匯入後建立為**全新獨立圖表**）。
+   - `/editor/*`（畫布編輯器左側選單）：按鈕與彈窗標題改為 **「匯入 OpenData 為群組容器（JSON / GeoJSON / XML）」**（同步更新 `i18n.js`），**移除或隱藏**該彈窗內的「建立為新圖表」選項，專注於「匯入為目前畫布的群組容器」。
+2. **單一群組容器封裝邏輯（檢查 `opendata.js` 與呼叫端）：**
+   - **`nestedGroups` 模式**：若回傳的根節點本身已是單一 `nodeType: 'container'`，直接以該根容器作為頂層包裝（避免無意義雙層套娃）；若根是單一葉節點，則外包一個群組容器。
+   - **`records` 模式**（平面網格／單層分組）與 **`tree` 模式**（節點＋連線）：建立**一個新的外層群組容器**（`nodeType: 'container'`，標題取自匯入標題設定），將所有原本 `parentNodeId: null` 的頂層節點改掛為 `parentNodeId = wrapper.id`，依 bounding box 換算局部座標並保留舒適 padding（`tree` 模式內部的 `edges` 必須維持正常連線）。
+   - **名額保護**：若新增外層包裝容器，需計入 `OPENDATA_HARD_MAX_NODES`（`300`）上限內，避免總數溢位。
+3. **落點與 Undo/Redo：**
+   - 若目前正專注於某容器內部，則將新群組容器插入該層（否則插入頂層）；初始座標置於目前視窗中央並加上安全偏移避開重疊。
+   - 匯入完成後預設**選中該新群組容器**，整批插入（容器＋子節點＋連線）記為**單筆原子化 Undo/Redo**。
+   - 維持所有既有安全防護（2 MB、XML DTD/ENTITY 拒絕、JSON 原型污染過濾、GeoJSON 座標摘要化）。
+
+---
+
+## 驗收與回報要求
+
+1. 依序回報 10 項任務的修改／新增檔案清單與關鍵根因（特別確認：第 6 個 Migration 名稱與 SQL Server 無多重 Cascade Path、既有 5 個 Migration **零修改**）。
+2. 執行 `dotnet build NodeMind.sln --no-restore`（0 錯誤、0 警告）。
+3. 執行 `wwwroot/js/*.js` 跨檔 `import`/`export` 掃描、未宣告識別字檢查與 `i18n.js` 繁中／英文雙語一致性檢查。
+4. 確認 `.gitignore` / `.dockerignore` 已排除 `*.tar`，無誤改 `.env`。
+5. 提供 10–12 條本機手動驗收清單，逐項覆蓋上述 10 項功能（特別涵蓋：窄螢幕左下提示點擊開 Dialog、連線懸停/長按快切 3 類型/線條樣式/方向且不影響節點連線鈕、`curl` 模擬 Discord/LINE UA 抓取 `/share/{token}` 可看到 SSR `og:` 標籤且不增加瀏覽數、下載預設勾選展開收合容器、複製詳細內容全文、雙帳號看公開連結驗證總數與去重帳號數且擁有者自看與 F5 不灌水、右鍵二層選單無橫向捲軸不錯位、長網址詳細內容在 `390px` 零橫向滾動、移至容器樹狀保留自身且不可選入自身/子孫、`/editor/*` 匯入 `records`/`tree`/`nestedGroups` 都包成單一群組容器且可一次 Undo）。
+""""""""""
+
+
+
+
+
+
+
+```
+1. 在懸停編輯"線"的功能中 應該在單次編輯後固定原先向上展開的選單(避免點擊三種不同線型導致位置變換 不想要、想要再改變時 會很麻煩還要尋找) 同時向上展開應該盡可能避免遮擋現有的線
+2. 剛才修改過了"匯入OpenData"我們把它與編輯畫面的左側選單中的"匯入JSON" 合併成 匯入 並提供三選項(加入群組(預設) 新圖 覆蓋目前) 保留原先的"匯入JSON"的icon 並且移除全域"OpenData"關鍵字(這是為了作業用的評分目標，現在我們是正式開發優化，不需要在意已經評完分的項目，而是更專注於使用與直覺) 同時移除全域"GeoJSON"
+3. 左側選單中的前半段(選取移動 新增節點 新增群組節點 新增圖片節點 新增便利貼 新增標線)
+針對新增圖片節點與新增便利貼這個位置 改成{選取移動 新增節點 新增群組節點 新增便利貼 "新增其他" 新增標線}
+同時將"新增圖片節點"放置於新增其他 在懸停展開(手機則是長按展開) 這樣同時可以對未來將要新增的功能做準備(還在思考要新增甚麼新元素功能)
+4. dialog不知道為什麼異常的長 不太方便閱讀(如果要保持足夠寬的樣式 我認為應該在關閉的叉叉左邊留下一個"展開"按鈕 預設沒展開 按下後切換展開(就像目前一樣盡可能渲染全部))
+5. 幫我在首頁最下方 logo與名稱右側 隔一段距離後寫上本服務的起始日: 2026 12/25
+6. 右側大綱便板 除了節點 連線 在新增一個便利貼 (原先存在"節點"最底部的所有邊利貼將顯示在這 更方便處裡與檢視)

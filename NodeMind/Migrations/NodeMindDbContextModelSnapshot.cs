@@ -112,6 +112,16 @@ namespace NodeMind.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)");
 
+                    b.Property<int>("ShareUniqueUserViewCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<long>("ShareViewCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L);
+
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasMaxLength(120)
@@ -442,6 +452,32 @@ namespace NodeMind.Migrations
                     b.ToTable("DiagramPermissions", (string)null);
                 });
 
+            modelBuilder.Entity("NodeMind.Models.Entities.DiagramShareView", b =>
+                {
+                    b.Property<Guid>("DiagramId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("FirstViewedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("LastViewedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("ViewCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
+
+                    b.HasKey("DiagramId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("DiagramShareViews", (string)null);
+                });
+
             modelBuilder.Entity("NodeMind.Models.Entities.User", b =>
                 {
                     b.Property<Guid>("Id")
@@ -632,6 +668,25 @@ namespace NodeMind.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("NodeMind.Models.Entities.DiagramShareView", b =>
+                {
+                    b.HasOne("NodeMind.Models.Entities.Diagram", "Diagram")
+                        .WithMany("ShareViews")
+                        .HasForeignKey("DiagramId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("NodeMind.Models.Entities.User", "User")
+                        .WithMany("DiagramShareViews")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.Navigation("Diagram");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("NodeMind.Models.Entities.Diagram", b =>
                 {
                     b.Navigation("Edges");
@@ -639,6 +694,8 @@ namespace NodeMind.Migrations
                     b.Navigation("Nodes");
 
                     b.Navigation("Permissions");
+
+                    b.Navigation("ShareViews");
                 });
 
             modelBuilder.Entity("NodeMind.Models.Entities.DiagramNode", b =>
@@ -653,6 +710,8 @@ namespace NodeMind.Migrations
             modelBuilder.Entity("NodeMind.Models.Entities.User", b =>
                 {
                     b.Navigation("DiagramPermissions");
+
+                    b.Navigation("DiagramShareViews");
 
                     b.Navigation("GrantedPermissions");
 

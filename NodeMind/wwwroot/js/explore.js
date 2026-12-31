@@ -433,7 +433,7 @@ export function renderPublicDiagramCard(item, { modals, onChanged, showAuthor = 
     const meta = document.createElement('div');
     meta.className = 'nm-card-meta';
     const timeVal = item.publishedAt || item.updatedAt;
-    meta.textContent = `${t('diagrams.countsSummary', { nodes: item.nodeCount, edges: item.edgeCount })} · ${formatPublicDate(timeVal)}`;
+    meta.textContent = `${t('diagrams.countsSummary', { nodes: item.nodeCount, edges: item.edgeCount })} · ${t('share.viewsCompact', { total: item.shareViewCount ?? 0, unique: item.shareUniqueUserViewCount ?? 0 })} · ${formatPublicDate(timeVal)}`;
 
     body.append(topRow, desc, meta);
 

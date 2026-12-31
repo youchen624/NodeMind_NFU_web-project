@@ -210,7 +210,7 @@ function isDefaultContainerPlaceholderTitle(title) {
  */
 export async function buildStandaloneSvgPayload(
     storeOrDiagram,
-    { stripUnsafeExternalImages = false, scope = 'all', includeCollapsed = false } = {}
+    { stripUnsafeExternalImages = false, scope = 'all', includeCollapsed = true } = {}
 ) {
     const ctx = resolveScopeContext(storeOrDiagram, scope);
     const d = ctx.d;
@@ -654,7 +654,7 @@ export async function buildStandaloneSvgPayload(
     };
 }
 
-export async function exportDiagramSvg(storeOrDiagram, { scope = 'all', includeCollapsed = false } = {}) {
+export async function exportDiagramSvg(storeOrDiagram, { scope = 'all', includeCollapsed = true } = {}) {
     const isStore = Boolean(storeOrDiagram?.diagram);
     if (isStore && storeOrDiagram.isDirty) {
         showToast(t('export.unsavedNotice'), 'warning');
@@ -750,7 +750,7 @@ async function rasterizeImageToPngBlob(img, vbW, vbH, bgFill, startScale) {
     throw lastErr || new Error('PNG_RENDER_FAILED');
 }
 
-export async function exportDiagramToPng(storeOrDiagram, { scale = 2, scope = 'all', includeCollapsed = false } = {}) {
+export async function exportDiagramToPng(storeOrDiagram, { scale = 2, scope = 'all', includeCollapsed = true } = {}) {
     const isStore = Boolean(storeOrDiagram?.diagram);
     if (isStore && storeOrDiagram.isDirty) {
         showToast(t('export.unsavedNotice'), 'warning');

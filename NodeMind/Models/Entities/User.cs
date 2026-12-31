@@ -29,4 +29,5 @@ public class User
     public ICollection<Diagram> OwnedDiagrams { get; set; } = new List<Diagram>();
     public ICollection<DiagramPermission> DiagramPermissions { get; set; } = new List<DiagramPermission>();
     public ICollection<DiagramPermission> GrantedPermissions { get; set; } = new List<DiagramPermission>();
+    public ICollection<DiagramShareView> DiagramShareViews { get; set; } = new List<DiagramShareView>();
 }

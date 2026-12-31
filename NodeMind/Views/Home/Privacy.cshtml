@@ -5,7 +5,7 @@
     ViewData["DisableHeartbeat"] = true;
     var operatorName = string.IsNullOrWhiteSpace(Model.OperatorName) ? "圖網 NodeMind" : Model.OperatorName.Trim();
     var contactEmail = Model.ContactEmail?.Trim() ?? string.Empty;
-    var effectiveDate = string.IsNullOrWhiteSpace(Model.EffectiveDate) ? "2026-12-26" : Model.EffectiveDate.Trim();
+    var effectiveDate = string.IsNullOrWhiteSpace(Model.EffectiveDate) ? "2026-12-31" : Model.EffectiveDate.Trim();
 }
 
 <div class="nm-legal-shell" data-page="legal-privacy">
@@ -61,7 +61,8 @@
                 <h3>1.2 使用者主動提供之個人資料與工作區內容</h3>
                 <ul>
                     <li><strong>個人資料（<code>Users</code> 資料表）：</strong>使用者名稱（<code>Username</code>）、顯示名稱（<code>DisplayName</code>）、公開個人檔案代碼（<code>PublicProfileSlug</code>，不含電子郵件與流水編號）、個人簡介（<code>Bio</code>，上限 500 字純文字）、自訂上傳頭像檔名（<code>AvatarFileName</code>）、介面主題偏好（<code>PreferredTheme</code>）、語系偏好（<code>PreferredLanguage</code>）與建立時間（<code>CreatedAt</code>）。</li>
-                    <li><strong>圖表與節點內容（<code>Diagrams</code>、<code>DiagramNodes</code>、<code>DiagramEdges</code>、<code>DiagramPermissions</code> 資料表）：</strong>圖表標題、說明、格線與視角設定、唯讀連結設定（<code>IsPublic</code>）與隨機 <code>ShareToken</code>、公開展示狀態（<code>IsListedInGallery</code>）與發布時間（<code>PublishedAt</code>）、節點標題、詳細內部內容、標記型便利貼文字、待辦勾選狀態（<code>IsChecked</code>）、節點圖片檔名或外部圖片網址、座標尺寸樣式、連線標籤與自訂控制點，以及協作授權角色（<code>viewer</code> / <code>editor</code>）。</li>
+                    <li><strong>圖表與節點內容（<code>Diagrams</code>、<code>DiagramNodes</code>、<code>DiagramEdges</code>、<code>DiagramPermissions</code> 資料表）：</strong>圖表標題、說明、格線與視角設定、唯讀連結設定（<code>IsPublic</code>）與隨機 <code>ShareToken</code>、公開展示狀態（<code>IsListedInGallery</code>）與發布時間（<code>PublishedAt</code>）、公開連結總覽統計（<code>ShareViewCount</code>、<code>ShareUniqueUserViewCount</code>）、節點標題、詳細內部內容、標記型便利貼文字、待辦勾選狀態（<code>IsChecked</code>）、節點圖片檔名或外部圖片網址、座標尺寸樣式、連線標籤與自訂控制點，以及協作授權角色（<code>viewer</code> / <code>editor</code>）。</li>
+                    <li><strong>公開連結瀏覽關聯統計（<code>DiagramShareViews</code> 資料表）：</strong>當您於<strong>已登入狀態</strong>檢視他人的公開分享連結（<code>/share/{token}</code>）時，系統會記錄您的帳號識別碼（<code>UserId</code>）與該圖表識別碼（<code>DiagramId</code>）之關聯及首次／最後瀏覽時間，<strong>僅用於計算去重後的不同帳號瀏覽總數</strong>，絕不會對外公開任何瀏覽者身分、名單或電子郵件；匿名訪客僅累加去重冷卻後的總瀏覽次數，不寫入個人關聯資料表。</li>
                     <li><strong>上傳檔案（伺服器磁碟目錄）：</strong>您上傳的節點圖片與個人頭像（限 <code>.png</code> / <code>.jpg</code> / <code>.jpeg</code> / <code>.webp</code> / <code>.gif</code>，上限 10 MB，禁止 <code>.svg</code>），存放於獨立設定之儲存目錄（本機為 <code>App_Data/uploads/</code>，Docker 部署為 <code>/data/uploads</code>），並透過驗證權限之 API 串流存取。</li>
                 </ul>
 
@@ -179,7 +180,7 @@
                 <ul>
                     <li><strong>保留期間：</strong>您的帳號與圖表資料將保留至您主動刪除該圖表或刪除整個帳號為止；工作階段雜湊與心跳時間會於您點擊「登出」時立即清空，或於下次新裝置於逾時後登入時覆寫。</li>
                     <li><strong>撤銷 Google 存取權：</strong>您可隨時前往 Google 帳戶安全性設定頁面（<a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">myaccount.google.com/permissions</a>）移除本服務之第三方存取權。撤銷 Google 存取權會阻止後續以 Google 登入，但不會自動刪除您在本服務資料庫中既有的圖表內容。</li>
-                    <li><strong>站內永久刪除帳號與資料：</strong>若您希望完整移除本服務中的資料，請登入後前往「<a href="/profile">個人資料與帳號設定（/profile）</a>」最下方之危險區執行「永久刪除我的帳號」。系統會於資料庫交易內刪除您的使用者紀錄、您擁有的所有圖表／節點／連線／相關權限，並清除伺服器磁碟上對應之個人頭像與圖表圖片資料夾。</li>
+                    <li><strong>站內永久刪除帳號與資料：</strong>若您希望完整移除本服務中的資料，請登入後前往「<a href="/profile">個人資料與帳號設定（/profile）</a>」最下方之危險區執行「永久刪除我的帳號」。系統會於資料庫交易內刪除您的使用者紀錄、您擁有的所有圖表／節點／連線／相關權限與公開連結瀏覽關聯紀錄，並清除伺服器磁碟上對應之個人頭像與圖表圖片資料夾。</li>
                     <li><strong>刪除邊界提醒：</strong>您先前自行下載至本機的 JSON / SVG / PNG 檔案、曾公開分享或公開展示而被他人下載或建立副本（Fork）之獨立資料，以及主機維運者依系統層級保留的資料庫備份檔案（若有），不在站內即時刪除功能的自動撤回範圍內。</li>
                 </ul>
             </section>
@@ -228,7 +229,8 @@
                 <h3>1.2 Profile Information &amp; Workspace Content</h3>
                 <ul>
                     <li><strong>Account Profile (<code>Users</code> table):</strong> Username, display name, public profile slug (<code>PublicProfileSlug</code>, non-email and non-sequential), plain-text bio (up to 500 characters), custom avatar filename, UI theme preference, language preference, and creation timestamp.</li>
-                    <li><strong>Diagrams &amp; Annotations (<code>Diagrams</code>, <code>DiagramNodes</code>, <code>DiagramEdges</code>, <code>DiagramPermissions</code> tables):</strong> Diagram titles, descriptions, grid/viewport settings, read-only link toggle (<code>IsPublic</code>) and random <code>ShareToken</code>, public gallery listing flag (<code>IsListedInGallery</code>) and publish timestamp (<code>PublishedAt</code>), node titles, detailed node contents, marker sticky notes, checklist state (<code>IsChecked</code>), image filenames or external URLs, layout/styling attributes, edge labels/waypoints, and collaborator roles (<code>viewer</code> / <code>editor</code>).</li>
+                    <li><strong>Diagrams &amp; Annotations (<code>Diagrams</code>, <code>DiagramNodes</code>, <code>DiagramEdges</code>, <code>DiagramPermissions</code> tables):</strong> Diagram titles, descriptions, grid/viewport settings, read-only link toggle (<code>IsPublic</code>) and random <code>ShareToken</code>, public gallery listing flag (<code>IsListedInGallery</code>) and publish timestamp (<code>PublishedAt</code>), aggregate share view counts (<code>ShareViewCount</code>, <code>ShareUniqueUserViewCount</code>), node titles, detailed node contents, marker sticky notes, checklist state (<code>IsChecked</code>), image filenames or external URLs, layout/styling attributes, edge labels/waypoints, and collaborator roles (<code>viewer</code> / <code>editor</code>).</li>
+                    <li><strong>Public Link View Statistics (<code>DiagramShareViews</code> table):</strong> When you view another creator's public share link (<code>/share/{token}</code>) while <strong>signed in</strong>, the Service records the <code>(DiagramId, UserId)</code> association and view timestamps <strong>solely to compute deduplicated aggregate unique-account view counts</strong>. Individual viewer identities, emails, or viewer lists are never publicly disclosed. Anonymous visitors only increment cooldown-deduplicated total views without creating user association rows.</li>
                     <li><strong>Uploaded Files (Server Storage):</strong> Uploaded node images and avatars (<code>.png</code>, <code>.jpg</code>, <code>.jpeg</code>, <code>.webp</code>, <code>.gif</code> up to 10 MB; <code>.svg</code> forbidden), stored under the configured upload directory (<code>App_Data/uploads/</code> locally or <code>/data/uploads</code> in Docker) and served only through permission-checked API endpoints.</li>
                 </ul>
 
@@ -346,7 +348,7 @@
                 <ul>
                     <li><strong>Retention:</strong> Account and diagram records remain stored until you delete individual diagrams or delete your account. Active session hashes are cleared immediately upon Sign Out or overwritten upon a new post-timeout login.</li>
                     <li><strong>Revoking Google Access:</strong> You may revoke NodeMind's access to your Google account at any time via <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">Google Account Third-Party Access Settings</a>. Revoking Google access stops future Google sign-ins but does not automatically delete diagrams already stored in this Service.</li>
-                    <li><strong>In-App Permanent Account Deletion:</strong> To permanently delete your stored data, sign in and open the Danger Zone at <a href="/profile">/profile</a>. The backend executes a database transaction deleting your user row, owned diagrams, nodes, edges, and related permissions, then removes your uploaded avatar and diagram image folders from disk.</li>
+                    <li><strong>In-App Permanent Account Deletion:</strong> To permanently delete your stored data, sign in and open the Danger Zone at <a href="/profile">/profile</a>. The backend executes a database transaction deleting your user row, owned diagrams, nodes, edges, related permissions, and public-link view associations, then removes your uploaded avatar and diagram image folders from disk.</li>
                     <li><strong>Deletion Scope Limits:</strong> Locally exported JSON/SVG/PNG files, copies previously downloaded or forked into other accounts from public share or showcase diagrams, and any infrastructure-level database backups maintained by the host operator are outside automatic in-app deletion.</li>
                 </ul>
             </section>

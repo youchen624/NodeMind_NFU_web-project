@@ -17,6 +17,7 @@ public class HomeController : Controller
     private readonly NodeMindDbContext _db;
     private readonly DiagramService _diagramService;
     private readonly LegalOptions _legalOptions;
+    private readonly SiteOptions _siteOptions;
     private readonly IMemoryCache _cache;
     private readonly ILogger<HomeController> _logger;
 
@@ -24,12 +25,14 @@ public class HomeController : Controller
         NodeMindDbContext db,
         DiagramService diagramService,
         IOptions<LegalOptions> legalOptions,
+        IOptions<SiteOptions> siteOptions,
         IMemoryCache cache,
         ILogger<HomeController> logger)
     {
         _db = db;
         _diagramService = diagramService;
         _legalOptions = legalOptions.Value;
+        _siteOptions = siteOptions.Value;
         _cache = cache;
         _logger = logger;
     }
@@ -172,16 +175,55 @@ public class HomeController : Controller
     public async Task<IActionResult> Share(string shareToken)
     {
         var meta = await _diagramService.GetPublicShareMetaByTokenAsync(shareToken);
+        string publicBaseUrl = _siteOptions.GetNormalizedPublicBaseUrl();
+
         ViewData["ShareToken"] = shareToken;
         ViewData["ShareFound"] = meta is not null;
         ViewData["DiagramTitle"] = meta?.Title ?? "NodeMind";
+        ViewData["DiagramDescription"] = meta?.Description ?? string.Empty;
         ViewData["DiagramId"] = meta?.Id.ToString() ?? string.Empty;
         ViewData["IsListedInGallery"] = meta?.IsListedInGallery ?? false;
         ViewData["AllowPublicDownload"] = meta?.AllowPublicDownload ?? false;
         ViewData["AuthorDisplayName"] = meta?.AuthorDisplayName ?? string.Empty;
         ViewData["AuthorSlug"] = meta?.AuthorSlug ?? string.Empty;
         ViewData["AuthorAvatarUrl"] = meta?.AuthorAvatarUrl ?? string.Empty;
+        ViewData["ShareViewCount"] = meta?.ShareViewCount ?? 0L;
+        ViewData["ShareUniqueUserViewCount"] = meta?.ShareUniqueUserViewCount ?? 0;
+
+        if (meta is null)
+        {
+            Response.StatusCode = StatusCodes.Status404NotFound;
+            ViewData["NoIndex"] = true;
+            return View();
+        }
+
+        // Unlisted link-only shares keep noindex to avoid search-engine scraping while social crawlers still parse og:* tags
+        if (!meta.IsListedInGallery)
+        {
+            ViewData["NoIndex"] = true;
+        }
+
+        string safeToken = Uri.EscapeDataString(shareToken.Trim());
+        ViewData["OgTitle"] = meta.Title;
+        ViewData["OgDescription"] = BuildShareOgDescription(meta);
+        ViewData["OgUrl"] = $"{publicBaseUrl}/share/{safeToken}";
+        ViewData["OgImage"] = $"{publicBaseUrl}/og-share.png?v=1.2.0";
         return View();
+    }
+
+    private static string BuildShareOgDescription(PublicSharePageMetaDto meta)
+    {
+        string stats = $"作者：{meta.AuthorDisplayName} · {meta.NodeCount} 節點 / {meta.EdgeCount} 連線";
+        string rawDesc = (meta.Description ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ').Trim();
+        if (string.IsNullOrEmpty(rawDesc))
+        {
+            return $"於圖網 NodeMind 檢視「{meta.Title}」— {stats}";
+        }
+        if (rawDesc.Length > 120)
+        {
+            rawDesc = rawDesc[..120].TrimEnd() + "…";
+        }
+        return $"{rawDesc} · {stats}";
     }
 
     [HttpGet("/terms")]

@@ -144,6 +144,8 @@ public class DiagramService
                 IsListedInGallery = d.IsListedInGallery,
                 PublishedAt = d.PublishedAt,
                 ShareToken = d.ShareToken,
+                ShareViewCount = d.ShareViewCount,
+                ShareUniqueUserViewCount = d.ShareUniqueUserViewCount,
                 NodeCount = d.Nodes.Count(),
                 EdgeCount = d.Edges.Count(),
                 Revision = d.Revision,
@@ -166,6 +168,8 @@ public class DiagramService
                 IsListedInGallery = p.Diagram.IsListedInGallery,
                 PublishedAt = p.Diagram.PublishedAt,
                 ShareToken = null,
+                ShareViewCount = p.Diagram.ShareViewCount,
+                ShareUniqueUserViewCount = p.Diagram.ShareUniqueUserViewCount,
                 NodeCount = p.Diagram.Nodes.Count(),
                 EdgeCount = p.Diagram.Edges.Count(),
                 Revision = p.Diagram.Revision,
@@ -291,6 +295,11 @@ public class DiagramService
             {
                 d.Id,
                 d.Title,
+                d.Description,
+                NodeCount = d.Nodes.Count(),
+                EdgeCount = d.Edges.Count(),
+                d.ShareViewCount,
+                d.ShareUniqueUserViewCount,
                 d.IsListedInGallery,
                 d.AllowPublicDownload,
                 OwnerDisplayName = d.Owner.DisplayName,
@@ -311,6 +320,11 @@ public class DiagramService
         {
             Id = row.Id,
             Title = row.Title,
+            Description = row.Description,
+            NodeCount = row.NodeCount,
+            EdgeCount = row.EdgeCount,
+            ShareViewCount = row.ShareViewCount,
+            ShareUniqueUserViewCount = row.ShareUniqueUserViewCount,
             IsListedInGallery = row.IsListedInGallery,
             AllowPublicDownload = row.AllowPublicDownload,
             AuthorDisplayName = BuildPublicDisplayName(row.OwnerDisplayName, row.OwnerUsername),
@@ -753,6 +767,8 @@ public class DiagramService
                 EdgeCount = d.Edges.Count(),
                 ShareToken = d.ShareToken!,
                 d.AllowPublicDownload,
+                d.ShareViewCount,
+                d.ShareUniqueUserViewCount,
                 d.PublishedAt,
                 d.UpdatedAt,
                 OwnerDisplayName = d.Owner.DisplayName,
@@ -772,6 +788,8 @@ public class DiagramService
             EdgeCount = r.EdgeCount,
             ShareToken = r.ShareToken,
             AllowPublicDownload = r.AllowPublicDownload,
+            ShareViewCount = r.ShareViewCount,
+            ShareUniqueUserViewCount = r.ShareUniqueUserViewCount,
             PublishedAt = r.PublishedAt,
             UpdatedAt = SessionTokenService.EnsureUtc(r.UpdatedAt),
             IsOwner = currentUserId.HasValue && r.OwnerId == currentUserId.Value,
@@ -1001,6 +1019,13 @@ public class DiagramService
             if (perms.Count > 0)
             {
                 _db.DiagramPermissions.RemoveRange(perms);
+                await _db.SaveChangesAsync();
+            }
+
+            var shareViews = await _db.DiagramShareViews.Where(v => v.DiagramId == diagramId).ToListAsync();
+            if (shareViews.Count > 0)
+            {
+                _db.DiagramShareViews.RemoveRange(shareViews);
                 await _db.SaveChangesAsync();
             }
 
@@ -1253,6 +1278,8 @@ public class DiagramService
             PublishedAt = d.PublishedAt,
             ShareToken = role == "owner" || role == "public" ? d.ShareToken : null,
             AllowPublicDownload = d.AllowPublicDownload,
+            ShareViewCount = d.ShareViewCount,
+            ShareUniqueUserViewCount = d.ShareUniqueUserViewCount,
             AuthorDisplayName = publicDisplayName,
             AuthorSlug = authorSlug,
             AuthorAvatarUrl = authorAvatar,

@@ -7,8 +7,36 @@
     var authorSlug = ViewData["AuthorSlug"] as string ?? "";
     var authorAvatarUrl = ViewData["AuthorAvatarUrl"] as string ?? "";
     var authorInitial = string.IsNullOrWhiteSpace(authorDisplayName) ? "?" : authorDisplayName.Trim()[0].ToString().ToUpperInvariant();
+    var shareViewCount = ViewData["ShareViewCount"] is long vc ? vc : 0L;
+    var shareUniqueViewCount = ViewData["ShareUniqueUserViewCount"] is int uvc ? uvc : 0;
+    var ogTitle = ViewData["OgTitle"] as string ?? (ViewData["DiagramTitle"] as string ?? "圖網 NodeMind");
+    var ogDescription = ViewData["OgDescription"] as string ?? string.Empty;
+    var ogUrl = ViewData["OgUrl"] as string ?? string.Empty;
+    var ogImage = ViewData["OgImage"] as string ?? string.Empty;
     ViewData["Title"] = $"{ViewData["DiagramTitle"]} - 圖網 NodeMind";
     ViewData["BodyClass"] = found ? "nm-canvas-page" : "nm-scroll-page";
+}
+
+@if (found)
+{
+    @section Head {
+        <link rel="canonical" href="@ogUrl" />
+        <meta name="description" content="@ogDescription" />
+        <meta property="og:type" content="website" />
+        <meta property="og:site_name" content="圖網 NodeMind" />
+        <meta property="og:title" content="@ogTitle" />
+        <meta property="og:description" content="@ogDescription" />
+        <meta property="og:url" content="@ogUrl" />
+        <meta property="og:image" content="@ogImage" />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
+        <meta property="og:image:type" content="image/png" />
+        <meta property="og:image:alt" content="@ogTitle" />
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:title" content="@ogTitle" />
+        <meta name="twitter:description" content="@ogDescription" />
+        <meta name="twitter:image" content="@ogImage" />
+    }
 }
 
 <div id="app-shell"
@@ -45,6 +73,20 @@
                     <span class="nm-author-chip-name">@authorDisplayName</span>
                 </a>
             }
+            @if (found)
+            {
+                <div class="nm-share-view-stats" id="share-view-stats" aria-label="View statistics">
+                    <span class="nm-share-stat-item" data-i18n-title="share.totalViewsTitle" title="公開連結總瀏覽次數">
+                        <svg viewBox="0 0 20 20" width="13" height="13" aria-hidden="true"><path d="M2 10s3.2-5 8-5 8 5 8 5-3.2 5-8 5-8-5-8-5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="10" cy="10" r="2.3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+                        <span id="share-view-count">@shareViewCount</span>
+                    </span>
+                    <span class="nm-share-stat-sep" aria-hidden="true">·</span>
+                    <span class="nm-share-stat-item" data-i18n-title="share.uniqueViewsTitle" title="不同登入帳號瀏覽數">
+                        <svg viewBox="0 0 20 20" width="13" height="13" aria-hidden="true"><circle cx="10" cy="6.5" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4.2 16a5.8 5.8 0 0111.6 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                        <span id="share-unique-view-count">@shareUniqueViewCount</span>
+                    </span>
+                </div>
+            }
         </div>
 
         <div class="nm-nav-right">
@@ -74,7 +116,7 @@
                             </button>
                         </div>
                         <label class="nm-export-check-row" id="export-expand-collapsed-wrap">
-                            <input type="checkbox" id="chk-export-expand-collapsed" />
+                            <input type="checkbox" id="chk-export-expand-collapsed" checked />
                             <span data-i18n="export.includeCollapsed">一併展開已收合容器</span>
                         </label>
                     </div>

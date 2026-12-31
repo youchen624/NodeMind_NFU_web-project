@@ -584,7 +584,17 @@ function renderList() {
             tdRole.appendChild(badge);
 
             const tdCounts = document.createElement('td');
-            tdCounts.textContent = t('diagrams.countsSummary', { nodes: item.nodeCount, edges: item.edgeCount });
+            const countsText = t('diagrams.countsSummary', { nodes: item.nodeCount, edges: item.edgeCount });
+            if (item.isPublic || (item.shareViewCount || 0) > 0) {
+                const line1 = document.createElement('div');
+                line1.textContent = countsText;
+                const line2 = document.createElement('div');
+                line2.className = 'nm-table-desc';
+                line2.textContent = t('share.viewsCompact', { total: item.shareViewCount ?? 0, unique: item.shareUniqueUserViewCount ?? 0 });
+                tdCounts.append(line1, line2);
+            } else {
+                tdCounts.textContent = countsText;
+            }
 
             const tdUpdated = document.createElement('td');
             tdUpdated.textContent = formatDateTime(item.updatedAt);
@@ -646,7 +656,11 @@ function renderList() {
 
         const meta = document.createElement('div');
         meta.className = 'nm-card-meta';
-        meta.textContent = `${t('diagrams.countsSummary', { nodes: item.nodeCount, edges: item.edgeCount })} · ${formatDateTime(item.updatedAt)}`;
+        const baseMeta = `${t('diagrams.countsSummary', { nodes: item.nodeCount, edges: item.edgeCount })} · ${formatDateTime(item.updatedAt)}`;
+        const viewPart = (item.isPublic || (item.shareViewCount || 0) > 0)
+            ? ` · ${t('share.viewsCompact', { total: item.shareViewCount ?? 0, unique: item.shareUniqueUserViewCount ?? 0 })}`
+            : '';
+        meta.textContent = baseMeta + viewPart;
 
         body.append(topRow, desc, meta, buildCardActionRows(item));
         card.append(thumbBox, body);

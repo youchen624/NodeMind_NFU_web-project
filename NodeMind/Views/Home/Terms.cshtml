@@ -5,7 +5,7 @@
     ViewData["DisableHeartbeat"] = true;
     var operatorName = string.IsNullOrWhiteSpace(Model.OperatorName) ? "圖網 NodeMind" : Model.OperatorName.Trim();
     var contactEmail = Model.ContactEmail?.Trim() ?? string.Empty;
-    var effectiveDate = string.IsNullOrWhiteSpace(Model.EffectiveDate) ? "2026-12-26" : Model.EffectiveDate.Trim();
+    var effectiveDate = string.IsNullOrWhiteSpace(Model.EffectiveDate) ? "2026-12-31" : Model.EffectiveDate.Trim();
     var governingLaw = Model.GoverningLaw?.Trim() ?? string.Empty;
 }
 

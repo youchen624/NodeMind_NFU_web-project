@@ -1971,8 +1971,16 @@ body.nm-canvas-page {
     }
 
     /* Status Pill & Modals Mobile Safety */
-    .nm-status-pill {
+    .nm-status-pill:not(.nm-hint-pill-enhanced) {
         display: none;
+    }
+
+    .nm-status-pill.nm-hint-pill-enhanced {
+        max-width: calc(100vw - 24px);
+    }
+
+    .nm-workspace.is-view-mode .nm-status-pill.nm-hint-pill-enhanced {
+        max-width: calc(100vw - 168px);
     }
 
     .nm-modal-backdrop {
@@ -4580,8 +4588,23 @@ body.nm-canvas-page {
 .nm-ctx-menu {
     max-width: calc(100vw - 16px);
     max-height: calc(100dvh - 24px - env(safe-area-inset-bottom, 0px));
+    overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
+}
+
+.nm-ctx-submenu-portal {
+    position: fixed;
+    z-index: calc(var(--z-ctx-menu, 105) + 2);
+    min-width: 185px;
+    max-width: calc(100vw - 16px);
+    overflow-x: hidden;
+    overflow-y: auto;
+}
+
+.nm-ctx-has-sub.is-sub-open {
+    background: var(--bg-hover);
+    color: var(--accent);
 }
 
 .nm-action-ring {
@@ -4709,29 +4732,6 @@ body.nm-canvas-page {
 
     .nm-status-pill.nm-hint-pill-enhanced:not([hidden]) {
         bottom: calc(14px + env(safe-area-inset-bottom, 0px));
-    }
-
-    /* Accordion-style inline submenus inside touch context menu (prevents horizontal overflow at 390px) */
-    .nm-ctx-has-sub {
-        flex-wrap: wrap;
-    }
-
-    .nm-ctx-has-sub > .nm-ctx-submenu {
-        position: static;
-        display: none;
-        width: 100%;
-        min-width: 0;
-        margin-top: 4px;
-        padding: 4px 0 2px 14px;
-        border: none;
-        border-left: 2px solid var(--border-strong);
-        border-radius: 0;
-        box-shadow: none;
-        background: transparent;
-    }
-
-    .nm-ctx-has-sub.is-sub-open > .nm-ctx-submenu {
-        display: block !important;
     }
 
     /* Multi-page (/diagrams, /profile) mobile header & spacing */
@@ -5273,10 +5273,13 @@ body.nm-canvas-page {
     }
 
     .nm-share-nav-center {
+        display: flex !important;
+        flex-wrap: wrap;
         order: 3;
         width: 100%;
-        justify-content: space-between;
+        justify-content: flex-start;
         padding-top: 2px;
+        gap: 6px;
     }
 
     .nm-share-title {
@@ -5685,4 +5688,394 @@ body.nm-canvas-page {
     background: var(--danger-bg);
     border: 1px solid rgba(239, 68, 68, 0.45);
     color: var(--danger);
+}
+
+/* ==========================================================================
+   v1.2.0 Additions: Clickable Hint Pill + Dialog, Edge Quick-Edit Popover,
+   Node Viewer Copy Button + Zero-Overflow Wrapping, Share View Stats,
+   and Hierarchical Move-to-Container Tree Modal
+   ========================================================================== */
+
+body.nm-modal-open {
+    overflow: hidden !important;
+}
+
+/* Task 1: Clickable Bottom-Left Hint Pill & Detail Dialog */
+.nm-status-pill.nm-hint-pill-interactive {
+    min-height: 36px;
+    cursor: pointer;
+    user-select: none;
+    transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.nm-status-pill.nm-hint-pill-interactive:hover {
+    border-color: var(--accent);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+}
+
+.nm-status-pill.nm-hint-pill-interactive:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.nm-hint-detail-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent);
+    flex-shrink: 0;
+    opacity: 0.9;
+}
+
+.nm-hint-dialog-current {
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--bg-active);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.nm-hint-dialog-badge {
+    align-self: flex-start;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--accent);
+    letter-spacing: 0.03em;
+}
+
+.nm-hint-dialog-fulltext {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.65;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.nm-hint-guide-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.nm-hint-guide-item {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+}
+
+.nm-hint-guide-key {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--accent);
+}
+
+.nm-hint-guide-val {
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+}
+
+/* Task 2: Selected Edge Quick-Edit Popover Controls */
+.nm-quick-edge-grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+}
+
+.nm-quick-edge-btn {
+    min-height: 44px;
+    padding: 5px 4px;
+    border-radius: 8px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.nm-quick-edge-btn:hover {
+    border-color: var(--accent);
+    color: var(--text-primary);
+}
+
+.nm-quick-edge-btn.is-active {
+    border-color: var(--accent);
+    background: var(--bg-active);
+    color: var(--accent);
+}
+
+.nm-quick-edge-arrow-row {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 5px;
+}
+
+.nm-quick-arrow-btn {
+    height: 36px;
+    min-height: 36px;
+    border-radius: 8px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+    font-size: 15px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.nm-quick-arrow-btn:hover {
+    border-color: var(--accent);
+    color: var(--text-primary);
+}
+
+.nm-quick-arrow-btn.is-active {
+    border-color: var(--accent);
+    background: var(--bg-active);
+    color: var(--accent);
+}
+
+/* Task 5 & Task 8: Node Details Modal Zero-Overflow Wrapping + Top-Right Copy Button */
+.nm-modal,
+.nm-modal-header,
+.nm-modal-header h3,
+.nm-modal-body,
+.nm-modal-body > * {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+.nm-modal-body {
+    overflow-x: hidden;
+    overflow-y: auto;
+}
+
+.nm-modal-header h3 {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.nm-readonly-title,
+.nm-viewer-title {
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.45;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    box-sizing: border-box;
+}
+
+.nm-readonly-content-wrap {
+    position: relative;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+.nm-readonly-content,
+.nm-viewer-content {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-x: hidden;
+}
+
+.nm-readonly-content.has-copy-btn {
+    padding-right: 48px;
+}
+
+.nm-copy-content-btn {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 2;
+    width: 32px;
+    height: 32px;
+    border-radius: 7px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: var(--shadow-sm);
+    transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.nm-copy-content-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    background: var(--bg-hover);
+    color: var(--accent);
+}
+
+.nm-copy-content-btn.is-copied {
+    border-color: var(--success);
+    background: rgba(16, 185, 129, 0.16);
+    color: var(--success);
+}
+
+/* Task 6: Public Link View Stats Pill & Share Modal Grid */
+.nm-share-view-stats {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.nm-share-stat-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.nm-share-stat-sep {
+    opacity: 0.45;
+}
+
+.nm-share-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 2px;
+}
+
+/* Task 9: Hierarchical Move-to-Container Tree Modal */
+.nm-move-tree {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 360px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 6px;
+    border-radius: 9px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+}
+
+.nm-move-tree-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 5px 10px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    font-size: 13px;
+    color: var(--text-primary);
+    min-width: 0;
+    transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.nm-move-tree-root {
+    font-weight: 600;
+    border-bottom: 1px solid var(--border-subtle);
+    margin-bottom: 4px;
+    padding-bottom: 7px;
+    border-radius: 7px;
+}
+
+.nm-move-tree-row.is-selectable {
+    cursor: pointer;
+}
+
+.nm-move-tree-row.is-selectable:hover {
+    background: var(--bg-hover);
+}
+
+.nm-move-tree-row.is-selected {
+    background: var(--bg-active);
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.nm-move-tree-row.is-disabled {
+    pointer-events: auto;
+    opacity: 0.56;
+    cursor: not-allowed;
+}
+
+.nm-move-tree-row.is-current-self {
+    opacity: 0.72;
+    background: rgba(148, 163, 184, 0.1);
+    border-style: dashed;
+    border-color: var(--border-strong);
+}
+
+.nm-move-tree-chev {
+    pointer-events: auto;
+}
+
+.nm-move-tree-icon {
+    flex-shrink: 0;
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+
+.nm-move-tree-row.is-selected .nm-move-tree-icon {
+    color: var(--accent);
+}
+
+.nm-move-tree-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.nm-move-tree-tag {
+    flex-shrink: 0;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+.nm-move-tree-tag.is-self-tag {
+    border-color: rgba(56, 189, 248, 0.45);
+    color: var(--accent);
 }

@@ -927,6 +927,16 @@ public class AuthController : ControllerBase
                 await _db.SaveChangesAsync();
             }
 
+            // 1b. Delete public share view records associated with user or user's owned diagrams (NoAction FK safety)
+            var shareViews = await _db.DiagramShareViews
+                .Where(v => v.UserId == userId || ownedDiagramIds.Contains(v.DiagramId))
+                .ToListAsync();
+            if (shareViews.Count > 0)
+            {
+                _db.DiagramShareViews.RemoveRange(shareViews);
+                await _db.SaveChangesAsync();
+            }
+
             if (ownedDiagramIds.Count > 0)
             {
                 // 2. Delete edges of owned diagrams

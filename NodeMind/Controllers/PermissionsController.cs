@@ -57,6 +57,8 @@ public class PermissionsController : ControllerBase
             PublishedAt = diagram.PublishedAt,
             ShareToken = diagram.ShareToken,
             AllowPublicDownload = diagram.AllowPublicDownload,
+            ShareViewCount = diagram.ShareViewCount,
+            ShareUniqueUserViewCount = diagram.ShareUniqueUserViewCount,
             Permissions = diagram.Permissions
                 .OrderBy(p => p.CreatedAt)
                 .Select(p => new PermissionEntryDto

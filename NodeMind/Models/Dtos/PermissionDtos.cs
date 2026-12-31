@@ -10,6 +10,8 @@ public class DiagramPermissionsSummaryDto
     public DateTimeOffset? PublishedAt { get; set; }
     public string? ShareToken { get; set; }
     public bool AllowPublicDownload { get; set; }
+    public long ShareViewCount { get; set; }
+    public int ShareUniqueUserViewCount { get; set; }
     public List<PermissionEntryDto> Permissions { get; set; } = new();
 }
 

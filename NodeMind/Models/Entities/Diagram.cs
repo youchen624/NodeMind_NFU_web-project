@@ -26,6 +26,8 @@ public class Diagram
     public bool AllowPublicDownload { get; set; } = true;
     public bool IsListedInGallery { get; set; } = false;
     public DateTimeOffset? PublishedAt { get; set; }
+    public long ShareViewCount { get; set; } = 0;
+    public int ShareUniqueUserViewCount { get; set; } = 0;
 
     public int Revision { get; set; } = 1;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
@@ -35,4 +37,5 @@ public class Diagram
     public ICollection<DiagramNode> Nodes { get; set; } = new List<DiagramNode>();
     public ICollection<DiagramEdge> Edges { get; set; } = new List<DiagramEdge>();
     public ICollection<DiagramPermission> Permissions { get; set; } = new List<DiagramPermission>();
+    public ICollection<DiagramShareView> ShareViews { get; set; } = new List<DiagramShareView>();
 }
